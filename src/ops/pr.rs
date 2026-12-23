@@ -467,11 +467,6 @@ fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
             on_key: Some(Box::new(move |app, key| {
                 use crossterm::event::{KeyCode, KeyModifiers};
                 match (key.code, key.modifiers) {
-                    (KeyCode::Up | KeyCode::Down, KeyModifiers::ALT) => {
-                        let plain = crossterm::event::KeyEvent::new(key.code, KeyModifiers::NONE);
-                        app.state.prompt.handle_key(plain);
-                        KeyUse::Taken
-                    }
                     (KeyCode::Down, KeyModifiers::NONE)
                     | (KeyCode::Char('n'), KeyModifiers::CONTROL) => {
                         app.screen_mut().select_adjacent_matching(is_thread, false);
@@ -561,7 +556,7 @@ fn show_pr_at(
 
 /// Open the file under the cursor whole, as committed, at the cursor's line, to comment on its
 /// lines for an agent to answer (see [`LocalBackend::for_files`]); or, where no file is under the
-/// cursor, or in the file view, a file picked from those committed.
+/// cursor, or in the file view, open the files finder to choose one.
 pub(crate) struct OpenFile;
 impl OpTrait for OpenFile {
     fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
@@ -573,65 +568,15 @@ impl OpTrait for OpenFile {
             }),
         };
         Some(Rc::new(move |app, term| {
-            let (path, line) = match (&under_cursor, app.screen().file.is_some()) {
-                (Some(under_cursor), false) => under_cursor.clone(),
-                _ => match pick_file(app, term)? {
-                    Some(path) => (path, None),
-                    None => return Ok(()),
-                },
-            };
-            open_file(app, term, path, line)
+            match (&under_cursor, app.screen().file.is_some()) {
+                (Some((path, line)), false) => open_file(app, term, path.clone(), *line),
+                _ => crate::finder::open_app(app, term, "files"),
+            }
         }))
     }
 
     fn display(&self, _state: &State) -> String {
         "Open a file".into()
-    }
-}
-
-/// A file picked from those in the repository's working tree (tracked or untracked, excluding
-/// ignored files), or `None` if the picker is cancelled.
-fn pick_file(app: &mut App, term: &mut Term) -> Res<Option<String>> {
-    let error =
-        |e: git2::Error| Error::LocalPr(format!("Couldn't list the repository's files: {e}"));
-    let repo = app.state.repo()?;
-    let workdir = repo.workdir().ok_or_else(|| {
-        Error::LocalPr("Couldn't list files: repository has no working tree".into())
-    })?;
-    let mut paths = std::collections::BTreeSet::new();
-    if let Ok(tree) = repo.head().and_then(|head| head.peel_to_tree()) {
-        tree.walk(git2::TreeWalkMode::PreOrder, |dir, entry| {
-            if entry.kind() == Some(git2::ObjectType::Blob)
-                && let Some(name) = entry.name()
-            {
-                let path = format!("{dir}{name}");
-                if workdir.join(&path).exists() {
-                    paths.insert(path);
-                }
-            }
-            git2::TreeWalkResult::Ok
-        })
-        .map_err(error)?;
-    }
-    let mut opts = git2::StatusOptions::new();
-    opts.include_untracked(true).recurse_untracked_dirs(true);
-    if let Ok(statuses) = repo.statuses(Some(&mut opts)) {
-        for entry in statuses.iter() {
-            if let Some(path) = entry.path()
-                && workdir.join(path).is_file()
-            {
-                paths.insert(path.to_owned());
-            }
-        }
-    }
-    let items = paths
-        .into_iter()
-        .map(|path| PickerItem::new(path.clone(), PickerData::Item(path)))
-        .collect();
-    match app.pick(term, PickerState::new("Open file", items, false))? {
-        Some(PickerData::Item(path)) => Ok(Some(path)),
-        Some(PickerData::CustomInput(_)) => unreachable!("the picker takes no custom input"),
-        None => Ok(None),
     }
 }
 
@@ -812,7 +757,12 @@ pub(crate) fn file_screen(
 
 /// Open the file view: the file at `path` whole, as in the working tree, at `line`, with
 /// workspace threads under their lines.
-fn open_file(app: &mut App, term: &mut Term, path: String, line: Option<u32>) -> Res<()> {
+pub(crate) fn open_file(
+    app: &mut App,
+    term: &mut Term,
+    path: String,
+    line: Option<u32>,
+) -> Res<()> {
     let size = term.size().map_err(Error::Term)?;
     let root = app.state.workspace_root()?;
     let disk_path = root.join(&path);
@@ -1639,12 +1589,12 @@ fn pick_and_send_prompt(app: &mut App, term: &mut Term) -> Res<()> {
         .keys()
         .map(|name| PickerItem::new(name.clone(), PickerData::Item(name.clone())))
         .collect();
-    let chosen = match app.pick(term, PickerState::new("Agent prompt", items, false))? {
-        Some(PickerData::Item(name)) => name,
-        Some(PickerData::CustomInput(_)) => unreachable!("the picker takes no custom input"),
-        None => return Ok(()),
-    };
-    send_named_prompt(app, term, &chosen)
+    crate::finder::choose(
+        app,
+        term,
+        PickerState::new("Agent prompt", items, false),
+        Rc::new(|app, term, name| send_named_prompt(app, term, &name)),
+    )
 }
 
 /// Unique sorted names of agents currently listening for this repository/target.
@@ -2462,10 +2412,10 @@ pub(crate) fn reattach_commit_thread(thread_id: String) -> Action {
             app.display_error(NO_REVIEW);
             return Ok(());
         };
-        let Some(ws) = threads.backend.as_workspace() else {
+        if threads.backend.as_workspace().is_none() {
             app.display_error("Only commit threads can be reattached");
             return Ok(());
-        };
+        }
         if !threads.is_commit_thread(&thread_id) {
             app.display_error("Only commit threads can be reattached");
             return Ok(());
@@ -2491,20 +2441,24 @@ pub(crate) fn reattach_commit_thread(thread_id: String) -> Action {
             app.display_error("No commits on screen to reattach to");
             return Ok(());
         }
-        let chosen = match app.pick(
+        let thread_id = thread_id.clone();
+        crate::finder::choose(
+            app,
             term,
             PickerState::new("Reattach thread to commit", commits, false),
-        )? {
-            Some(PickerData::Item(oid)) => oid,
-            Some(PickerData::CustomInput(_)) => unreachable!("picker takes no custom input"),
-            None => return Ok(()),
-        };
-        let repo = app.state.repo()?;
-        let msg = ws.reattach_commit_thread(&thread_id, &repo, &chosen)?;
-        threads.reread_threads()?;
-        app.screen_mut().redecorate();
-        app.display_info(msg);
-        Ok(())
+            Rc::new(move |app, _term, chosen| {
+                let ws = threads
+                    .backend
+                    .as_workspace()
+                    .expect("a workspace's, as checked when the finder opened");
+                let repo = app.state.repo()?;
+                let msg = ws.reattach_commit_thread(&thread_id, &repo, &chosen)?;
+                threads.reread_threads()?;
+                app.screen_mut().redecorate();
+                app.display_info(msg);
+                Ok(())
+            }),
+        )
     })
 }
 

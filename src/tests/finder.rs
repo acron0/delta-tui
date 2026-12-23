@@ -1,0 +1,1593 @@
+//! The finder: a screen for finding something and going to it, with a preview of the selected item
+//! above a filtered list. These are the tests of `.`, the files app.
+
+use super::helpers::finder::FinderFrame;
+use super::helpers::held::Held;
+use super::*;
+use crate::app::App;
+use crate::cmd_log::CmdLogEntry;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// A stand-in for `delta cat`: it writes the file with the OSC 1717 records delta writes, and
+/// records the arguments of each run in `cat-args` beside it.
+pub(super) fn fake_cat(ctx: &TestContext) -> PathBuf {
+    let dir = ctx.dir.parent().unwrap().join("fake-cat");
+    fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("cat.sh");
+    fs::write(
+        &script,
+        r#"echo "$*" >> "$(dirname "$0")/cat-args"
+name=""
+path=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --file-name) name="$2"; shift 2 ;;
+        --lines|--highlight-lines) shift 2 ;;
+        *) path="$1"; shift ;;
+    esac
+done
+printf '\033]1717;1\033\\\n'
+printf '\033]1717;1;f;;;%s\033\\FILE %s\n' "$name" "$name"
+n=1
+while IFS= read -r line; do
+    printf '\033]1717;1;c;%d;;%s\033\\%s\n' "$n" "$name" "$line"
+    n=$((n + 1))
+done < "$path"
+"#,
+    )
+    .unwrap();
+    script
+}
+
+fn slashed(path: &std::path::Path) -> String {
+    path.to_str().unwrap().replace('\\', "/")
+}
+
+/// The arguments of each run of [`fake_cat`].
+pub(super) fn cat_args(ctx: &TestContext) -> Vec<String> {
+    fs::read_to_string(ctx.dir.parent().unwrap().join("fake-cat").join("cat-args"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `zz-one.txt` and `zz-two.txt`, which `.zz-` lists alone.
+fn two_files(ctx: &TestContext) {
+    fs::write(ctx.dir.join("zz-one.txt"), "one contents\n").unwrap();
+    fs::write(ctx.dir.join("zz-two.txt"), "two contents\n").unwrap();
+}
+
+/// What the file a row of [`two_files`] lists contains.
+fn contents(row: &str) -> &'static str {
+    if row.contains("zz-one") {
+        "one contents"
+    } else {
+        "two contents"
+    }
+}
+
+/// The app, rendering files with `cat_command`.
+fn init(ctx: &mut TestContext, cat_command: Vec<String>) -> App {
+    ctx.config().general.diff_renderer.cat_command = cat_command;
+    ctx.init_app()
+}
+
+/// The app, rendering files with [`fake_cat`].
+fn init_with_fake_cat(ctx: &mut TestContext) -> App {
+    let cat = fake_cat(ctx);
+    init(ctx, vec!["sh".into(), slashed(&cat)])
+}
+
+/// The app, rendering files with [`fake_cat`] held by the returned [`Held`].
+fn init_with_held_cat(ctx: &mut TestContext) -> (App, Held) {
+    let cat = slashed(&fake_cat(ctx));
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-cat"));
+    let app = init(ctx, held.command(&["sh", &cat]));
+    (app, held)
+}
+
+fn wait_for_preview(ctx: &mut TestContext, app: &mut App, text: &str) -> FinderFrame {
+    ctx.wait_for_finder(app, |finder| finder.preview_text().contains(text))
+}
+
+/// Update until `held` has started `runs` runs.
+fn wait_for_runs(ctx: &mut TestContext, app: &mut App, held: &Held, runs: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while held.runs().len() < runs {
+        assert!(
+            Instant::now() < deadline,
+            "{} runs:\n{}",
+            held.runs().len(),
+            ctx.redact_buffer()
+        );
+        ctx.update(app, vec![crossterm::event::Event::FocusGained]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Type `keys`, then update until `matched` items match: the list fills from a command on another
+/// thread.
+fn type_and_wait(ctx: &mut TestContext, app: &mut App, keys_: &str, matched: usize) -> FinderFrame {
+    ctx.update(app, keys(keys_));
+    ctx.wait_for_finder(app, |finder| finder.matched() == matched)
+}
+
+/// Update a few times, as ticks do, for whatever is due to happen to happen.
+fn settle(ctx: &mut TestContext, app: &mut App) {
+    for _ in 0..10 {
+        ctx.update(app, vec![crossterm::event::Event::FocusGained]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Whether the editor was opened, as `GITU_SHOW_EDITOR=true` opens it.
+fn edited(app: &App) -> bool {
+    app.state.current_cmd_log.entries.iter().any(|entry| {
+        matches!(
+            &*entry.read().unwrap(),
+            CmdLogEntry::Cmd { args, .. }
+                if args.trim_start_matches("cmd /C ").starts_with("true ")
+        )
+    })
+}
+
+#[test]
+fn moving_the_cursor_previews_the_selected_file_above_the_list() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+
+    let first = type_and_wait(&mut ctx, &mut app, ".zz-", 2)
+        .selected()
+        .unwrap();
+    wait_for_preview(&mut ctx, &mut app, contents(&first));
+
+    ctx.update(&mut app, keys("<down>"));
+    let second = ctx.finder().selected().unwrap();
+    assert_ne!(first, second);
+    let finder = wait_for_preview(&mut ctx, &mut app, contents(&second));
+    assert!(
+        !finder.preview_text().contains(contents(&first)),
+        "{finder:#?}"
+    );
+}
+
+/// files' command, which delta tui chooses by what is installed, is one command, and is what the
+/// command mode shows.
+#[test]
+fn files_command_is_the_one_chosen_by_what_is_installed() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_fake_cat(&mut ctx);
+
+    ctx.update(&mut app, keys(".<ctrl+s>"));
+
+    let finder = ctx.finder();
+    let chosen = crate::finder::app::chosen_sources(crate::finder::app::installed);
+    assert_eq!(finder.state().mode, "command", "{finder:#?}");
+    assert_eq!(finder.state().command, chosen["files"], "{finder:#?}");
+    assert_eq!(finder.input.trim(), format!("{}█| Δ ''", chosen["files"]));
+}
+
+/// By default the input row is the pipeline the finder runs: its command piped to its filter.
+#[test]
+fn the_input_row_is_a_pipeline_by_default() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(&mut ctx, "ls zz-*");
+
+    ctx.update(&mut app, keys(".zz"));
+
+    assert_eq!(ctx.finder().input.trim(), "ls zz-* | Δ zz█");
+}
+
+/// Every row of the list has a bar at its left edge, as a screen's selected section has, the
+/// selected row's being the cursor's.
+#[test]
+fn every_row_of_the_list_has_a_bar_at_its_left_edge() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+
+    for presentation in ["list", "tree"] {
+        let finder = match presentation {
+            "list" => type_and_wait(&mut ctx, &mut app, ".zz-", 2),
+            _ => {
+                ctx.update(&mut app, keys("<ctrl+l>"));
+                ctx.wait_for_finder(&mut app, |finder| finder.state().tree)
+            }
+        };
+        assert!(finder.list.len() > 1, "{presentation}: {finder:#?}");
+        assert!(
+            finder.list.iter().all(|row| row.starts_with('▌')),
+            "{presentation}: {finder:#?}"
+        );
+    }
+}
+
+#[test]
+fn typing_does_not_wait_for_the_preview() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let (mut app, held) = init_with_held_cat(&mut ctx);
+
+    let started = Instant::now();
+    let finder = type_and_wait(&mut ctx, &mut app, ".zz-two", 1);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the finder waited for the preview"
+    );
+    assert_eq!(finder.typed(), "zz-two", "{finder:#?}");
+    assert_eq!(finder.list.len(), 1, "{finder:#?}");
+    assert!(finder.list[0].contains("zz-two.txt"), "{finder:#?}");
+
+    held.release();
+    wait_for_preview(&mut ctx, &mut app, "two contents");
+}
+
+#[test]
+fn the_preview_of_a_file_the_cursor_has_left_is_never_shown() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let (mut app, held) = init_with_held_cat(&mut ctx);
+    let first = type_and_wait(&mut ctx, &mut app, ".zz-", 2)
+        .selected()
+        .unwrap();
+    wait_for_runs(&mut ctx, &mut app, &held, 1);
+
+    ctx.update(&mut app, keys("<down>"));
+    let second = ctx.finder().selected().unwrap();
+    held.release();
+    wait_for_preview(&mut ctx, &mut app, contents(&second));
+    settle(&mut ctx, &mut app);
+
+    for frame in ctx.frames() {
+        if let Some(finder) = FinderFrame::parse(frame) {
+            assert!(!finder.preview_text().contains(contents(&first)), "{frame}");
+        }
+    }
+}
+
+#[test]
+fn keys_that_arrive_together_start_one_preview_for_the_item_they_end_on() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let (mut app, held) = init_with_held_cat(&mut ctx);
+
+    type_and_wait(&mut ctx, &mut app, ".zz", 2);
+    wait_for_runs(&mut ctx, &mut app, &held, 1);
+
+    ctx.update(&mut app, keys("<down><up><down>"));
+    let selected = ctx.finder().selected().unwrap();
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    settle(&mut ctx, &mut app);
+
+    let runs = held.runs();
+    assert_eq!(runs.len(), 2, "{runs:#?}");
+    assert!(runs[1].args.contains(&selected), "{runs:#?}");
+}
+
+#[test]
+fn the_last_preview_stays_until_the_next_one_is_ready() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let (mut app, held) = init_with_held_cat(&mut ctx);
+    let first = type_and_wait(&mut ctx, &mut app, ".zz-", 2)
+        .selected()
+        .unwrap();
+    wait_for_runs(&mut ctx, &mut app, &held, 1);
+    held.release_run(&held.runs()[0]);
+    wait_for_preview(&mut ctx, &mut app, contents(&first));
+    let shown = ctx.frames().len();
+
+    ctx.update(&mut app, keys("<down>"));
+    let second = ctx.finder().selected().unwrap();
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    settle(&mut ctx, &mut app);
+    held.release();
+    wait_for_preview(&mut ctx, &mut app, contents(&second));
+
+    for frame in &ctx.frames()[shown..] {
+        let finder = FinderFrame::parse(frame).unwrap();
+        let preview = finder.preview_text();
+        assert!(
+            preview.contains(contents(&first)) || preview.contains(contents(&second)),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn a_files_preview_asks_for_only_its_first_lines() {
+    let mut ctx = setup_clone!();
+    let lines: String = (1..=5000).map(|n| format!("line {n}\n")).collect();
+    fs::write(ctx.dir.join("zz-big.txt"), lines).unwrap();
+    let mut app = init_with_fake_cat(&mut ctx);
+
+    ctx.update(&mut app, keys(".zz-big"));
+    wait_for_preview(&mut ctx, &mut app, "line 1");
+
+    let args = cat_args(&ctx);
+    assert!(
+        args.iter().all(|args| args.contains("--lines :")),
+        "{args:#?}"
+    );
+}
+
+/// The finder is a screen: what it opens goes on top of it, and coming back finds it as it was,
+/// drawn in the first frame after the key.
+#[test]
+fn right_opens_the_file_view_and_left_returns_to_the_finder_as_it_was() {
+    let mut ctx = setup_clone!();
+    for n in 0..30 {
+        fs::write(
+            ctx.dir.join(format!("zz-{n:02}.txt")),
+            format!("file {n}\n"),
+        )
+        .unwrap();
+    }
+    // Only these files listed, so that right opens one with nothing typed.
+    let mut app = init_with_file_command(&mut ctx, "ls zz-*");
+    type_and_wait(&mut ctx, &mut app, ".", 30);
+    ctx.update(&mut app, keys(&"<down>".repeat(15)));
+    let before = ctx.finder();
+    let selected = before.selected().unwrap();
+
+    ctx.update(&mut app, keys("<right>"));
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+    let n = selected.trim_start_matches("zz-").trim_end_matches(".txt");
+    let n: u32 = n.parse().unwrap();
+    assert!(
+        ctx.redact_buffer().contains(&format!("file {n}")),
+        "{}",
+        ctx.redact_buffer()
+    );
+
+    let drawn = ctx.frames().len();
+    ctx.update(&mut app, keys("<left>"));
+    let after = FinderFrame::parse(&ctx.frames()[drawn]).unwrap();
+    assert_eq!(after.input, before.input);
+    assert_eq!(after.list, before.list);
+}
+
+#[test]
+fn returning_from_the_editor_finds_the_finder_as_it_was() {
+    let mut ctx = setup_clone!();
+    bind_files_key(&mut ctx, "alt+enter", "edit");
+    two_files(&ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+    let before = type_and_wait(&mut ctx, &mut app, ".zz-two", 1);
+
+    ctx.update(&mut app, keys("<alt+enter>"));
+
+    assert!(edited(&app), "{}", ctx.redact_buffer());
+    let after = ctx.finder();
+    assert_eq!(after.input, before.input);
+    assert_eq!(after.list, before.list);
+}
+
+#[test]
+fn returning_to_the_finder_previews_the_file_as_it_now_is() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+    ctx.update(&mut app, keys(".zz-one"));
+    wait_for_preview(&mut ctx, &mut app, "one contents");
+    ctx.update(&mut app, keys("<right>"));
+
+    fs::write(ctx.dir.join("zz-one.txt"), "one edited\n").unwrap();
+    ctx.update(&mut app, keys("<left>"));
+
+    wait_for_preview(&mut ctx, &mut app, "one edited");
+}
+
+#[test]
+fn esc_closes_the_finder_and_alt_up_recalls_what_was_typed() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+    ctx.update(&mut app, keys(".zz-one<esc>"));
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+
+    ctx.update(&mut app, keys("."));
+    assert_eq!(ctx.finder().typed(), "");
+
+    ctx.update(&mut app, keys("<alt+up>"));
+    assert_eq!(ctx.finder().typed(), "zz-one");
+}
+
+/// left never closes the finder: esc and ctrl+c do.
+#[test]
+fn left_at_the_start_does_not_close_the_finder_and_esc_and_ctrl_c_do() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+
+    ctx.update(&mut app, keys(".zz-one<ctrl+a><left><left>"));
+    assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert_eq!(ctx.finder().typed(), "zz-one");
+
+    ctx.update(&mut app, keys("<esc>"));
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+
+    ctx.update(&mut app, keys(".<ctrl+c>"));
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+}
+
+/// The text cursor also moves with readline's keys.
+#[test]
+fn ctrl_b_and_ctrl_f_move_the_text_cursor() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_fake_cat(&mut ctx);
+
+    ctx.update(&mut app, keys(".ac<ctrl+b>b<ctrl+a><ctrl+f>X"));
+
+    assert_eq!(ctx.finder().typed(), "aXbc");
+}
+
+/// The style of the cells of the row showing `text`, as (fg, bg, modifier), for the cursor bar
+/// and for the cell at `x`.
+pub(super) fn row_styles(ctx: &TestContext, text: &str, x: usize) -> [(String, String, String); 2] {
+    let crate::term::TermBackend::Test { buffer, .. } = &ctx.term else {
+        unreachable!();
+    };
+    let width = buffer.width as usize;
+    let row = buffer
+        .cells
+        .chunks(width)
+        .find(|row| {
+            row.iter()
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>()
+                .contains(text)
+        })
+        .unwrap_or_else(|| panic!("no row with {text}:\n{}", ctx.redact_buffer()));
+    let style = |cell: &crate::term::TestCell| {
+        (
+            format!("{:?}", cell.fg),
+            format!("{:?}", cell.bg),
+            format!("{:?}", cell.modifier),
+        )
+    };
+    [style(&row[0]), style(&row[x])]
+}
+
+/// The finder's selected row looks like a screen's selected line, and what matches the filter is
+/// marked as `/` marks a match.
+#[test]
+fn the_finders_selected_row_and_matches_look_like_a_screens() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    // Only zz-one.txt listed, so that right opens it with nothing typed; the filter is typed
+    // after coming back.
+    let mut app = init_with_file_command(&mut ctx, "ls zz-o*");
+    type_and_wait(&mut ctx, &mut app, ".", 1);
+    ctx.update(&mut app, keys("<right><down>"));
+    assert!(
+        cursor_row(&ctx).contains("one contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+    let on_screen = row_styles(&ctx, "one contents", 2);
+
+    ctx.update(&mut app, keys("<left>"));
+    type_and_wait(&mut ctx, &mut app, "zz-on", 1);
+
+    assert_eq!(ctx.highlighted(), vec!["zz-on"]);
+    let in_finder = row_styles(&ctx, "▌zz-one.txt", 1 + "zz-one".len());
+    assert_eq!(in_finder, on_screen);
+}
+
+/// The row the cursor is on.
+fn cursor_row(ctx: &TestContext) -> String {
+    let screen = ctx.redact_buffer();
+    screen
+        .lines()
+        .find(|line| line.starts_with('▌'))
+        .unwrap_or_else(|| panic!("no cursor:\n{screen}"))
+        .to_owned()
+}
+
+/// Without a `cat-command`, the file view renders a file as a patch through the diff renderer,
+/// and so does the preview.
+#[test]
+fn the_preview_renders_a_file_as_the_file_view_does_without_a_cat_command() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys(".zz-one"));
+
+    wait_for_preview(&mut ctx, &mut app, "one contents");
+}
+
+/// A preview the cursor has moved past is not rendered to the end: a key held down would
+/// otherwise start a renderer for every item it passes.
+#[test]
+fn a_preview_the_cursor_has_left_is_killed() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let (mut app, held) = init_with_held_cat(&mut ctx);
+    type_and_wait(&mut ctx, &mut app, ".zz-", 2);
+    wait_for_runs(&mut ctx, &mut app, &held, 1);
+    ctx.update(&mut app, keys("<down>"));
+    let second = ctx.finder().selected().unwrap();
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+
+    held.release();
+    wait_for_preview(&mut ctx, &mut app, contents(&second));
+    settle(&mut ctx, &mut app);
+
+    let runs = held.runs();
+    assert!(!runs[0].finished, "{runs:#?}");
+    assert!(runs[1].finished, "{runs:#?}");
+}
+
+/// The app, listing files with the shell command `file_command`.
+fn init_with_file_command(ctx: &mut TestContext, file_command: &str) -> App {
+    ctx.config()
+        .general
+        .apps
+        .get_mut("files")
+        .unwrap()
+        .insert("source".to_owned(), file_command.to_owned());
+    init_with_fake_cat(ctx)
+}
+
+/// `ctx` with the files app's `key` doing `target`, `edit` or `alt-edit`, to the selected file,
+/// as no key does by default.
+fn bind_files_key(ctx: &mut TestContext, key: &str, target: &str) {
+    ctx.config()
+        .general
+        .apps
+        .get_mut("files")
+        .unwrap()
+        .insert(key.to_owned(), format!("{target} {{text}}"));
+}
+
+/// `argv` as one shell command.
+fn shell(argv: &[String]) -> String {
+    shell_words::join(argv)
+}
+
+#[test]
+fn dot_lists_what_file_command_prints() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(&mut ctx, "printf 'one.txt\\ntwo.txt\\n'");
+
+    ctx.update(&mut app, keys("."));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
+    assert_eq!(finder.items(), ["one.txt", "two.txt"]);
+}
+
+#[test]
+fn the_default_file_command_lists_untracked_files_and_not_ignored_ones() {
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join(".gitignore"), "zz-ignored.txt\n").unwrap();
+    fs::write(ctx.dir.join("zz-ignored.txt"), "ignored\n").unwrap();
+    fs::write(ctx.dir.join("zz-new.txt"), "new\n").unwrap();
+    let mut app = init_with_fake_cat(&mut ctx);
+
+    ctx.update(&mut app, keys(".zz-"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| !finder.items().is_empty());
+    assert_eq!(finder.items(), ["zz-new.txt"]);
+}
+
+#[test]
+fn the_default_file_command_lists_files_outside_a_repository() {
+    let mut ctx = setup_clone!();
+    // Outside every repository, as `testfiles` is inside this one.
+    let outside = temp_dir::TempDir::new().unwrap();
+    let standalone = outside.path().join("standalone");
+    fs::create_dir_all(standalone.join("sub")).unwrap();
+    fs::write(standalone.join("notes.md"), "# Notes\n").unwrap();
+    fs::write(standalone.join("sub").join("zz-deep.txt"), "deep\n").unwrap();
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        [
+            "gitu",
+            standalone.join("notes.md").to_str().unwrap(),
+            "--root",
+            standalone.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    let mut app = ctx.init_app_without_repo(args);
+
+    ctx.update(&mut app, keys(".zz-"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| !finder.items().is_empty());
+    assert_eq!(finder.items(), ["sub/zz-deep.txt"]);
+}
+
+/// The finder opens with what the command has printed so far, and can be typed in while it runs.
+#[test]
+fn the_finder_does_not_wait_for_file_command_to_finish() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    held.print_first("zz-first.txt\nother.txt\n");
+    let command = shell(&held.command(&["echo", "zz-second.txt"]));
+    let mut app = init_with_file_command(&mut ctx, &command);
+
+    let started = Instant::now();
+    ctx.update(&mut app, keys("."));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the finder waited for the command"
+    );
+    assert_eq!(finder.items(), ["zz-first.txt", "other.txt"]);
+
+    ctx.update(&mut app, keys("zz"));
+    assert_eq!(ctx.finder().items(), ["zz-first.txt"]);
+
+    held.release();
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
+    assert_eq!(finder.items(), ["zz-first.txt", "zz-second.txt"]);
+}
+
+#[test]
+fn the_command_is_the_file_command() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(&mut ctx, "printf 'one.txt\\n'");
+
+    ctx.update(&mut app, keys("."));
+
+    assert_eq!(ctx.finder().state().command, "printf 'one.txt\\n'");
+}
+
+/// Coming back to the finder shows the list as it was at once, and runs the command again in the
+/// background, since what was done while away may have changed what it lists.
+#[test]
+fn returning_runs_file_command_again_and_keeps_the_cursor_on_its_item() {
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join("zz-b.txt"), "b\n").unwrap();
+    fs::write(ctx.dir.join("zz-c.txt"), "c\n").unwrap();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    held.release();
+    let command = shell(&held.command(&["sh", "-c", "ls zz-*"]));
+    let mut app = init_with_file_command(&mut ctx, &command);
+    ctx.update(&mut app, keys("."));
+    ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
+    ctx.update(&mut app, keys("<down>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "zz-c.txt");
+    ctx.update(&mut app, keys("<right>"));
+
+    held.hold();
+    fs::write(ctx.dir.join("zz-a.txt"), "a\n").unwrap();
+    let runs = held.runs().len();
+    let drawn = ctx.frames().len();
+    ctx.update(&mut app, keys("<left>"));
+
+    let back = FinderFrame::parse(&ctx.frames()[drawn]).unwrap();
+    assert_eq!(back.items(), ["zz-b.txt", "zz-c.txt"]);
+    // The cursor's row is told by the finder's state, not by the frame, so it is checked
+    // while the run is held, as the list is still what that frame showed.
+    let now = ctx.finder();
+    assert_eq!(now.items(), back.items());
+    assert_eq!(now.selected().unwrap(), "zz-c.txt");
+    wait_for_runs(&mut ctx, &mut app, &held, runs + 1);
+
+    held.release();
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 3);
+    assert_eq!(finder.items(), ["zz-a.txt", "zz-b.txt", "zz-c.txt"]);
+    assert_eq!(finder.selected().unwrap(), "zz-c.txt");
+}
+
+#[test]
+fn if_the_cursors_item_is_gone_after_returning_the_cursor_stays_where_it_was() {
+    let mut ctx = setup_clone!();
+    for name in ["zz-a.txt", "zz-b.txt", "zz-c.txt"] {
+        fs::write(ctx.dir.join(name), "x\n").unwrap();
+    }
+    let mut app = init_with_file_command(&mut ctx, "ls zz-*");
+    ctx.update(&mut app, keys("."));
+    ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 3);
+    ctx.update(&mut app, keys("<down><right>"));
+
+    fs::remove_file(ctx.dir.join("zz-b.txt")).unwrap();
+    ctx.update(&mut app, keys("<left>"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
+    assert_eq!(finder.selected().unwrap(), "zz-c.txt");
+}
+
+/// What is typed matches an item if each of its words does, in any order, as in fzf.
+#[test]
+fn a_filter_of_several_words_matches_items_each_word_matches() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(
+        &mut ctx,
+        "printf 'chasm/lib/activity.go\\nchasm/lib/workflow.go\\nservice/history/activity.go\\n'",
+    );
+    ctx.update(&mut app, keys("."));
+    ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 3);
+
+    ctx.update(&mut app, keys("cha lib act"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 1);
+    assert_eq!(finder.items(), ["chasm/lib/activity.go"]);
+
+    ctx.update(&mut app, keys("<ctrl+u>act cha"));
+    // Its letters are in "service/history/activity.go" too, but scattered.
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "act cha");
+    assert_eq!(finder.items()[0], "chasm/lib/activity.go");
+}
+
+#[test]
+fn the_best_matches_come_first() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(
+        &mut ctx,
+        "printf 'fix-eat-bug\\nfeature/test\\nfeature\\nfeat\\n'",
+    );
+    ctx.update(&mut app, keys("."));
+    ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 4);
+
+    ctx.update(&mut app, keys("feat"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "feat");
+    let items = finder.items();
+    assert_eq!(items.len(), 4, "{items:?}");
+    assert_eq!(items[0], "feat");
+    assert_eq!(items[3], "fix-eat-bug");
+}
+
+#[test]
+fn lower_case_letters_match_either_case() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(&mut ctx, "printf 'Feature\\nfeature\\nFEATURE\\n'");
+    ctx.update(&mut app, keys("."));
+    ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 3);
+
+    ctx.update(&mut app, keys("fea"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "fea");
+    assert_eq!(finder.items().len(), 3);
+}
+
+/// right pressed while the list is still coming opens the item meant, once it has arrived.
+#[test]
+fn right_before_the_list_is_complete_opens_the_item_once_it_is() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    let command = shell(&held.command(&["sh", "-c", "ls zz-t*"]));
+    let mut app = init_with_file_command(&mut ctx, &command);
+    let releaser = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        held.release();
+        held
+    });
+
+    ctx.update(&mut app, keys(".<right>"));
+
+    let _held = releaser.join().unwrap();
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert!(
+        ctx.redact_buffer().contains("two contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// right does not wait for a list that takes too long, and says so.
+#[test]
+fn right_says_so_when_the_list_takes_too_long() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    let command = shell(&held.command(&["sh", "-c", "ls zz-*"]));
+    let mut app = init_with_file_command(&mut ctx, &command);
+
+    ctx.update(&mut app, keys(".<right>"));
+
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("The list is still being made: try again when it is"),
+        "{screen}"
+    );
+    assert!(ctx.shows_finder(), "{screen}");
+}
+
+/// `a/z.txt`, `a/y.txt`, `a/b/c.txt` and `top.txt`, listed by a `file-command` that sees files
+/// created later.
+fn tree_files(ctx: &mut TestContext) -> App {
+    fs::create_dir_all(ctx.dir.join("a").join("b")).unwrap();
+    fs::write(ctx.dir.join("a").join("z.txt"), "z contents\n").unwrap();
+    fs::write(ctx.dir.join("a").join("y.txt"), "y contents\n").unwrap();
+    fs::write(ctx.dir.join("a").join("b").join("c.txt"), "c contents\n").unwrap();
+    fs::write(ctx.dir.join("top.txt"), "top contents\n").unwrap();
+    init_with_file_command(ctx, "find a top.txt -type f")
+}
+
+/// The tree, switched to from `a/z.txt` selected in the list.
+fn tree_at_a(ctx: &mut TestContext, app: &mut App) -> FinderFrame {
+    type_and_wait(ctx, app, ".a/z.txt", 1);
+    ctx.update(app, keys("<ctrl+l>"));
+    ctx.finder()
+}
+
+/// The tree's rows as drawn, indented, without the cursor's column.
+fn tree_rows(finder: &FinderFrame) -> Vec<String> {
+    finder
+        .list
+        .iter()
+        .map(|row| {
+            row.chars()
+                .skip(1)
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// Switching to the tree moves nothing: it is unfolded down to the file selected in the list,
+/// with the cursor on it, directories before files.
+#[test]
+fn ctrl_l_shows_the_tree_unfolded_down_to_the_selected_file_with_the_cursor_on_it() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+
+    let finder = tree_at_a(&mut ctx, &mut app);
+
+    assert_eq!(
+        tree_rows(&finder),
+        ["a/", "  b/", "  y.txt", "  z.txt", "top.txt"]
+    );
+    assert_eq!(finder.selected().unwrap(), "z.txt");
+    assert!(finder.state().tree);
+}
+
+/// right on a folded directory unfolds it where it is; on an unfolded one it goes to its first
+/// entry; on a file it opens the file view.
+#[test]
+fn right_unfolds_a_directory_in_place_and_opens_a_file() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("<up><up><right>"));
+    let finder = ctx.finder();
+    assert_eq!(
+        tree_rows(&finder),
+        ["a/", "  b/", "    c.txt", "  y.txt", "  z.txt", "top.txt"]
+    );
+    assert_eq!(finder.selected().unwrap(), "b/");
+
+    ctx.update(&mut app, keys("<right>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "c.txt");
+
+    ctx.update(&mut app, keys("<right>"));
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert!(
+        ctx.redact_buffer().contains("c contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// left on an unfolded directory folds it, and elsewhere goes to the directory above; at the top
+/// it does nothing, as left never closes a finder.
+#[test]
+fn left_folds_a_directory_or_goes_to_the_one_above() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("<left>"));
+    let finder = ctx.finder();
+    assert_eq!(finder.selected().unwrap(), "a/");
+    assert_eq!(tree_rows(&finder).len(), 5);
+
+    ctx.update(&mut app, keys("<left>"));
+    let finder = ctx.finder();
+    assert_eq!(tree_rows(&finder), ["a/", "top.txt"]);
+    assert_eq!(finder.selected().unwrap(), "a/");
+
+    ctx.update(&mut app, keys("<left>"));
+    let finder = ctx.finder();
+    assert_eq!(tree_rows(&finder), ["a/", "top.txt"]);
+    assert!(ctx.shows_finder());
+}
+
+/// Switching back to the list puts its cursor on the file the tree's cursor is on.
+#[test]
+fn ctrl_l_back_puts_the_lists_cursor_on_the_file_selected_in_the_tree() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    type_and_wait(&mut ctx, &mut app, ".", 4);
+    ctx.update(&mut app, keys("<ctrl+l>"));
+    // To the top, a/ folded, then into it and down to y.txt, after b/.
+    ctx.update(&mut app, keys(&"<up>".repeat(6)));
+    ctx.update(&mut app, keys("<left>"));
+    assert_eq!(tree_rows(&ctx.finder()), ["a/", "top.txt"]);
+    ctx.update(&mut app, keys("<right><right><down>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "y.txt");
+
+    ctx.update(&mut app, keys("<ctrl+l>"));
+
+    let finder = ctx.finder();
+    assert!(!finder.state().tree);
+    assert_eq!(finder.selected().unwrap(), "a/y.txt");
+}
+
+#[test]
+fn ctrl_l_goes_back_to_the_list_with_its_filter() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("<ctrl+l>"));
+
+    let finder = ctx.finder();
+    assert_eq!(finder.typed(), "a/z.txt");
+    assert_eq!(finder.selected().unwrap(), "a/z.txt");
+}
+
+#[test]
+fn a_key_that_edits_opens_the_editor_on_a_file_in_the_tree() {
+    let mut ctx = setup_clone!();
+    bind_files_key(&mut ctx, "alt+enter", "edit");
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("<alt+enter>"));
+
+    assert!(edited(&app), "{}", ctx.redact_buffer());
+}
+
+/// In the tree, nothing is typed: its input row is empty, and letters do nothing.
+#[test]
+fn typing_in_the_tree_does_nothing() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    let before = tree_at_a(&mut ctx, &mut app);
+    assert_eq!(before.input.trim(), "", "{before:#?}");
+
+    ctx.update(&mut app, keys("zx"));
+
+    let after = ctx.finder();
+    assert_eq!(tree_rows(&after), tree_rows(&before));
+    assert_eq!(after.input.trim(), "", "{after:#?}");
+}
+
+/// A directory has no preview: its entries are in the tree.
+#[test]
+fn a_directorys_preview_is_empty() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+    wait_for_preview(&mut ctx, &mut app, "z contents");
+
+    ctx.update(&mut app, keys("<up><up>"));
+    settle(&mut ctx, &mut app);
+
+    let finder = ctx.finder();
+    assert!(finder.preview_text().trim().is_empty(), "{finder:#?}");
+}
+
+/// A directory in the list, as `git ls-files` lists a submodule, has no preview either, rather
+/// than an error saying it cannot be read.
+#[test]
+fn a_directory_in_the_list_has_no_preview() {
+    let mut ctx = setup_clone!();
+    fs::create_dir_all(ctx.dir.join("zz-dir")).unwrap();
+    fs::write(ctx.dir.join("zz-file.txt"), "zz-file contents\n").unwrap();
+    let mut app = init_with_file_command(&mut ctx, "printf 'zz-file.txt\\nzz-dir\\n'");
+    type_and_wait(&mut ctx, &mut app, ".zz-file", 1);
+    wait_for_preview(&mut ctx, &mut app, "zz-file contents");
+
+    type_and_wait(&mut ctx, &mut app, "<ctrl+u>zz-dir", 1);
+    settle(&mut ctx, &mut app);
+
+    let finder = ctx.finder();
+    assert_eq!(finder.selected().unwrap(), "zz-dir");
+    assert!(finder.preview_text().trim().is_empty(), "{finder:#?}");
+}
+
+/// Typing a path that no file matches, then a key that edits, makes that file and edits it; the
+/// list then lists it.
+#[test]
+fn a_key_that_edits_a_path_that_matches_nothing_creates_that_file() {
+    let mut ctx = setup_clone!();
+    bind_files_key(&mut ctx, "alt+enter", "edit");
+    let mut app = tree_files(&mut ctx);
+    // In a/, which the list's command lists.
+    type_and_wait(&mut ctx, &mut app, ".a/zz-new.txt", 0);
+
+    ctx.update(&mut app, keys("<alt+enter>"));
+
+    assert!(ctx.dir.join("a").join("zz-new.txt").is_file());
+    assert!(edited(&app), "{}", ctx.redact_buffer());
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(finder.items(), ["a/zz-new.txt"]);
+}
+
+/// As fsi does, a new file's path may go into directories that do not exist yet.
+#[test]
+fn a_new_files_path_may_make_directories() {
+    let mut ctx = setup_clone!();
+    bind_files_key(&mut ctx, "alt+enter", "edit");
+    let mut app = tree_files(&mut ctx);
+    type_and_wait(&mut ctx, &mut app, ".x/y/new.txt", 0);
+
+    ctx.update(&mut app, keys("<alt+enter>"));
+
+    assert!(ctx.dir.join("x").join("y").join("new.txt").is_file());
+}
+
+#[test]
+fn returning_to_the_tree_from_a_file_finds_it_as_it_was() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+    ctx.update(&mut app, keys("<up><up><right>"));
+    let before = ctx.finder();
+
+    ctx.update(&mut app, keys("<down><right>"));
+    ctx.update(&mut app, keys("<left>"));
+
+    let after = ctx.finder();
+    assert_eq!(tree_rows(&after), tree_rows(&before));
+    assert_eq!(after.selected().unwrap(), "c.txt");
+}
+
+/// The finder on top of the screen stack.
+fn finder_of(app: &mut App) -> &mut crate::finder::Finder {
+    app.state
+        .screens
+        .last_mut()
+        .unwrap()
+        .finder
+        .as_deref_mut()
+        .unwrap()
+}
+
+#[test]
+fn ctrl_s_moves_between_the_command_and_the_filter_each_keeping_its_text() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(&mut ctx, "printf 'a.txt\\nb.txt\\n'");
+    type_and_wait(&mut ctx, &mut app, ".a", 1);
+
+    ctx.update(&mut app, keys("<ctrl+s>"));
+    let finder = ctx.finder();
+    assert_eq!(finder.typed(), "printf 'a.txt\\nb.txt\\n'");
+    assert_eq!(finder.state().filter, "a", "{finder:#?}");
+
+    ctx.update(&mut app, keys("<ctrl+s>"));
+    let finder = ctx.finder();
+    assert_eq!(finder.typed(), "a");
+    assert_eq!(
+        finder.state().command,
+        "printf 'a.txt\\nb.txt\\n'",
+        "{finder:#?}"
+    );
+}
+
+/// In a command with `{query}` in it, the cursor starts in the query: typing fills it in and runs
+/// the command again, and the rest of the command stays as it was.
+#[test]
+fn in_the_command_typing_changes_only_the_query() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(&mut ctx, "printf '%s\\n' {query}-one {query}-two");
+    ctx.update(&mut app, keys("."));
+
+    ctx.update(&mut app, keys("<ctrl+s>x"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items() == ["x-one", "x-two"]);
+    assert_eq!(finder.state().query, "x");
+    assert_eq!(
+        finder.state().command,
+        "printf '%s\\n' {query}-one {query}-two",
+        "{finder:#?}"
+    );
+}
+
+/// The finder in its command mode, over a held command that echoes `words`.
+fn in_command_mode(ctx: &mut TestContext, held: &Held, words: &str) -> App {
+    let command = shell(&held.command(&["echo"])) + " " + words;
+    let mut app = init_with_file_command(ctx, &command);
+    ctx.update(&mut app, keys(".<ctrl+s>"));
+    app
+}
+
+#[test]
+fn each_change_to_the_command_runs_it_again_and_kills_the_run_before() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    let mut app = in_command_mode(&mut ctx, &held, "a");
+    wait_for_runs(&mut ctx, &mut app, &held, 1);
+
+    ctx.update(&mut app, keys("b"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    ctx.update(&mut app, keys("c"));
+    wait_for_runs(&mut ctx, &mut app, &held, 3);
+
+    held.release();
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["abc"]);
+    settle(&mut ctx, &mut app);
+    let runs = held.runs();
+    assert!(!runs[0].finished && !runs[1].finished, "{runs:#?}");
+    assert!(runs[2].finished, "{runs:#?}");
+}
+
+#[test]
+fn rows_of_a_run_that_was_superseded_never_show() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    let mut app = in_command_mode(&mut ctx, &held, "first");
+    wait_for_runs(&mut ctx, &mut app, &held, 1);
+
+    ctx.update(&mut app, keys("<ctrl+w>second"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    held.release_run(&held.runs()[1]);
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["second"]);
+    held.release_run(&held.runs()[0]);
+    settle(&mut ctx, &mut app);
+
+    for frame in ctx.frames() {
+        if let Some(finder) = FinderFrame::parse(frame) {
+            assert!(!finder.items().contains(&"first".to_owned()), "{frame}");
+        }
+    }
+}
+
+#[test]
+fn rows_of_a_run_show_while_it_runs_filtered_by_the_filter() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    held.release();
+    let mut app = in_command_mode(&mut ctx, &held, "x");
+    ctx.update(&mut app, keys("<ctrl+s>an<ctrl+s>"));
+    held.hold();
+    held.print_first("apple\nbanana\n");
+
+    ctx.update(&mut app, keys("y"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items() == ["banana"]);
+    let runs = held.runs();
+    assert!(!runs.last().unwrap().finished, "{runs:#?} {finder:#?}");
+}
+
+#[test]
+fn typing_in_the_command_does_not_wait_for_it() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    let mut app = in_command_mode(&mut ctx, &held, "x");
+
+    for (n, c) in "abcde".chars().enumerate() {
+        let started = Instant::now();
+        ctx.update(&mut app, keys(&c.to_string()));
+        assert!(started.elapsed() < Duration::from_secs(5), "waited at {n}");
+        let typed = ctx.finder().typed();
+        let so_far: String = "abcde".chars().take(n + 1).collect();
+        assert!(typed.ends_with(&format!("x{so_far}")), "{typed}");
+    }
+}
+
+#[test]
+fn keys_that_arrive_together_run_the_command_once() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    let mut app = in_command_mode(&mut ctx, &held, "x");
+    wait_for_runs(&mut ctx, &mut app, &held, 1);
+
+    ctx.update(&mut app, keys("abc"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    settle(&mut ctx, &mut app);
+
+    let runs = held.runs();
+    assert_eq!(runs.len(), 2, "{runs:#?}");
+    assert!(runs[1].args.ends_with("xabc"), "{runs:#?}");
+}
+
+#[test]
+fn keys_typed_within_the_debounce_run_the_command_once() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    let mut app = in_command_mode(&mut ctx, &held, "x");
+    wait_for_runs(&mut ctx, &mut app, &held, 1);
+    finder_of(&mut app).debounce = Duration::from_secs(1);
+
+    ctx.update(&mut app, keys("a"));
+    // Long enough for a run started by `a` to have recorded itself, and well within the
+    // debounce.
+    std::thread::sleep(Duration::from_millis(300));
+    settle(&mut ctx, &mut app);
+    ctx.update(&mut app, keys("b"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    std::thread::sleep(Duration::from_millis(1200));
+    settle(&mut ctx, &mut app);
+
+    let runs = held.runs();
+    assert_eq!(runs.len(), 2, "{runs:#?}");
+    assert!(runs[1].args.ends_with("xab"), "{runs:#?}");
+}
+
+#[test]
+fn returning_to_the_finder_keeps_its_input_mode_and_every_text() {
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join("x-one"), "one\n").unwrap();
+    let mut app = init_with_file_command(&mut ctx, "printf '%s\\n' {query}-one {query}-two");
+    ctx.update(&mut app, keys("."));
+    ctx.update(&mut app, keys("<ctrl+s>x"));
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["x-one", "x-two"]);
+    ctx.update(&mut app, keys("<ctrl+s>one<ctrl+s>"));
+    let before = ctx.finder();
+    assert_eq!(
+        (before.state().mode, before.state().query.as_str()),
+        ("command", "x")
+    );
+
+    ctx.update(&mut app, keys("<enter><left>"));
+
+    let after = ctx.finder();
+    assert_eq!(after.input, before.input);
+    assert_eq!(after.state(), before.state());
+}
+
+#[test]
+fn a_command_that_fails_shows_its_error_in_the_list_and_the_finder_stays_usable() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(&mut ctx, "echo oops >&2; exit 3");
+
+    ctx.update(&mut app, keys("."));
+    let finder = ctx.wait_for_finder(&mut app, |finder| {
+        finder.list.iter().any(|row| row.contains("oops"))
+    });
+    assert!(finder.selected().is_none(), "{finder:#?}");
+
+    ctx.update(&mut app, keys("<ctrl+s><ctrl+u>printf 'a.txt\\n'"));
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["a.txt"]);
+}
+
+/// A path or command wider than the terminal is cut, so that each of the finder's rows stays one
+/// row.
+#[test]
+fn rows_wider_than_the_terminal_are_cut() {
+    let mut ctx = setup_clone!();
+    let long = "d/".repeat(60) + "file.txt";
+    let command = format!("printf '{long}\\nshort.txt\\n' # {}", "x".repeat(100));
+    let mut app = init_with_file_command(&mut ctx, &command);
+
+    let finder = type_and_wait(&mut ctx, &mut app, ".", 2);
+
+    assert_eq!(finder.items().len(), 2, "{finder:#?}");
+    assert!(finder.items()[1] == "short.txt", "{finder:#?}");
+    ctx.update(&mut app, keys("<ctrl+s>"));
+    let finder = ctx.finder();
+    assert!(finder.input.chars().count() <= 80, "{finder:#?}");
+}
+
+#[test]
+fn right_opens_a_file_whose_name_has_a_space() {
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join("zz a b.txt"), "spaced contents\n").unwrap();
+    let mut app = init_with_file_command(&mut ctx, "printf '%s\\n' 'zz a b.txt'");
+    type_and_wait(&mut ctx, &mut app, ".", 1);
+
+    ctx.update(&mut app, keys("<right>"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!ctx.shows_finder(), "{screen}");
+    assert!(screen.contains("spaced contents"), "{screen}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_key_that_alt_edits_opens_the_file_in_the_alt_editor() {
+    let mut ctx = setup_clone!();
+    bind_files_key(&mut ctx, "alt+enter", "alt-edit");
+    two_files(&ctx);
+    super::finder_search::with_recording_alt_editor(&mut ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+    type_and_wait(&mut ctx, &mut app, ".zz-two", 1);
+
+    ctx.update(&mut app, keys("<alt+enter>"));
+
+    assert_eq!(
+        super::finder_search::wait_for_opened(&mut ctx, &mut app),
+        "zz-two.txt\n"
+    );
+}
+
+/// tab moves between the parts of the input row, and never moves the list's cursor.
+#[test]
+fn tab_does_not_move_the_finders_cursor() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+    let finder = type_and_wait(&mut ctx, &mut app, ".zz-", 2);
+    let selected = finder.selected();
+
+    ctx.update(&mut app, keys("<tab>"));
+
+    assert_eq!(ctx.finder().selected(), selected);
+}
+
+/// Within what is typed, left and right move the text cursor.
+#[test]
+fn left_and_right_move_the_text_cursor_within_what_is_typed() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_fake_cat(&mut ctx);
+
+    ctx.update(&mut app, keys(".ac<left>b<left><left><right>X"));
+
+    assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert_eq!(ctx.finder().typed(), "aXbc");
+}
+
+/// enter opens the selected file in the file view, with a filter typed as without.
+#[test]
+fn enter_opens_the_file_view() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+    type_and_wait(&mut ctx, &mut app, ".zz-two", 1);
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert!(!edited(&app), "{}", ctx.redact_buffer());
+    assert!(
+        ctx.redact_buffer().contains("two contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// With text typed, right only moves the text cursor, and at the end of the text does nothing:
+/// it never opens the item, so that holding it to reach the end does not. With nothing typed,
+/// right opens the item.
+#[test]
+fn right_opens_the_item_only_with_nothing_typed() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_file_command(&mut ctx, "printf 'zz-two.txt\\n'");
+    type_and_wait(&mut ctx, &mut app, ".zz-two", 1);
+
+    ctx.update(&mut app, keys("<left><right><right><right>"));
+    assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert_eq!(ctx.finder().typed(), "zz-two");
+
+    ctx.update(&mut app, keys("<ctrl+u>"));
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    ctx.update(&mut app, keys("<right>"));
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert!(
+        ctx.redact_buffer().contains("two contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// Moving the text cursor, by a character or a word, does not run the source again: only a
+/// change to what is typed does.
+#[test]
+fn moving_the_text_cursor_does_not_run_the_command_again() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    held.release();
+    let mut app = in_command_mode(&mut ctx, &held, "a");
+    wait_for_runs(&mut ctx, &mut app, &held, 1);
+    ctx.update(&mut app, keys("<space>bc"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    settle(&mut ctx, &mut app);
+    let runs = held.runs().len();
+
+    ctx.update(
+        &mut app,
+        keys("<alt+left><alt+b><left><alt+right><alt+f><ctrl+a><ctrl+e>"),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    settle(&mut ctx, &mut app);
+
+    assert_eq!(held.runs().len(), runs, "{:#?}", held.runs());
+}
+
+/// alt+left and alt+right move the text cursor by a word.
+#[test]
+fn alt_left_and_alt_right_move_the_text_cursor_by_a_word() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_fake_cat(&mut ctx);
+
+    ctx.update(
+        &mut app,
+        keys(".ab cd<alt+left>X<alt+left><alt+left><alt+right>Y"),
+    );
+
+    assert_eq!(ctx.finder().typed(), "abY Xcd");
+}
+
+/// The preview takes the same rows whatever it shows, so the input row stays where it is as the
+/// cursor moves.
+#[test]
+fn the_input_row_stays_put_as_the_cursor_moves_through_the_tree() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+    let drawn = ctx.frames().len();
+
+    for _ in 0..4 {
+        ctx.update(&mut app, keys("<up>"));
+        settle(&mut ctx, &mut app);
+    }
+
+    let rows: std::collections::BTreeSet<usize> = ctx.frames()[drawn..]
+        .iter()
+        .filter_map(|frame| FinderFrame::parse(frame))
+        .map(|finder| finder.preview.len())
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+}
+
+/// A run of the command again shows the rows listed before until it lists rows of its own, so
+/// that the list does not empty and fill again as a query is typed.
+#[test]
+fn the_list_shows_what_it_listed_until_a_new_run_lists_something() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
+    held.release();
+    let mut app = in_command_mode(&mut ctx, &held, "old");
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["old"]);
+    held.hold();
+    let drawn = ctx.frames().len();
+
+    ctx.update(&mut app, keys("<ctrl+w>new"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    settle(&mut ctx, &mut app);
+    held.release();
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["new"]);
+
+    for frame in &ctx.frames()[drawn..] {
+        if let Some(finder) = FinderFrame::parse(frame) {
+            assert!(!finder.items().is_empty(), "{frame}");
+        }
+    }
+}
+
+/// A finder over `item-00` to `item-29` in a terminal tall enough for a list of 12 rows.
+fn thirty_items(test: &str) -> (TestContext, App) {
+    let mut ctx = TestContext::setup_clone_sized(test, (80, 40));
+    let names: Vec<String> = (0..30).map(|n| format!("item-{n:02}")).collect();
+    let mut app = init_with_file_command(&mut ctx, &format!("printf '%s\\n' {}", names.join(" ")));
+    type_and_wait(&mut ctx, &mut app, ".", 30);
+    (ctx, app)
+}
+
+/// The item on the list's first row.
+fn top(ctx: &TestContext) -> String {
+    ctx.finder().items()[0].clone()
+}
+
+/// As in fzf, the list scrolls only when the cursor comes within 3 rows of its bottom, and
+/// then a row at a time.
+#[test]
+fn the_list_scrolls_only_near_its_bottom_a_row_at_a_time() {
+    let (mut ctx, mut app) = thirty_items(function_name!());
+    assert_eq!(ctx.finder().list.len(), 12);
+
+    ctx.update(&mut app, keys(&"<down>".repeat(8)));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-08");
+    assert_eq!(top(&ctx), "item-00");
+
+    ctx.update(&mut app, keys("<down>"));
+    assert_eq!(top(&ctx), "item-01");
+    ctx.update(&mut app, keys("<down>"));
+    assert_eq!(top(&ctx), "item-02");
+}
+
+/// Moving back up, the list stays until the cursor comes within 3 rows of its top.
+#[test]
+fn moving_up_the_list_scrolls_only_near_its_top() {
+    let (mut ctx, mut app) = thirty_items(function_name!());
+    ctx.update(&mut app, keys(&"<down>".repeat(10)));
+    assert_eq!(top(&ctx), "item-02");
+
+    ctx.update(&mut app, keys(&"<up>".repeat(5)));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-05");
+    assert_eq!(top(&ctx), "item-02");
+
+    ctx.update(&mut app, keys("<up>"));
+    assert_eq!(top(&ctx), "item-01");
+}
+
+/// The cursor stops at the ends of the list, and at the end the list is full.
+#[test]
+fn the_cursor_stops_at_the_ends_of_the_list() {
+    let (mut ctx, mut app) = thirty_items(function_name!());
+
+    ctx.update(&mut app, keys("<up>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-00");
+
+    ctx.update(&mut app, keys(&"<down>".repeat(40)));
+    let finder = ctx.finder();
+    assert_eq!(finder.selected().unwrap(), "item-29");
+    assert_eq!(finder.list.len(), 12);
+    assert_eq!(finder.items()[11], "item-29");
+}
+
+/// A turn of the mouse wheel at row `row` of the screen.
+fn wheel(down: bool, row: u16) -> Vec<crossterm::event::Event> {
+    use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
+    vec![Event::Mouse(MouseEvent {
+        kind: if down {
+            MouseEventKind::ScrollDown
+        } else {
+            MouseEventKind::ScrollUp
+        },
+        column: 10,
+        row,
+        modifiers: KeyModifiers::NONE,
+    })]
+}
+
+/// With mouse support, the wheel over the preview scrolls it.
+#[test]
+fn the_mouse_wheel_scrolls_the_preview() {
+    let mut ctx = setup_clone!();
+    let lines: String = (1..=60).map(|n| format!("line {n:02}\n")).collect();
+    fs::write(ctx.dir.join("zz-long.txt"), lines).unwrap();
+    ctx.config().general.mouse_support = true;
+    let mut app = init_with_fake_cat(&mut ctx);
+    type_and_wait(&mut ctx, &mut app, ".zz-long", 1);
+    wait_for_preview(&mut ctx, &mut app, "line 01");
+
+    ctx.update(&mut app, wheel(true, 3));
+
+    let preview = ctx.finder().preview_text();
+    assert!(!preview.contains("line 01"), "{preview}");
+    ctx.update(&mut app, wheel(false, 3));
+    let preview = ctx.finder().preview_text();
+    assert!(preview.contains("line 01"), "{preview}");
+}
+
+/// With mouse support, the wheel over the list moves the cursor, as in fzf.
+#[test]
+fn the_mouse_wheel_over_the_list_moves_the_cursor() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    ctx.config().general.mouse_support = true;
+    let mut app = init_with_fake_cat(&mut ctx);
+    let finder = type_and_wait(&mut ctx, &mut app, ".zz-", 2);
+    let first = finder.selected().unwrap();
+
+    // The list's rows are the last of the screen's 20.
+    ctx.update(&mut app, wheel(true, 18));
+
+    let selected = ctx.finder().selected().unwrap();
+    assert_ne!(selected, first);
+    ctx.update(&mut app, wheel(false, 18));
+    assert_eq!(ctx.finder().selected().unwrap(), first);
+}
+
+/// What the filter matches, as fzf does: each term fuzzily by default; with `finder-exact`, each
+/// term as it is written, unless it starts with `'`, which makes it fuzzy, as `fzf --exact` does.
+#[test]
+fn finder_exact_matches_each_term_as_it_is_written() {
+    for (exact, filter, matched) in [
+        (false, "or.rs", 2),
+        (true, "or.rs", 1),
+        (true, "'or.rs", 2),
+        (true, "ops rev", 1),
+    ] {
+        let mut ctx = TestContext::setup_clone(&format!("finder_exact_{exact}_{filter}"));
+        ctx.config().general.finder_exact = exact;
+        let mut app =
+            init_with_file_command(&mut ctx, "printf '%s\\n' src/error.rs src/ops/revert.rs");
+        type_and_wait(&mut ctx, &mut app, ".", 2);
+
+        ctx.update(&mut app, keys(filter));
+
+        let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == filter);
+        settle(&mut ctx, &mut app);
+        assert_eq!(
+            ctx.finder().matched(),
+            matched,
+            "exact {exact}, {filter}: {finder:#?}"
+        );
+    }
+}

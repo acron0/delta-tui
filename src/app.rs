@@ -239,7 +239,90 @@ impl App {
                 .ok_or_else(|| Error::LocalPr("This command requires a git repository".to_owned()))
         };
 
+        // Where delta tui was started, where a search command given or grep output piped in is
+        // read from, as a directory within the project's root, ending in `/`, or empty.
+        let started_in = args
+            .dir
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir));
+        let is_search = args.search_command().is_some() || args.app.is_some();
+        // Outside a repository, a search command or a finder app runs where it was given.
+        let workspace_root = match workspace_root {
+            None if is_search => started_in.clone(),
+            root => root,
+        };
+        let dir = match (&started_in, &workspace_root) {
+            (Some(started_in), Some(root)) => {
+                let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+                started_in
+                    .strip_prefix(&root)
+                    .ok()
+                    .filter(|within| !within.as_os_str().is_empty())
+                    .map(|within| format!("{}/", within.to_string_lossy().replace('\\', "/")))
+                    .unwrap_or_default()
+            }
+            _ => String::new(),
+        };
+        // The finder app to open over what is given, and what is given.
+        let search = match &piped {
+            // `git grep` with gitu as its pager, which knows where git ran.
+            Some(paged) if let Some(git_argv) = &paged.git_argv => {
+                crate::calling_process::grep(git_argv, &paged.prefix).map(|command| {
+                    (
+                        "search",
+                        crate::finder::Given::Command {
+                            command,
+                            dir: String::new(),
+                        },
+                    )
+                })
+            }
+            // A list of paths from a command not found, as fd or find prints one.
+            Some(paged)
+                if let Some(root) = &workspace_root
+                    && crate::finder::list::is_path_list(&paged.text, root, &dir) =>
+            {
+                Some((
+                    "files",
+                    crate::finder::Given::Rows {
+                        text: paged.text.clone(),
+                        dir: dir.clone(),
+                        writer: paged.writer.clone(),
+                    },
+                ))
+            }
+            // Grep output from a command not found, as one that has exited.
+            Some(paged)
+                if let Some(root) = &workspace_root
+                    && crate::finder::list::is_grep_output(&paged.text, &root.join(&dir)) =>
+            {
+                Some((
+                    "search",
+                    crate::finder::Given::Rows {
+                        text: paged.text.clone(),
+                        dir: dir.clone(),
+                        writer: paged.writer.clone(),
+                    },
+                ))
+            }
+            _ => args
+                .search_command()
+                .transpose()
+                .map_err(Error::Finder)?
+                .map(|command| {
+                    (
+                        "search",
+                        crate::finder::Given::Command {
+                            command,
+                            dir: dir.clone(),
+                        },
+                    )
+                }),
+        };
         let screens = match args.command {
+            // A search command or a finder app: the finder is put on once the app is made.
+            _ if search.is_some() || args.app.is_some() => vec![],
             // `git status` with gitu as its pager: the status screen, not git's text.
             _ if let Some(paged) = &piped
                 && let Some(git_argv) = &paged.git_argv
@@ -319,6 +402,12 @@ impl App {
             Some(cli::Commands::Threads { .. } | cli::Commands::Review { .. }) => {
                 unreachable!("delta_tui::run runs threads/pr commands without the TUI")
             }
+            Some(
+                cli::Commands::Rg { .. }
+                | cli::Commands::Git { .. }
+                | cli::Commands::Grep { .. }
+                | cli::Commands::Fd { .. },
+            ) => unreachable!("a search command is matched first"),
             None => vec![screen::status::create(
                 Arc::clone(&config),
                 require_repo()?,
@@ -377,6 +466,16 @@ impl App {
                 describing_key: false,
             },
         };
+
+        if let Some((name, given)) = search {
+            let screen = crate::finder::finder_screen(&app, size, name, Some(given))
+                .map_err(Error::Finder)?;
+            app.state.screens.push(screen);
+        } else if let Some(name) = &args.app {
+            let screen =
+                crate::finder::finder_screen(&app, size, name, None).map_err(Error::Finder)?;
+            app.state.screens.push(screen);
+        }
 
         // The menu a screen imposes is in force from the first key on, not from
         // the first key that closes a menu.
@@ -516,6 +615,12 @@ impl App {
         let finished = self.finish_screens();
         self.handle_result(finished)?;
 
+        // A finder's preview starts once the keys that came together are handled, so that a key
+        // held down does not start one for every item it passes.
+        let settled = !matches!(term.poll_event(Duration::ZERO), Ok(true));
+        let found = crate::finder::update(self, term, settled);
+        self.handle_result(found)?;
+
         let handle_pending_cmd_result = self.handle_pending_cmd(term);
         self.handle_result(handle_pending_cmd_result)?;
 
@@ -583,6 +688,10 @@ impl App {
     /// a render at the terminal's new width or clearing a flash message is due sooner.
     pub(crate) fn poll_timeout(&self, max_tick_delay: Duration, now: Instant) -> Duration {
         let mut timeout = max_tick_delay;
+        // A preview being rendered is shown as soon as it arrives.
+        if crate::finder::is_waiting(self) {
+            timeout = timeout.min(FINDER_POLL);
+        }
         for due in [self.resize_render_due(), self.state.flash_until]
             .into_iter()
             .flatten()
@@ -796,10 +905,10 @@ impl App {
                 self.stage_redraw();
                 Ok(())
             }
-            Event::Mouse(ref mouse) => {
-                if self.state.config.general.mouse_support
-                    && self.handle_mouse_input(term, mouse)?
-                {
+            Event::Mouse(ref mouse) if self.state.config.general.mouse_support => {
+                if self.screen().finder.is_some() {
+                    crate::finder::handle_mouse(self, term, mouse)?;
+                } else if self.handle_mouse_input(term, mouse)? {
                     self.stage_redraw();
                 }
                 Ok(())
@@ -826,7 +935,11 @@ impl App {
                 if self.state.picker.is_some() {
                     self.handle_picker_input(key)?;
                 } else if self.state.prompt.state.focused {
+                    // Before the finder, which can ask a question.
                     self.state.prompt.handle_key(key);
+                } else if self.screen().finder.is_some() {
+                    let result = crate::finder::handle_key(self, term, key);
+                    self.handle_result(result)?;
                 } else if crate::ops::pr::editor_has_focus(self) {
                     let result = crate::ops::pr::handle_editor_key(self, term, key);
                     self.handle_result(result)?;
@@ -843,6 +956,8 @@ impl App {
                     picker.update_filter();
                 } else if self.state.prompt.state.focused {
                     self.state.prompt.state.insert_str(&text);
+                } else if self.screen().finder.is_some() {
+                    crate::finder::paste(self, &text);
                 } else if crate::ops::pr::editor_has_focus(self) {
                     crate::ops::pr::paste_into_editor(self, &text);
                 } else {
@@ -868,6 +983,10 @@ impl App {
     /// until either an item arrives or drawing finishes.
     pub fn is_empty(&mut self) -> Res<bool> {
         let screen = self.state.screens.last_mut().unwrap();
+        // A finder's rows are its list's, not the screen's.
+        if screen.finder.is_some() {
+            return Ok(false);
+        }
         loop {
             if !screen.has_no_items() {
                 return Ok(false);
@@ -886,6 +1005,10 @@ impl App {
     /// for the rest of a screen still being drawn while what there is fits.
     pub fn print_if_one_screen(&mut self, term: &mut Term) -> Res<bool> {
         let screen = self.state.screens.last_mut().unwrap();
+        // A finder is to be used, not read.
+        if screen.finder.is_some() {
+            return Ok(false);
+        }
         let (_, rows) = term.size().map_err(Error::Term)?;
         let rows = rows.saturating_sub(1).into();
         loop {
@@ -975,6 +1098,8 @@ impl App {
                         crate::ops::command::run(self, term, &name)?;
                     } else if self.state.config.general.views.contains_key(&name) {
                         crate::ops::command::open_view(self, term, &name)?;
+                    } else if self.state.config.general.apps.contains_key(&name) {
+                        crate::finder::open_app(self, term, &name)?;
                     } else if crate::ops::pr::is_agent_prompt(&self.state.config, &name) {
                         crate::ops::pr::send_named_prompt(self, term, &name)?;
                     } else {
@@ -1607,45 +1732,8 @@ impl App {
         }
     }
 
-    /// Show a picker and wait for user to select an item or cancel.
-    ///
-    /// Returns:
-    /// - `Ok(Some(data))` - User selected an item
-    /// - `Ok(None)` - User cancelled (Esc or Ctrl-C)
-    /// - `Err(e)` - An error occurred
-    ///
-    /// # Example
-    /// ```ignore
-    /// let items = vec![
-    ///     PickerItem::new("main", PickerData::Item("main".to_string())),
-    ///     PickerItem::new("develop", PickerData::Item("develop".to_string())),
-    /// ];
-    /// let picker = PickerState::new("Select branch", items, false);
-    ///
-    /// match app.pick(term, picker)? {
-    ///     Some(PickerData::Item(name)) => {
-    ///         // User selected a branch
-    ///         println!("Selected: {}", name);
-    ///     }
-    ///     Some(PickerData::CustomInput(_)) => {
-    ///         // Should not happen when allow_custom_input is false
-    ///     }
-    ///     None => {
-    ///         // User cancelled
-    ///         println!("Cancelled");
-    ///     }
-    /// }
-    /// ```
-    pub fn pick(&mut self, term: &mut Term, picker_state: PickerState) -> Res<Option<PickerData>> {
-        Ok(self
-            .pick_or_set_key(term, picker_state)?
-            .map(|picked| match picked {
-                Picked::Item(data) => data,
-                Picked::KeySet(..) => unreachable!("only a picker assigning keys sets them"),
-            }))
-    }
-
-    /// [`App::pick`], for a picker whose items can be given keys.
+    /// Run `picker_state` until an item is picked or given a key, or the picker is cancelled:
+    /// the modal picker, which the features picker still is.
     pub(crate) fn pick_or_set_key(
         &mut self,
         term: &mut Term,
@@ -1659,7 +1747,8 @@ impl App {
         })
     }
 
-    /// [`App::pick`], calling `preview` with each item the cursor stops on.
+    /// [`App::pick_or_set_key`] for a picker whose items are not given keys, calling `preview`
+    /// with each item the cursor stops on: the theme picker.
     pub(crate) fn pick_previewing(
         &mut self,
         term: &mut Term,
@@ -1812,6 +1901,7 @@ impl App {
                     let general = &self.state.config.general;
                     !general.commands.contains_key(name)
                         && !general.views.contains_key(name)
+                        && !general.apps.contains_key(name)
                         && !crate::ops::pr::is_agent_prompt(&self.state.config, name)
                 })
             }
@@ -2044,6 +2134,9 @@ const RESIZE_RENDER_DELAY: Duration = Duration::from_millis(50);
 
 /// How long a transient flash message (such as a feature toggle) stays visible before clearing.
 const FLASH_DURATION: Duration = Duration::from_millis(500);
+
+/// How often the event loop looks for a finder's preview while one is being rendered.
+const FINDER_POLL: Duration = Duration::from_millis(10);
 
 pub(crate) fn root_menu(config: &Config) -> Option<Menu> {
     if config.general.always_show_help.enabled {

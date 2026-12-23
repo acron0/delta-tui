@@ -249,12 +249,15 @@ impl<W: Write> CrosstermWriter<W> {
         self.buf.queue(cursor::Hide)?;
         // A paste arrives whole rather than as keys, for a comment box to take.
         self.buf.queue(EnableBracketedPaste)?;
-        // Ask modern terminals to distinguish shift+enter from enter. On Windows crossterm reads
-        // keys from the console, which tells them apart already, and refuses this request.
+        // Ask modern terminals to distinguish shift+enter from enter, and to say which character
+        // a key pressed with shift and another modifier types: without that, alt+? arrives as
+        // alt+shift+/. On Windows crossterm reads keys from the console, which tells them apart
+        // already, and refuses this request.
         #[cfg(not(windows))]
         self.buf
             .queue(crossterm::event::PushKeyboardEnhancementFlags(
-                crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
+                crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                    | crossterm::event::KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS,
             ))?;
         if in_tmux {
             // tmux ignores Kitty keyboard enhancement flags and requires xterm
@@ -981,6 +984,20 @@ mod writer_tests {
         let frame2 = String::from_utf8(w.out.bytes).unwrap();
         assert!(frame2.contains("\x1b[1;1H"), "{frame2:?}");
         assert!(frame2.contains("\x1b[0m"), "{frame2:?}");
+    }
+
+    /// A terminal speaking the kitty keyboard protocol is asked to tell shift+enter from enter,
+    /// and to say what character a shifted key types, so that alt+? arrives as alt+? and not as
+    /// alt+shift+/.
+    #[cfg(not(windows))]
+    #[test]
+    fn kitty_keyboard_protocol_terminals_report_shifted_characters() {
+        let mut w = CrosstermWriter::new(CountingWriter::default());
+        w.queue_setup_sequences(false).unwrap();
+        w.flush().unwrap();
+        let setup = String::from_utf8(std::mem::take(&mut w.out.bytes)).unwrap();
+        // 1, disambiguate escape codes, and 4, report alternate keys.
+        assert!(setup.contains("\x1b[>5u"), "{setup:?}");
     }
 
     #[test]

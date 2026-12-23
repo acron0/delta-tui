@@ -409,11 +409,11 @@ fn each_commands_prompt_has_its_own_history() {
     drop(app);
 
     let mut app = ctx.init_app();
-    ctx.update(&mut app, keys("t<up>"));
+    ctx.update(&mut app, keys("t<alt+up>"));
     assert_eq!(ctx.prompt_line(), "record: first|");
 
     let mut app = ctx.init_app();
-    ctx.update(&mut app, keys("w<up>"));
+    ctx.update(&mut app, keys("w<alt+up>"));
     assert_eq!(ctx.prompt_line(), "other: |");
 }
 

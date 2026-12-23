@@ -7,20 +7,20 @@
 | repo | where | what |
 |---|---|---|
 | gitu fork, [dandavison/delta-tui](https://github.com/dandavison/delta-tui) | `main` in `~/src/delta-tui` | where the work happens; published as the crate `delta-tui`. |
-| delta | `main` in `~/src/delta` | `delta tui` ([`src/subcommands/gitu.rs`](https://github.com/dandavison/delta/blob/main/src/subcommands/gitu.rs)), depending on the published `delta-tui`, behind the default-on cargo feature `gitu`. |
+| delta | `main` in `~/src/delta` | `delta tui` ([`src/subcommands/gitu.rs`](https://github.com/dandavison/delta/blob/main/src/subcommands/gitu.rs)), depending on the published `delta-tui`. On the `finder-apps` branch delta has no `gitu` feature: delta tui is always built in. |
 
 `delta tui` parses its arguments and calls `delta_tui::run`, making the running delta binary the renderer. Its settings are keys in git config's `[delta]` section and in delta features ([`src/config_git.rs`](src/config_git.rs)); `delta tui --show-config` lists them with their values.
 
 ## Building and releasing
 
-After each finished commit, run `delta-build` in this worktree. It builds `~/src/delta` with this worktree's `delta-tui` and points `~/bin/delta` at it.
+After each finished commit, run `delta-build` in this worktree. It builds `~/src/delta` with this worktree's `delta-tui` and points `~/bin/delta` at it. On this branch, build delta's `finder-apps` branch instead (see "Finder apps").
 
 Releasing: `make bump-version` (bumps, builds, commits); `make publish` (GitHub workflow: CI, then publishes `main` to crates.io); then in delta, `make bump-tui`. Never push or publish without the owner's say-so.
 
 ## Tests
 
 ```sh
-cargo test                                    # about 65s
+cargo test                                    # about 2 minutes
 cargo test -- tests::local_pr:: tests::pr::   # a module
 cargo test -- --exact tests::pr::i_on_a_thread_opens_a_reply_box_after_it
 make test                                     # what CI runs on Linux
@@ -32,12 +32,15 @@ While working, run only the tests near the change, with `cargo fmt` and `cargo c
 - **Repositories.** Each test gets a bare remote and a clone, copied from a template made once per run ([`src/tests/helpers/repo.rs`](src/tests/helpers/repo.rs)). Every repository starts at commit `b66a0bf`. `DELTA_THREADS_DIR` points at a per-process temp directory.
 - **Environment.** git's dates, names and global config are fixed; `GITU_SHOW_EDITOR=true`. Streaming is off (`RenderParams::streaming`) except in the streaming tests.
 - **The terminal.** `TestBuffer` ([`src/term.rs`](src/term.rs)) records each frame, and shows what the TUI is busy with in place of the spinner until the TUI next draws.
+- **Held commands.** `Held` ([`src/tests/helpers/held.rs`](src/tests/helpers/held.rs)) wraps a command so that each run records its start and finish, prints what `print_first` gave it, and waits until the test releases it (all runs, or one). A run never released gives up after 10s, so a UI that wrongly waits for it fails rather than hangs. A run killed soon after it starts may be killed before it records its start, so a test counting runs leaves time between the keys it means to start runs.
+- **Finder apps.** [`src/tests/finder.rs`](src/tests/finder.rs) tests the files app, and `finder_search.rs`, `finder_prs.rs`, `finder_issues.rs`, `finder_config.rs` and `finder_palette.rs` the others (prs and issues with a stand-in `gh`, from `fake_gh`, put in place of `gh ` in the apps' parts), and `finder_piped.rs` what a finder is given: rows piped in (`init_app_with_patch_written_by` sets the writer found) and commands given on the command line; the stand-in for delta that draws grep rows is `grep_renderer` in `helpers/ui.rs`; [`src/tests/finder_apps.rs`](src/tests/finder_apps.rs) tests each part of an app, and runs the tests of not waiting, of stale runs and of returning over every app in the default config (`every_app`), so a new built-in app is covered by them.
+- **Finder frames.** [`src/tests/helpers/finder.rs`](src/tests/helpers/finder.rs) splits a frame into the finder's preview, input row and list (`ctx.finder()`, `FinderFrame::parse`), with what the finder held after the last update (`FinderState`: count, mode, texts, whether the tree is shown, the cursor's row), since the screen does not say it: every row of the list starts with a bar, so a frame's text does not show which is the cursor's; `ctx.wait_for`/`wait_for_finder` update until a condition holds, and `ctx.frames()` has every frame drawn. In `keys()`, `-<down>` is typed as the text `<down>`.
 - **GitHub.** Tests never reach the real `gh`: apps get `NoGitHub` ([`src/tests/helpers/github.rs`](src/tests/helpers/github.rs)); review tests use `FakeGitHub` ([`src/tests/pr.rs`](src/tests/pr.rs)), which can hold its answers and panics if asked on the main thread. Tests against real GitHub ([`src/tests/real_github.rs`](src/tests/real_github.rs), `cargo test-github`) push branches and create PRs in the private repository `dandavison/delta-test`: run them only when asked.
 - **Snapshots** are insta's. A style change changes only a snapshot's `styles_hash`.
 - **difftastic** tests need `difft` on `PATH`; skipped without it unless `GITU_REQUIRE_DIFFTASTIC=1` (CI sets it). `make record-difftastic-fixtures` records their fixtures.
 - **The review lifecycle.** [`src/tests/lifecycle.rs`](src/tests/lifecycle.rs) runs random sequences of the state machine's actions through the CLI and a multi-user fake GitHub, checking delta tui against the model after each (`GITU_LIFECYCLE_SEQUENCES`, `_STEPS`, `_SEED`). Exhaustive check up to 7 actions: `cargo test --release -- pr::lifecycle --ignored`.
 
-Flaky under load, pass alone: `term::tests::a_terminal_has_hung_up_once_its_other_end_is_closed`, `pager::a_diffstat_is_drawn_before_the_renderer_reaches_its_files`, `pager::files_starting_folded_fill_the_first_screen`, `show::the_commit_view_is_drawn_before_the_renderer_finishes`, `local_pr::an_agents_reply_shows_without_refreshing`.
+Flaky under load, pass alone: `term::tests::a_terminal_has_hung_up_once_its_other_end_is_closed`, `pager::a_diffstat_is_drawn_before_the_renderer_reaches_its_files`, `pager::files_starting_folded_fill_the_first_screen`, `show::the_commit_view_is_drawn_before_the_renderer_finishes`, `local_pr::an_agents_reply_shows_without_refreshing`, `difftastic::status_prefetches_difftastic_in_background_without_blocking_open`, `difftastic::folded_diff_prefetches_difftastic_in_background_without_blocking_open`, `difftastic::folded_show_prefetches_difftastic_in_background_without_blocking_open`.
 
 Never replay keys (`delta tui -k …`) in the owner's repositories: keys that miss what is on screen run git commands bound to them.
 
@@ -52,10 +55,19 @@ Never replay keys (`delta tui -k …`) in the owner's repositories: keys that mi
 - **Features and themes.** delta tui passes delta features as `DELTA_FEATURES=+…` (`-name` turns one off), an overlay on the user's config. `[delta]` settings win over every feature, so TUI styles and themeable settings belong in `[delta "<feature>"]` sections. Comments have light and dark default themes, chosen by delta's light/dark mode; an agent's comments after the user's last one in a thread use `comment-unanswered-style`.
 - **Shell commands and views** run from a feature key, with `{commit}`, `{file}`, `{line}`, `{branch}`, `{command}`, `{input}` and `{agent-session}` filled in ([`src/ops/command.rs`](src/ops/command.rs)), under `sh -c` in the repository root with the TUI's `COLUMNS` and `DELTA_FEATURES`. On a comment, `{file}` and `{line}` are its thread's.
 - **The file view** (`.`, or `delta tui <file> [--line <n>]`) renders a file with `cat-command` (`delta cat`), or markdown with delta's in-process renderer. With `inline-images = sixel`, an image linked alone on its line is drawn as sixel below it ([`src/inline_image.rs`](src/inline_image.rs)); `I` on a markdown code block draws the image `image-command` makes from it. Comments draw images too: one linked alone on its line (path relative to the project root), and after `I`, their code blocks (`inline_image::parts`). Images are redrawn after the text each frame, never on the last row (a sixel there scrolls the terminal). `--log` logs frame and key timings.
+- **The finder** ([`src/finder/mod.rs`](src/finder/mod.rs)) is a `Screen` whose `finder` is set: it is keyed by `finder::handle_key` and drawn by `ui_finder` (preview, then the panels, then the input row between two lines, then the list; the input row is the pipeline the finder runs, `<command> | Δ <filter>`, the filter always shown (`''` with none), only the text of the input mode bright and editable, each `{query}` in the command shown in every mode as the query between dim quotes, `''` with none (`finder::command_row`, `layout_command`), with no count or name, `layout_finder_pipeline`; `finder-pipeline = false` shows only what is typed, `layout_finder_input`), and it stays on the stack under what it opens. What it lists, previews and does is a finder app ([`src/finder/app.rs`](src/finder/app.rs)): `app = <name> <part> <value>` in git config (`Kind::Apps` in `config_git.rs`), or `[general.apps.<name>]` in the default config, which defines `files`, `search`, `prs`, `issues` and `config` and documents the parts (see "Finder apps"). Apps are parsed when opened (`finder::open_app`). files and search have no source in the default config: `config::defaults` fills in one command each, chosen by what is on `PATH` (`app::chosen_sources`), so that `--show-config` and the command mode show the command that runs, and a user's source replaces it. `.` opens `files`, `,` opens `search`, a feature key opens an app by name, `delta tui --app <name>` opens one alone (closing it quits; outside a repository it runs where it was started), and what is wrong with an app's config is reported on startup with the binding errors.
+  - **The list** ([`src/finder/list.rs`](src/finder/list.rs)) is the lines the source prints, run under `sh -c` in the project's root (or the directory a command given on the command line was given in, `Runs::dir`) and read on another thread into nucleo; grep rows are drawn by delta whatever wrote them (see "Anatomy of a finder"; `list::start`, `List::of_text`); each `Item` has a display row (with delta's colors for grep rows), the text the filter matches, and fields (`text` for plain lines; a JSON line's own; `text`, `file` and `line` for grep rows, from their records). Coming back (`Finder::came_back`, from `Screen::come_back` and after the editor) runs the source again into a new list, swapped in once done, with the cursor kept on its item by `id`, else `file` and `line`, else `text`, else display. A key's action waits for the list to be complete (`List::is_settled`), up to 2s, since the item meant may not have arrived. A run that fails shows what it said in the list.
+  - **Input modes**: tab or ctrl+s (`picker.switch_input`), and shift+tab back (`picker.switch_input_back`), move what is typed between the command and the filter (`finder::Mode`). The command mode edits the command row (`Finder::row`), the command with the query in place: between a query's quotes keys edit the query (`Finder::query`, filled in shell-quoted when run; with an empty query nothing runs), elsewhere the command (`Finder::command`, with `{query}` in it), and an edit that would take a quote or reach across one does nothing (`finder::edit_command`). Moving the text cursor goes across the whole row. Entering the command puts the text cursor at the end of the query. alt+up steps through the query's history in a command with a query, else the command's, so an edited command with a query in it is remembered but not recalled. A change to the query or the command runs the source again (`List::run`, killing the run before) once no key is waiting, or after the app's debounce; as in fzf, the list shown stays until the new run lists something or ends (`list::Next`).
+  - **The preview** is made on another thread from what the selected item `Wanted`: a file (`pager::file_renderer`/`render_file`, drawn from `Source::Rendered`, cached by path with the file's mtime and size; at an item's line, with the cursor there and the line highlighted by `cat-command`'s `--highlight-lines`, a markdown file then shown as source; its rows cut rather than wrapped, `Screen::cut_rows`), or a command's output, as markdown or as it is (`View::Rows`, cached by the command until coming back). With mouse support, the wheel scrolls it, and over the list moves the cursor (`finder::handle_mouse`). It starts only when no key is waiting (`settled` in `App::update`); one no longer waited for is killed (`Pending`'s `Drop`, `diff_renderer::Killer`). While anything is pending, the event loop polls every 10ms (`FINDER_POLL`).
+  - **Actions**: a key's action fills its template with the item's fields (`app::fill`, quoted for the shell, and split back into path and line to open or edit), or takes what `$(<command>)` prints, then opens the file view, the editor, the alt editor, a PR's review, runs it, or replaces every match (`op replace`, [`src/finder/replace.rs`](src/finder/replace.rs), ported from rgi; its tests need `rg`, required in CI by `GITU_REQUIRE_RG`). esc and ctrl+c close the finder; left and right move the text cursor, and right does the app's right only with nothing typed (`handle_key`), and only a change to what is typed runs or filters anything. What was typed in each input mode is remembered on closing and on an action, and alt+up/alt+down step through that mode's history (`HistoryKind::Finder(<app>, <mode>)`).
+  - **The tree** ([`src/finder/tree.rs`](src/finder/tree.rs)), for an app with `tree = true`, is as file explorers show one: rows of entries made from the list's paths, directories first, each directory unfolded in place with its entries indented under it. ctrl+l shows it unfolded down to the list's selected file, on it, and back in the list the cursor is on the tree's file (switching moves nothing). right unfolds a directory, or goes to the first entry of an unfolded one; left folds an unfolded directory or goes to the one above; enter on a directory unfolds or folds it. Nothing is typed in the tree, and a directory has no preview. A key that edits (none does by default), in the list's filter, on a path that matches nothing, makes that file.
+  - **Choosing**: a menu that asks for a branch, revision, prompt or commit opens a finder with `finder::choose`; enter closes it and does the menu's action with what is chosen.
+  - **Given on the command line or piped in**: `Given::Command` (search over a command, `cli::Args::search_command`; closing quits) and `Given::Rows` (piped in: a list of paths, `list::is_path_list`, opens files; grep output, `list::is_grep_output`, search; anything else is paged; filter only). The input row shows where piped rows came from: `<unknown>`, or the command writing them in angle brackets, as it is not run again. The writer is looked for by the search delta uses for its calling process (`process::calling_process_cmdline`, from `calling_process::writer`), started first thing by `start_finding_writer`: a writer that has exited by then, as one whose output fits in the pipe (fd in a small repository) has, cannot be found; `scripts/writer-detection-rate` measures how often it is. A writer found is run again ([`src/finder/rerun.rs`](src/finder/rerun.rs)): at once if delta tui knows it only reads (rg, grep, ag, ack, sift, fd, find, git grep, git ls-files, without an option that writes, such as find's `-delete`), or its program is in `rerun-programs`; else the input row asks, and `a` adds the program to `rerun-programs` in git config (`config_edit::add_rerun_program`). It becomes the finder's command only if its rows lead to every file the first rows piped in did (`List::adopt`), so that a command that read what was piped to it is not taken for the writer. A `provider` source is listed by delta tui itself (`finder::provided`). The command palette is [`src/finder/palette.rs`](src/finder/palette.rs): a chooser over keys, pressing the one chosen (`palette::press`).
+  - Every finder row and preview row is one row, cut to the terminal's width, so the finder's areas keep their rows whatever is shown, and the input row keeps its cursor in view. themes, features and the view's file list are still the modal picker (`App::pick_or_set_key` and its kin).
 - **Busy.** An action over 200ms shows a spinner from its own thread; a question the action asks pauses it (`App::asking` in [`src/app.rs`](src/app.rs)).
-- **Text entry.** Prompts and pickers share [`src/text_input.rs`](src/text_input.rs); the comment box is [`src/text_area.rs`](src/text_area.rs).
+- **Text entry.** Prompts, pickers and the finder share [`src/text_input.rs`](src/text_input.rs); the comment box is [`src/text_area.rs`](src/text_area.rs).
 
-The owner's config, `~/src/devenv/dotfiles/delta/delta.gitconfig`, shows how settings, bindings, commands and views compose through features.
+The owner's config, `~/src/devenv/dotfiles/delta/delta-recommended.gitconfig` (which `~/.gitconfig` includes) and `delta.gitconfig` beside it, shows how settings, bindings, commands and views compose through features.
 
 ## Threads and code review
 
@@ -113,10 +125,11 @@ The owner's config, `~/src/devenv/dotfiles/delta/delta.gitconfig`, shows how set
 ## Limitations and traps
 
 - SQLite WAL needs every process on one host: no network filesystems.
+- Never run the tests under `git bisect run`: git passes `GIT_DIR` to what it runs, and the template repository's `git init --bare` (`helpers/repo.rs`) then sets `core.bare = true` in the owner's `~/src/delta-tui/.git/config`, which makes every worktree of it look bare. Bisect by hand in a `git worktree add --detach` checkout. Run the full suite only when asked; run the modules near a change, each under `timeout`, as a test waiting on something that never comes (such as `threads listen` for a message never sent) hangs a run.
 - `git diff | delta tui` can lose the command if git has exited before delta tui looks for it. Since delta tui does not read git's output, git exits 141 (SIGPIPE) when its output overflows the pipe.
 - `git diff -U 8` can make `8` look like a revision. A git alias with a git command's name is wrongly expanded; shell aliases (`!…`) are not recognised.
 - git config names are lowercased and cannot start with `-` or a digit, so config cannot bind menu arguments (`commit_menu.--all`) or key a feature whose name has capitals.
-- macOS: crossterm needs its `/dev/tty` event source when stdin is the patch; Alacritty needs `option_as_alt`. tmux delivers `shift+enter` only with `extended-keys on`.
+- macOS: crossterm needs its `/dev/tty` event source when stdin is the patch; Alacritty needs `option_as_alt`. tmux delivers `shift+enter` only with `extended-keys on`. The owner's terminal is now rex, without tmux.
 - `cargo build` was seen to report the crate fresh after edits; `cargo check` and `cargo test` did not.
 
 ## Design debts
@@ -134,6 +147,178 @@ The owner's config, `~/src/devenv/dotfiles/delta/delta.gitconfig`, shows how set
 - Build for the normal range of use; don't chase rare combinations of features.
 - Never push, publish, or write to GitHub without the owner's say-so.
 - After each change, rewrite what it made untrue in this file rather than appending.
+- Never open rex panes or tabs in the owner's session to try things: a new pane takes the focus, and the owner's typing goes into it. Try the TUI in a pty of your own (a Python `pty.fork` with `pyte` to read the screen), or in a rex session the app is not showing.
+
+
+# Finder apps
+
+delta tui has one UI for finding something and going to it, the finder, with one way of updating a preview as the cursor moves. Every finder app is the same finder configured differently, built-in apps are defined in the default config in the same format a user's are, and keys mean the same thing in every app and in the rest of the TUI. delta knows nothing about the services a user's apps reach, such as Notion or Slack. How the finder is built is under "How the TUI works"; this part says what it does, how apps are written, and what is left.
+
+delta's half is on its branch `finder-apps` in `~/worktrees/delta/finder-apps/delta`, not merged: delta marks grep rows with OSC 1717 records and sets `grep-command`, which search needs; it draws grep rows on its input as the output of the command `--grep-input-from` gives (hidden; for delta tui); it finds its calling process with [`src/process.rs`](src/process.rs), moved here from delta so that both use one search, and so depends on delta-tui always, with no `gitu` feature; `delta tui` calls `start_finding_writer` first thing; and a markdown file shown whole has `delta cat`'s file header. That branch builds only against this worktree's delta-tui, so build with `delta-build ~/worktrees/delta/finder-apps/delta`. Releasing needs this branch merged and released, then delta's branch merged with `make bump-tui`.
+
+## Model
+
+### Apps are config
+
+An app is defined in git config, as delta tui's commands, views and feature keys are. The built-in apps are defined in delta tui's default config in the same form, so that a user's app and a built-in one run through the same code. Rust code supplies only what config cannot:
+
+- **providers**: lists that come from delta tui itself (`provider config` today; themes and actions later), and the screen kind of preview;
+- **targets**: what an action does: open the file view, the editor or the alt editor, a PR's review, run a shell command, or one of delta tui's own operations.
+
+If a built-in app needs something a user's app cannot express, that is a gap in the model to close, not a special case.
+
+### Anatomy of a finder
+
+1. **Source**: a command whose output lines are the items, or a provider. A command may contain `{query}`, filled from the input row and run again as it changes (nothing runs while the query is empty), and an app may set a debounce, for sources such as Notion's API that should not be called on every key. A source is one command: delta tui chooses the built-in apps' commands by what is installed when the user sets none, and a command that cannot run fails with its own error rather than falling back to another. Output lines are one of:
+   - plain text: the line is the item, with the field `text`;
+   - JSON: `display`, optionally `match` and `id`, and any other fields;
+   - grep rows (`items = grep`): drawn by delta, whatever wrote them, each marked with its file and line as OSC 1717 records: a command starting `rg` or `git` runs as delta's own subcommand, which tells delta most about its rows; any other command's output, and rows piped in, are handed to delta told what wrote them (`--grep-input-from`, `grep` for a writer not found). A row delta leaves unmarked goes to the `path:line:` it starts with, and a row that is a path, as `rg -l`, fd and find print, to that file with no line. A finder over a command given on the command line, or rows piped in, reads its rows this way, whatever program wrote them: what a row leads to is decided from the row, not from the program.
+2. **Command, query and filter**: the texts the input row can edit, the query within the command. The filter matches as fzf's does, through nucleo (fuzzy terms, `'`, `^`, `$`, `!`), or with `finder-exact` as `fzf --exact` does (`list::exact`). The query fills `{query}`, and exists only where an app's source declares it: delta tui never guesses which argument of a command is its pattern, as that needs a parser of each program's options. The command is the whole source command, shown and edited with the query in place between quotes. The filter fuzzy-filters the items the source last produced.
+3. **Item**: a display row, the text the filter matches (by default the display row), and fields: a JSON line's fields, a grep row's `file` and `line`, or a provider's. Fields fill `{name}` placeholders in the app's preview and actions, as `{file}`, `{line}` and `{commit}` are filled in commands and views.
+4. **Preview**, made from the selected item's fields, as one of these kinds:
+   - **file**: the file view at `{path}` and `{line}`, the line highlighted (search, files);
+   - **markdown**: a command's output, rendered by delta's in-process markdown renderer (prs, issues, config);
+   - **rows**: a command's output drawn as it is, colors included, e.g. `gh pr diff {number} | delta`;
+   - **screen** (not built): the screen re-rendered, for providers only (themes, features).
+
+   A command's preview is cached per item for as long as the finder is open.
+5. **Actions**: what a key does with the selected item. An action is a target and its argument. The argument comes from the item's fields, or from a command that prints it: `$(notion-pull {id})` writes a page to a markdown file and prints the file's path, which the file view then opens. The targets are `open`, `edit` and `alt-edit` (a path and line), `review` (a PR by number or URL), `run` (a shell command), and `op` (delta tui's own operations: `replace` today; choosing a theme, toggling a feature, or `view`, a git view, later).
+6. **Presentation**: how the items are laid out: a flat list, or a tree as file explorers show one (files, and anything given, built from the files its rows lead to); one row and columns are not built.
+
+A finder can also be opened by a menu to choose one item (`finder::choose`): the menu gives the list and what to do with what is chosen, and enter closes the finder and does it.
+
+### Modes
+
+A mode is a state of a finder that the user switches between, which changes what typing and other keys do.
+
+- **Input mode: command or filter.** The input row edits the command, with the query in it, or the filter, and tab moves to the other (shift+tab back; ctrl+s too), as tab moves between a form's fields: few people find a key like ctrl+s for themselves. Each keeps its own text. In the command, typing between the query's quotes edits the query, and the text cursor starts there. Editing the query or the command runs the source again (after the debounce, if one is set). Editing the filter filters the source's last output. A provider's list has only the filter, as do rows piped in until the command found writing them is run again and becomes their command.
+- **Presentation mode: list or tree.** ctrl+l switches between the presentations an app offers, without moving off the selected item.
+- **Whether letters are typed** follows from the presentation: in the list they are typed into the input row; in the tree nothing is typed; in one row and in columns, when built, letters are keys.
+
+The query is what rgi called pattern mode, made general: it is how a user's app searches a service with what is typed. It is also rgi's pinned options: the options stay in the command while the pattern is typed.
+
+### Leaving and returning
+
+Finder apps are not where work happens. They take the user to the work, on delta tui's screens and in the editor, and the user comes back to them for the next thing. Coming back must put the user where they were.
+
+- **A finder is a screen on delta tui's screen stack**, as the file view and a PR's review are. An action pushes the file view or the review on top of it, and left or q from there pops back to it. The editor suspends the TUI and returns to the same screen.
+- **What is kept**: the query, command and filter; the input mode and presentation; the items the source last produced; the cursor's item and the scroll position; the preview cache.
+- **Returning draws at once** from the kept items, then runs the source again in the background, since what the user did may have changed the results. The new results replace the old once complete, with the cursor kept on the same item: by its `id` field if it has one, else by its file and line, else by its text, else its display row. If the item is gone, the cursor stays at the same position.
+- **The preview of what was acted on is made again**: a file's when the file has changed since it was cached, and a command's for the item the action was on. Other previews stay cached.
+- **Closing a finder (esc) discards it.** Opening the app again starts it afresh, and alt+up recalls what was typed from its history.
+
+### Areas and appearance
+
+From top to bottom: the preview (or, in an app without one, the screen the finder was opened over), the panels every screen has (such as the command log), the input row between two lines, and the list. The list takes 30% of the rows.
+
+A finder looks like the rest of delta tui wherever the two show the same thing, using the same styles, and otherwise follows rgi and fzf, whose look and feel came from years of use:
+
+- **Nothing on screen that is always the same.** The input row is the pipeline the finder runs, `<command> | Δ <filter>`, the text being typed bright and the rest dim; there is no count, name or footer.
+- **Still.** What is typed does not move as more is typed, and what follows it does not move as the cursor does (at the end of the text the cursor sits on the space after it); the list keeps its rows until a new run lists something; it scrolls only when the cursor comes within 3 rows of an edge (fzf's `--scroll-off`), a row at a time, never past its end, and the cursor stops at the ends. Every row is one row, cut to the width, in the list and in the preview, so the areas keep their rows whatever is shown.
+- **The selected row** has the screens' cursor bar and selected-line style, with a background across it over delta's colors: that of the line the preview highlights (`cat-highlight-line-style`). The other rows have the bar a screen draws down its selected section (`selection_bar`), so a bar runs down the list's left edge; the menus' finders have it too, the modal picker does not.
+- **Text matching the filter** is marked with `search_match`, as `/` marks matches on a screen, in colors of its own (reversing the text's colors would mark it differently over each syntax color). A grep row's filter matches its path, not its text (`Item::matched`): the pattern found the text, and the filter narrows to where it is.
+- **The preview is the view right would open**, drawn by the same code. Search's rows are delta's grep output.
+- **Errors and work in progress** use the screens' command log and spinner; a source that fails shows what it said in the list.
+
+### User apps
+
+`notion-search`, `notion-fetch` and `notion-pull` in the example under "Writing an app" are the user's own commands, such as those of the threads skill, which pulls a Notion page or GitHub issue as markdown and pushes edits back. A slack app has the same shape: a search command, a preview, and a command that writes a thread to a local file for the file view to open.
+
+Taking part in a Slack thread from delta tui, or sending comments on a Notion page or a GitHub issue back, needs more than a finder: a file's comment threads syncing with a service through the user's commands, as a PR's sync with GitHub through delta tui's own code. The finder's part is only to open the file a command produced.
+
+## The apps
+
+| app | opened by | lists | preview | keys |
+|-|-|-|-|-|
+| search | `,`; `delta tui --app search`; `delta tui rg\|git grep\|grep\|fd …` or `-- <command>`; `git grep` paged by delta tui; grep output piped in | `rg -e {query}`, else `git grep -n --untracked -e {query}`, starting in the command with the cursor in the query; rows drawn by delta | the file at the line, highlighted (`--highlight-lines`) | right (nothing typed), enter: file view at the line; ctrl+r: replace every match (rg only) |
+| files | `.`; `delta tui --app files`; paths piped in | `fd --type file --hidden --exclude .git`, else `find` (on Windows `git ls-files`) | the file | right (nothing typed), enter: file view, or in the tree right unfolds a directory; left in the tree: fold, or the directory above; ctrl+l: list or tree, without moving off the selected file |
+| prs | a feature key | `gh pr list` | the PR's description | right, enter: check it out here and open its review; ctrl+o: on GitHub |
+| issues | a feature key | `gh issue list --search {query}` | the issue and its comments | right: a markdown copy in `<git common dir>/delta/issues/` in the file view; ctrl+o: on GitHub |
+| config | a feature key | delta tui's settings (`provider config`), matched by name and the first sentence of their help | help, default and value | |
+| command palette | alt+/ (the `command_palette` binding), on screens and in finders | the keys of where it was opened, with what each does | | enter: press it there |
+
+Menus that ask for a branch or revision (checkout, delete and rename a branch, merge, rebase onto, cherry-pick), `@/` agent prompts and reattaching a commit thread open a finder over their screen (`finder::choose`); enter closes it and does the menu's action with the item, or with what is typed where the menu took typed input. themes (`T`), features (`H`) and the view's file list (`&`) are still the modal picker.
+
+## Writing an app
+
+An app is `app = <name> <part> <value>` lines in git config, opened with `feature-key = <name> <key>`; the parts are documented above `[general.apps.files]` in [`src/default_config.toml`](src/default_config.toml), where the built-in apps are. For example, with the user's own commands:
+
+```gitconfig
+[delta]
+    app = notion source notion-search --json {query}
+    app = notion items json
+    app = notion start command
+    app = notion debounce 300ms
+    app = notion preview markdown notion-fetch --markdown {id}
+    app = notion right open $(notion-pull {id})
+    app = notion ctrl+o run open {url}
+    feature-key = notion ctrl+n
+```
+
+- **source**: a shell command whose lines are the items, run in the project's root; `{query}` is filled in with the query, typed between its quotes in the command, and with no query nothing runs. `provider config` is a list delta tui gives.
+- **items**: `lines`; `json`, an object a line with `display`, optionally `match` and `id`, and any other fields; or `grep`, rows with `text`, `file` and `line`.
+- **preview**: `file <path> [<line>]`, `markdown <command>`, or `rows <command>`.
+- **a key**: `open`, `edit` or `alt-edit <path> [<line>]`, `review <number or URL>`, `run <command>`, or `op replace`. `{name}` is the item's field, quoted for the shell; `$(<command>)` is what it prints. right must stay in delta tui, so an app whose right runs a command is refused.
+- **start**, **debounce**, **tree**: the input mode it starts in (`filter` or `command`), how long typing must stop before the source runs again, and whether its items are paths for the tree.
+
+A built-in app needing something a user's app cannot express is a gap in the format to close, not a special case. The format is not yet settled by a real user app: only the notion example above has been written against it.
+
+## Keys
+
+A key means the same thing in every app, in every mode, and as on delta tui's screens where it can: right goes into the selected item, staying in delta tui, when nothing is typed, since with text typed it moves the text cursor and people expect enter to choose in a picker; left comes back out of what right opened, never out of a finder; enter does the app's main action, which in files and search is the file view, where enter opens the editor: no default key in a finder goes to an editor. An app's own keys take a modifier, as letters are typed, and an app whose right runs a shell command is refused.
+
+| key | in a finder |
+|-|-|
+| left/right | in the list, move the text cursor (by a word with alt or ctrl), right going into the item only with nothing typed; in the tree, fold and unfold, and left goes to the directory above. left never closes a finder |
+| enter | the app's main action: in files and search the file view; on a directory in the tree, fold or unfold |
+| esc, ctrl+c | close |
+| up/down, ctrl+p/ctrl+n | move the cursor |
+| alt+up/alt+down | history of what was typed, each input mode's own, kept per repository |
+| tab, shift+tab | the other part of the input row that can be edited: the command, with the cursor at the end of the query, or the filter (ctrl+s too) |
+| ctrl+l | list or tree |
+| alt+/ | the command palette, with this finder's keys |
+
+In prompts too, up and down do nothing and alt+up/alt+down step through history. Shared keys are `picker.*` in git config; an app's own keys are parts of the app.
+
+## How "fast and smooth" is tested
+
+Tests check the structure that makes the UI fast, not timings:
+
+- **The UI never waits.** A test holds the list command or the preview with `Held`, types, and checks the input row and list have changed.
+- **Stale work never shows.** A test holds one run, starts another, releases the first, and checks its output never appears.
+- **Wasted work is not done.** A test counts runs: one for keys that arrive together, superseded runs killed, none for moving the text cursor.
+
+Speed on large inputs is measured with criterion benches in `benches/` (a key typed into `.` over 100k paths: about 1.5ms, drawing included). `--log` records each key's handling time.
+
+## Open work
+
+Decisions for the owner:
+- `&`: a finder whose enter takes every file matched, with ctrl+s switching to typing pathspecs, or left as it is.
+- `H`: the command palette filtered to features, or its columns presentation where a letter gives the selected feature that key.
+- `?`: the help menu, or the command palette.
+- Default keys for prs, issues and config.
+- When to retire rgi (`;`, the `rgi` crate, fzf), and whether `delta rgi` then opens search.
+- Whether delta tui adds `-n` to a `git grep` or `grep` command it runs without one: without it, rows have no line, and the preview and file view start at the file's top.
+- Whether `finder-exact` defaults to true; the owner sets it true.
+
+themes stays the modal picker, with its preview on the main thread: not worth moving.
+
+Keys pressed with shift and alt: delta tui asks kitty-protocol terminals to report alternate keys (`term.rs`), so that alt+? arrives as alt+? and not alt+/. rex says it does but sends `ESC[47;4u` without the `?`; such keys are unreliable across terminals, so no default binding needs one.
+
+From fzf and rgi, proposed and not done: the preview's file header kept at its top (rgi's `~3`); no empty list drawn on opening before the first results (fzf waits up to 20ms); the matched line 10 rows from the preview's top rather than in its middle (rgi's `+{2}-10`).
+
+Not built:
+- An issue's comments as comment threads, and a discussion sent back to the issue, Notion or Slack: a file's threads syncing with a service through the user's commands, as a PR's sync with GitHub.
+- config: delta's own options (delta to print them with their help from its `cli.rs`), which file and section set a setting, and editing one.
+- The `view` target, `op` targets other than replace, and the one-row and columns presentations.
+- End-to-end tests in a real terminal, as agent-tools' picker tests do under tmux ([test_picker_terminal.py](https://github.com/dandavison/agent-tools/blob/main/tests/sessions/test_picker_terminal.py)); they would have caught the tree's drawing bugs.
+- Reopening the last closed finder as it was; apps for threads, and refs in place of branches.
+
+## Risk
+
+- The finder rebuilds part of fzf. The risk is polish: fzf stays responsive on huge inputs and slow commands. rgi stays on `;` for comparing until search is as good.
+- The app format is one users write: changing it later breaks their apps.
+
 
 Print out the following so that I know you've read these instructions:
 

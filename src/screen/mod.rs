@@ -328,6 +328,12 @@ pub(crate) struct Screen {
     /// The rows as built, before `decorate`, so that it can be applied again without building
     /// them again, as typing in a comment box needs.
     undecorated: Vec<Item>,
+    /// The finder this screen is, if it is one: then it is drawn and keyed as the finder, and its
+    /// own rows are empty.
+    pub(crate) finder: Option<Box<crate::finder::Finder>>,
+    /// Whether a row too long for the screen is cut rather than wrapped onto the rows below, as
+    /// in a finder's preview.
+    pub(crate) cut_rows: bool,
 }
 
 impl Screen {
@@ -394,6 +400,8 @@ impl Screen {
             file: None,
             decorate: None,
             undecorated: vec![],
+            finder: None,
+            cut_rows: false,
         };
 
         let Items { now, later } = (screen.refresh_items)(screen.params())?;
@@ -1109,6 +1117,9 @@ impl Screen {
     /// not drawn yet, wait for it to be drawn and select it, so that the
     /// screen comes back where it was left.
     pub(crate) fn come_back(&mut self) -> Res<()> {
+        if let Some(finder) = &mut self.finder {
+            finder.came_back();
+        }
         while self.returning_to.is_some() && self.is_drawing() {
             if !self.finish()? {
                 std::thread::sleep(Duration::from_millis(10));
@@ -2683,6 +2694,11 @@ impl Screen {
                     .all(|item| item.depth > depth))
     }
 
+    /// How many rows [`layout_screen`] draws.
+    pub(crate) fn rows_drawn(&self) -> usize {
+        self.screen_rows().count()
+    }
+
     fn item_views(&self) -> impl Iterator<Item = ItemView> {
         let selection = self.selection();
         let selection_depth = self.items.get(*selection.start()).map(|item| item.depth);
@@ -2888,7 +2904,12 @@ fn layout_item<'a>(layout: &mut UiTree<'a>, screen: &'a Screen, hide_cursor: boo
         .and_then(|row| row.fill);
     let row_bg = fill.map_or(bg, |fill| bg.patch(fill));
 
-    layout.row_with(row_bg, opts().fill_x(), |layout| {
+    let row_opts = if screen.cut_rows {
+        opts().fill_x().no_wrap()
+    } else {
+        opts().fill_x()
+    };
+    layout.row_with(row_bg, row_opts, |layout| {
         let gutter_char = if !hide_cursor && line.highlighted {
             gutter_char(style, is_line_sel, bg)
         } else {

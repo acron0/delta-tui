@@ -18,6 +18,20 @@ use serde::Deserialize;
 
 pub(crate) const DEFAULT_CONFIG: &str = include_str!("default_config.toml");
 
+/// The default config, with the sources of the built-in apps that leave theirs to delta tui,
+/// chosen by what is installed ([`crate::finder::app::chosen_sources`]).
+pub(crate) fn defaults() -> Figment {
+    let apps: BTreeMap<String, BTreeMap<String, String>> =
+        crate::finder::app::chosen_sources(crate::finder::app::installed)
+            .into_iter()
+            .map(|(app, source)| (app, BTreeMap::from([("source".to_owned(), source)])))
+            .collect();
+    Figment::from(Toml::string(DEFAULT_CONFIG)).merge(Serialized::defaults(BTreeMap::from([(
+        "general",
+        BTreeMap::from([("apps", apps)]),
+    )])))
+}
+
 pub struct Config {
     pub general: GeneralConfig,
     pub style: StyleConfig,
@@ -43,6 +57,10 @@ pub(crate) struct PickerBindingsConfig {
     pub cancel: Vec<String>,
     #[serde(default)]
     pub toggle_list: Vec<String>,
+    #[serde(default)]
+    pub switch_input: Vec<String>,
+    #[serde(default)]
+    pub switch_input_back: Vec<String>,
     #[serde(default)]
     pub quit: Vec<String>,
 }
@@ -100,6 +118,17 @@ pub struct GeneralConfig {
     /// file, or the first staged one when nothing is unstaged.
     #[serde(default)]
     pub status_cursor_on_changes: bool,
+    /// Whether a finder's input row is a shell pipeline: its command piped to delta's filter.
+    #[serde(default)]
+    pub finder_pipeline: bool,
+    /// Whether a finder's filter matches each term as it is written, unless it starts with
+    /// `'`, rather than fuzzily, as `fzf --exact` does.
+    #[serde(default)]
+    pub finder_exact: bool,
+    /// Programs, besides those delta tui knows only read, whose command found writing the rows
+    /// piped to delta tui it runs again without asking.
+    #[serde(default)]
+    pub rerun_programs: Vec<String>,
     #[serde(default)]
     pub diff_renderer: DiffRendererConfig,
     /// How gitu runs difftastic, while the delta feature named difftastic is enabled.
@@ -153,6 +182,7 @@ pub struct GeneralConfig {
     pub views: BTreeMap<String, String>,
     #[serde(default)]
     pub alt_editor: Option<String>,
+
     /// A shell command that `@` sends a message to an agent with, in place of leaving it for
     /// `delta tui review listen`: the message is on its stdin, as `listen` would print it, and
     /// `{branch}` is filled in with the PR's branch.
@@ -166,6 +196,9 @@ pub struct GeneralConfig {
     /// in place of the block in a markdown file's view (see [`crate::inline_image`]).
     #[serde(default)]
     pub image_commands: BTreeMap<String, String>,
+    /// Finder apps, by name, each a table of its parts (see [`crate::finder::app`]).
+    #[serde(default)]
+    pub apps: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Whether gitu runs commands that change the repository (stage, commit,
@@ -403,6 +436,11 @@ pub struct DiffRendererConfig {
     /// set by `delta tui`. Launched interactively via `,`.
     #[serde(skip)]
     pub rg_command: Vec<String>,
+    /// Command that runs a search command given after it as its own subcommand and draws the
+    /// rows, one per match, with OSC 1717 records (e.g. `[delta, "--paging=never",
+    /// "--grep-output-type=classic"]`), set by `delta tui`.
+    #[serde(skip)]
+    pub grep_command: Vec<String>,
     /// Named renderer features offered by `renderer_features`, to turn on and
     /// off while viewing a diff.
     #[serde(default)]
@@ -712,10 +750,6 @@ pub struct PickerStyleConfig {
     pub prompt: StyleConfigEntry,
     #[serde(default)]
     pub info: StyleConfigEntry,
-    #[serde(default)]
-    pub selection_line: StyleConfigEntry,
-    #[serde(default)]
-    pub matched: StyleConfigEntry,
 }
 
 #[derive(Default, Debug, Deserialize)]
@@ -768,6 +802,8 @@ pub struct PickerBindings {
     pub done: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub cancel: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub toggle_list: Vec<Vec<(KeyModifiers, KeyCode)>>,
+    pub switch_input: Vec<Vec<(KeyModifiers, KeyCode)>>,
+    pub switch_input_back: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub quit: Vec<Vec<(KeyModifiers, KeyCode)>>,
 }
 
@@ -781,6 +817,9 @@ impl PickerBindings {
         let done = parse_picker_keys(&config.done, "done", bad_bindings);
         let cancel = parse_picker_keys(&config.cancel, "cancel", bad_bindings);
         let toggle_list = parse_picker_keys(&config.toggle_list, "toggle_list", bad_bindings);
+        let switch_input = parse_picker_keys(&config.switch_input, "switch_input", bad_bindings);
+        let switch_input_back =
+            parse_picker_keys(&config.switch_input_back, "switch_input_back", bad_bindings);
         let quit = parse_picker_keys(&config.quit, "quit", bad_bindings);
 
         Self {
@@ -789,6 +828,8 @@ impl PickerBindings {
             done,
             cancel,
             toggle_list,
+            switch_input,
+            switch_input_back,
             quit,
         }
     }
@@ -864,7 +905,7 @@ impl Config {
                     .to_owned(),
             ))));
         }
-        let defaults = Figment::from(Toml::string(DEFAULT_CONFIG));
+        let defaults = defaults();
         let git = config_git::read(&renderer.options, dir, features, &defaults)?;
         let mut config = build(self.file.clone(), Figment::from(Serialized::defaults(git)))?;
         config_git::refuse_diffstat_in_file_style(&renderer.options, dir, features)?;
@@ -872,6 +913,7 @@ impl Config {
             command,
             cat_command,
             rg_command,
+            grep_command,
             color_mode,
             enabled_features,
             cat_enabled_features,
@@ -888,6 +930,7 @@ impl Config {
         resolved.command = command.clone();
         resolved.cat_command = cat_command.clone();
         resolved.rg_command = rg_command.clone();
+        resolved.grep_command = grep_command.clone();
         resolved.color_mode = *color_mode;
         resolved.enabled_features = enabled_features.clone();
         resolved.cat_enabled_features = cat_enabled_features.clone();
@@ -902,7 +945,7 @@ impl Config {
 /// gitu's defaults, with `file`, gitu's config file, over them, and `git`, the settings in git
 /// config, over that.
 fn build(file: Figment, git: Figment) -> Res<Config> {
-    let defaults = Figment::from(Toml::string(DEFAULT_CONFIG));
+    let defaults = defaults();
     let default_bindings: BindingsConfig = defaults
         .extract_inner("bindings")
         .map_err(Box::new)
@@ -938,6 +981,7 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
         &mut binding_errors,
     );
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
+    binding_errors.extend(crate::finder::app::apps(&general.apps).1);
 
     Ok(Config {
         general,
@@ -999,8 +1043,7 @@ pub(crate) fn init_test_config() -> Res<Config> {
         mut general,
         mut style,
         bindings: bindings_config,
-    } = Figment::new()
-        .merge(Toml::string(DEFAULT_CONFIG))
+    } = defaults()
         .extract()
         .map_err(Box::new)
         .map_err(Error::Config)?;
@@ -1009,6 +1052,7 @@ pub(crate) fn init_test_config() -> Res<Config> {
     general.refresh_on_file_change.enabled = false;
     general.status_cursor_on_changes = false;
     general.diff_renderer.command = crate::tests::helpers::ui::renderer();
+    general.diff_renderer.grep_command = crate::tests::helpers::ui::grep_renderer();
     // Tests of other things expect a patch's files unfolded, as they start in a
     // small diff.
     general.start_folded = StartFolded::Off;
@@ -1161,6 +1205,25 @@ mod tests {
 
         assert_eq!(config.style.hunk_header.bg, Some(Color::LightGreen));
         assert_eq!(config.style.hunk_header.fg, Some(Color::Blue));
+    }
+
+    /// A search match is marked in colors of its own, so that it looks the same over any colors
+    /// the text has: reversing them would mark it differently in a string than outside one.
+    #[test]
+    fn a_search_match_is_marked_in_colors_of_its_own() {
+        let config: FigmentConfig = Figment::new()
+            .merge(Toml::string(DEFAULT_CONFIG))
+            .extract()
+            .unwrap();
+        let style = config.style.search_match;
+
+        assert!(style.fg.is_some() && style.bg.is_some(), "{style:?}");
+        assert!(
+            !style
+                .mods
+                .is_some_and(|mods| mods.contains(Modifier::REVERSED)),
+            "{style:?}"
+        );
     }
 
     fn config_error(gitconfig: &str) -> String {
@@ -1546,7 +1609,7 @@ mod tests {
     }
 
     #[test]
-    fn resolved_preserves_cat_and_rg_commands() {
+    fn resolved_preserves_cat_rg_and_grep_commands() {
         let dir = temp_dir::TempDir::new().unwrap();
         let toml_path = dir.path().join("config.toml");
         std::fs::write(&toml_path, "").unwrap();
@@ -1559,6 +1622,7 @@ mod tests {
             "--color=always".into(),
         ];
         config.general.diff_renderer.rg_command = vec!["delta".into(), "rgi".into()];
+        config.general.diff_renderer.grep_command = vec!["delta".into(), "--paging=never".into()];
 
         let resolved = config.resolved(dir.path(), None).unwrap();
         assert_eq!(resolved.general.diff_renderer.command, vec!["delta"]);
@@ -1569,6 +1633,10 @@ mod tests {
         assert_eq!(
             resolved.general.diff_renderer.rg_command,
             vec!["delta", "rgi"]
+        );
+        assert_eq!(
+            resolved.general.diff_renderer.grep_command,
+            vec!["delta", "--paging=never"]
         );
     }
 }

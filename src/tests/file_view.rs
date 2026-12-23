@@ -40,7 +40,7 @@ fn dot_on_a_diff_line_opens_the_file_whole_at_the_line() {
     assert!(!screen.contains("added.txt"), "{screen}");
 }
 
-/// `.` anywhere else opens a picker of the files git tracks, and the one picked opens.
+/// `.` anywhere else opens a finder of the files git tracks, and the one picked opens.
 #[test]
 fn dot_elsewhere_picks_a_file_to_open() {
     let mut ctx = setup_clone!();
@@ -48,17 +48,17 @@ fn dot_elsewhere_picks_a_file_to_open() {
     let mut app = init_app(&mut ctx);
 
     ctx.update(&mut app, keys("."));
-    let screen = ctx.redact_buffer();
-    assert!(screen.contains("Open file"), "{screen}");
+    // The list fills from a command on another thread.
+    let screen = ctx.wait_for(&mut app, |screen| screen.contains("lines.txt"));
+    assert_eq!(ctx.finder().state().name, "files", "{screen}");
     assert!(screen.contains("notes.md"), "{screen}");
-    assert!(screen.contains("lines.txt"), "{screen}");
 
-    ctx.update(&mut app, keys(".notes<enter>"));
+    ctx.update(&mut app, keys("notes<enter>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("hello world"), "{screen}");
 }
 
-/// In the file view, `.` picks another file.
+/// In the file view, `.` opens a finder to pick another file.
 #[test]
 fn dot_in_the_file_view_picks_a_file() {
     let mut ctx = setup_clone!();
@@ -68,8 +68,7 @@ fn dot_in_the_file_view_picks_a_file() {
 
     ctx.update(&mut app, keys("."));
 
-    let screen = ctx.redact_buffer();
-    assert!(screen.contains("Open file"), "{screen}");
+    assert_eq!(ctx.finder().state().name, "files");
 }
 
 /// The file view shows the working tree version of the file, including uncommitted edits,
@@ -963,8 +962,8 @@ fn git_diff_head_takes_workspace_comments() {
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("check this"), "{screen}");
 
-    // The same thread shows when opening the file whole with `.`.
-    ctx.update(&mut app, keys("."));
+    // The same thread shows when opening the file whole with `.` on its line.
+    ctx.update(&mut app, keys("/head diff line<enter>."));
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("check this"), "{screen}");
 }
@@ -1168,7 +1167,7 @@ fn dot_on_untracked_file_opens_it_directly() {
     ctx.update(&mut app, keys("/brand_new.txt<enter>."));
 
     let screen = super::pr::screen_text(&ctx);
-    assert!(!screen.contains("Open file"), "{screen}");
+    assert!(!screen.contains("files: "), "{screen}");
     assert!(screen.contains("first line"), "{screen}");
 
     ctx.update(&mut app, keys("/second line<enter>inew file note<ctrl+s>"));

@@ -51,6 +51,9 @@ pub(crate) fn ui(term: &mut TermBackend, state: &mut State) -> Res<()> {
     let _turn = crate::term::take_turn(&turns);
     let started = std::time::Instant::now();
     let size = term.size().unwrap();
+    if state.screens.last().unwrap().finder.is_some() {
+        return ui_finder(term, state, size);
+    }
 
     // The screen gets what the panels below it leave, and has to know before it
     // is laid out: it scrolls to keep its cursor within the rows it is given,
@@ -114,6 +117,107 @@ pub(crate) fn ui(term: &mut TermBackend, state: &mut State) -> Res<()> {
     term.flush().map_err(Error::Term)?;
 
     Ok(())
+}
+
+/// A finder: its preview, then the panels every screen has below it, such as the command log, then
+/// its list.
+fn ui_finder(term: &mut TermBackend, state: &mut State, size: (u16, u16)) -> Res<()> {
+    let below = panels_height(state, size);
+    let (list_rows, preview_rows) = crate::finder::rows(size.1, below);
+    let finder = state
+        .screens
+        .last_mut()
+        .unwrap()
+        .finder
+        .as_deref_mut()
+        .unwrap();
+    if let Some(crate::finder::View::Screen(screen)) = finder.preview_mut() {
+        screen.fit_to(size.0, preview_rows);
+    }
+    // Without a preview, the screen the finder was opened over is drawn above it.
+    let has_preview = state
+        .screens
+        .last()
+        .unwrap()
+        .finder
+        .as_deref()
+        .unwrap()
+        .has_preview();
+    let under = state.screens.len().checked_sub(2);
+    if !has_preview && let Some(under) = under {
+        state.screens[under].fit_to(size.0, preview_rows);
+    }
+
+    let state: &State = state;
+    let finder = state.screens.last().unwrap().finder.as_deref().unwrap();
+    let mut layout = UiTree::new();
+    layout.col(opts(), |layout| {
+        // The preview takes its rows whatever it draws, so that the list stays at the bottom.
+        layout.col(opts(), |layout| {
+            let drawn = match finder.preview() {
+                Some(crate::finder::View::Screen(screen)) => {
+                    screen::layout_screen(layout, screen, !finder.preview_is_at_a_line());
+                    screen.rows_drawn()
+                }
+                Some(crate::finder::View::Rows { rows, top }) => {
+                    let rows = &rows[(*top).min(rows.len())..];
+                    for row in rows.iter().take(preview_rows as usize) {
+                        layout.row(opts(), |layout| {
+                            item::layout_rendered(layout, row, Style::new());
+                            // A row with nothing in it takes its row.
+                            if row.spans.is_empty() {
+                                layout_span(layout, (" ".into(), Style::new()));
+                            }
+                        });
+                    }
+                    rows.len().min(preview_rows as usize)
+                }
+                Some(crate::finder::View::Error(message)) => {
+                    let style = Style::from(&state.config.style.error_msg);
+                    let rows = wrapped(message, size.0 as usize);
+                    let shown = rows.len().min(preview_rows as usize);
+                    for row in rows.into_iter().take(shown) {
+                        layout.row(opts(), |layout| layout_span(layout, (row.into(), style)));
+                    }
+                    shown
+                }
+                None if !has_preview && let Some(under) = under => {
+                    let screen = &state.screens[under];
+                    screen::layout_screen(layout, screen, true);
+                    screen.rows_drawn()
+                }
+                None => 0,
+            };
+            for _ in drawn..preview_rows as usize {
+                layout.row(opts(), |layout| {
+                    layout_span(layout, (" ".into(), Style::new()))
+                });
+            }
+        });
+        layout.col(opts(), |layout| layout_panels(layout, state, size));
+        layout.col(opts(), |layout| {
+            picker::layout_finder_list(
+                layout,
+                finder,
+                &state.config,
+                size.0 as usize,
+                list_rows as usize,
+            );
+        });
+    });
+
+    let computed = layout.compute([size.0, size.1]);
+    let mut items = computed.iter().collect::<Vec<_>>();
+    items.sort_by_key(|item| [item.pos[1], item.pos[0]]);
+    let highlight = Highlight {
+        matches: vec![],
+        style: Style::new(),
+    };
+    term.begin_sync_update();
+    let res = print_spans(term, size, items, &highlight, &Covered(vec![]));
+    term.end_sync_update();
+    res?;
+    term.flush().map_err(Error::Term)
 }
 
 /// The menu, agent status bar, command log, prompt and picker, which sit below the screen.
@@ -194,7 +298,30 @@ fn layout_agent_status<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usi
 }
 
 /// How many rows the panels take, by laying them out on their own.
-fn panels_height(state: &State, size: (u16, u16)) -> u16 {
+/// `text`'s lines, each broken between words into rows `width` columns wide at most.
+fn wrapped(text: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthStr;
+    let mut rows = vec![];
+    for line in text.lines() {
+        let mut row = String::new();
+        for word in line.split(' ') {
+            if !row.is_empty() && row.width() + 1 + word.width() > width {
+                rows.push(std::mem::take(&mut row));
+            }
+            if !row.is_empty() {
+                row.push(' ');
+            }
+            row.push_str(word);
+        }
+        rows.push(row);
+    }
+    // A word wider than a row is cut.
+    rows.into_iter()
+        .map(|row| picker::fit(&row, width).into_owned())
+        .collect()
+}
+
+pub(crate) fn panels_height(state: &State, size: (u16, u16)) -> u16 {
     let mut layout = UiTree::new();
     layout.col(opts(), |layout| layout_panels(layout, state, size));
 
@@ -311,14 +438,15 @@ fn layout_prompt<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usize) {
 
 /// Draws the cursor over the char it's on, so that it takes up no width of its
 /// own. Past the end of the value there's nothing to draw it over.
-pub(crate) fn layout_cursor<'a>(layout: &mut UiTree<'a>, at_cursor: &'a str) {
+pub(crate) fn layout_cursor<'a>(layout: &mut UiTree<'a>, at_cursor: impl Into<Cow<'a, str>>) {
+    let at_cursor = at_cursor.into();
     if at_cursor.is_empty() {
         layout_span(layout, (CARET.into(), Style::new()));
     } else {
         layout_span(
             layout,
             (
-                at_cursor.into(),
+                at_cursor,
                 Style {
                     add_modifier: Modifier::REVERSED,
                     ..Style::new()

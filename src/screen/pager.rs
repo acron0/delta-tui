@@ -29,6 +29,9 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 pub struct Paged {
     pub text: String,
     pub git_argv: Option<Vec<String>>,
+    /// The command line of the one process found writing the input, if it is not git: `rg foo`
+    /// in `rg foo | delta tui`.
+    pub writer: Option<Vec<String>>,
     /// Where git ran the command, relative to the repository's root (see
     /// [`GitCommand::prefix`]).
     pub prefix: String,
@@ -114,6 +117,120 @@ pub(crate) fn whole(
         display_path,
     };
     of_source(config, repo, params, source, Some(decorate))
+}
+
+/// A file's first lines, as rendered on another thread for a finder's preview: the patch the
+/// rendered rows stand for, and what the renderer printed.
+pub(crate) struct RenderedFile {
+    pub(crate) patch: String,
+    pub(crate) rendered: Result<String, String>,
+}
+
+/// The first `lines` of the file at `disk_path`, rendered as the file view renders it, for a
+/// finder's preview. It runs on another thread, so it takes only what can be sent there: the
+/// renderer command the main thread built for it ([`file_renderer`]), or the markdown renderer.
+pub(crate) fn render_file(
+    renderer: FileRenderer,
+    disk_path: &std::path::Path,
+    display_path: &str,
+    lines: usize,
+    killer: &crate::diff_renderer::Killer,
+) -> Result<RenderedFile, String> {
+    let raw = whole_file_content(disk_path, display_path).map_err(|e| e.to_string())?;
+    let raw: String = raw
+        .lines()
+        .take(lines)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let patch = whole_file_patch(display_path, &raw);
+    let rendered = match renderer {
+        FileRenderer::Markdown {
+            renderer,
+            width,
+            features,
+        } => renderer
+            .render(
+                &raw,
+                width,
+                display_path,
+                crate::config::MarkdownSubject::File,
+                &features,
+            )
+            .unwrap_or_else(|| Err("the markdown renderer is not set".to_owned())),
+        FileRenderer::Command(command) => crate::diff_renderer::run_renderer(command, None, killer),
+        FileRenderer::Patch(command) => {
+            crate::diff_renderer::run_renderer(command, Some(patch.clone()), killer)
+        }
+        FileRenderer::None => Err("no renderer for files is set".to_owned()),
+    };
+    Ok(RenderedFile { patch, rendered })
+}
+
+/// What renders a file whole, built on the main thread to be run on another.
+pub(crate) enum FileRenderer {
+    Markdown {
+        renderer: crate::config::MarkdownRenderer,
+        width: usize,
+        features: Vec<String>,
+    },
+    /// `cat-command`, asked for the file's first lines.
+    Command(std::process::Command),
+    /// The diff renderer, given the file as a patch, as the file view renders a file without a
+    /// `cat-command`.
+    Patch(std::process::Command),
+    None,
+}
+
+/// What renders the file `display_path` at `disk_path` whole, as the file view does, asking for
+/// its first `lines`.
+pub(crate) fn file_renderer(
+    config: &Config,
+    repo: Option<&Repository>,
+    params: &RenderParams,
+    disk_path: &std::path::Path,
+    display_path: &str,
+    lines: usize,
+    highlight: Option<u32>,
+) -> FileRenderer {
+    // A line to highlight is in the file's source, so markdown is shown as source then.
+    if highlight.is_none()
+        && crate::diff_renderer::is_markdown_path(display_path)
+        && !params.features.iter().any(|f| f == "-render-markdown")
+        && config.general.markdown_renderer.is_set()
+    {
+        return FileRenderer::Markdown {
+            renderer: config.general.markdown_renderer.clone(),
+            width: params.width(),
+            features: params.features.to_vec(),
+        };
+    }
+    let dir = repo.and_then(|r| r.workdir());
+    let renderer = &config.general.diff_renderer;
+    if let Some(command) = crate::diff_renderer::file_renderer_command(
+        &renderer.cat_command,
+        params,
+        dir,
+        display_path,
+        disk_path,
+        Some(lines),
+        highlight,
+    ) {
+        return FileRenderer::Command(command);
+    }
+    match crate::diff_renderer::renderer_command(&renderer.command, params, dir) {
+        Some(command) => FileRenderer::Patch(command),
+        None => FileRenderer::None,
+    }
+}
+
+/// The file view's rows for `file`, rendered ahead of time (see [`render_file`]).
+pub(crate) fn rendered(
+    config: Arc<Config>,
+    repo: Option<Rc<Repository>>,
+    params: RenderParams,
+    file: Rc<RenderedFile>,
+) -> Res<Screen> {
+    of_source(config, repo, params, Source::Rendered(file), None)
 }
 
 fn of_source(
@@ -257,6 +374,7 @@ pub(crate) fn live_in(
         None,
         params,
         Paged {
+            writer: None,
             text: String::new(),
             git_argv: Some(git_argv),
             prefix,
@@ -324,6 +442,8 @@ enum Source {
         disk_path: std::path::PathBuf,
         display_path: String,
     },
+    /// A file's first lines, rendered ahead of time for a finder's preview.
+    Rendered(Rc<RenderedFile>),
     /// A PR screen that renders either its full diff, its since-last-reviewed diff, or its
     /// guided walkthrough chapters depending on `pr.view`.
     Pr {
@@ -373,7 +493,10 @@ impl Source {
     fn git_command(&self) -> Option<Rc<RefCell<GitCommand>>> {
         match self {
             Source::Live { git, .. } | Source::Pr { git, .. } => Some(Rc::clone(git)),
-            Source::Patch { .. } | Source::Unstructured { .. } | Source::File { .. } => None,
+            Source::Patch { .. }
+            | Source::Unstructured { .. }
+            | Source::File { .. }
+            | Source::Rendered(_) => None,
         }
     }
 
@@ -517,6 +640,20 @@ impl Source {
                     return Ok((Stream::from_rendered(patch, rendered), shape));
                 }
                 (Input::Text(patch), shape, None)
+            }
+            Source::Rendered(file) => {
+                let shape = Shape::Diff {
+                    diff_type: DiffType::TreeToTree,
+                    named_commit: false,
+                    show_commit: None,
+                    stat: Stat::No,
+                    truncated: false,
+                    whole_file: true,
+                    images_in: None,
+                    log: false,
+                };
+                let stream = Stream::from_rendered(file.patch.clone(), file.rendered.clone());
+                return Ok((stream, shape));
             }
             Source::Unstructured { text, truncated } => (
                 Input::Text(text.clone()),
@@ -959,6 +1096,7 @@ mod tests {
     /// Input as it arrives when the limit did not stop it.
     fn paged(text: &str, git_argv: Option<Vec<String>>) -> Paged {
         Paged {
+            writer: None,
             text: text.to_owned(),
             git_argv,
             prefix: String::new(),

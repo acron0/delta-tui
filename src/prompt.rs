@@ -29,6 +29,8 @@ pub(crate) enum HistoryKind {
     AgentMessage,
     /// What the thread view was narrowed to.
     ThreadFilter,
+    /// What was typed in the finder app of this name, in the input mode of this name.
+    Finder(String, &'static str),
 }
 
 pub(crate) struct Prompt {
@@ -100,6 +102,14 @@ impl Prompt {
         Ok(())
     }
 
+    /// What was typed for `kind`, oldest first.
+    pub(crate) fn history(&self, kind: &HistoryKind) -> Res<Vec<String>> {
+        match &self.history_dir {
+            Some(dir) => read_history(dir, kind),
+            None => Ok(vec![]),
+        }
+    }
+
     pub(crate) fn remember(&self, kind: &HistoryKind, value: &str) -> Res<()> {
         let Some(dir) = &self.history_dir else {
             return Ok(());
@@ -119,15 +129,17 @@ impl Prompt {
             .map_err(Error::WritePromptHistory)
     }
 
-    /// Up and down step through the prompt's history; the line is edited with readline's keys
-    /// (see [`TextInput::handle_key_event`]).
+    /// alt+up and alt+down step through the prompt's history, as in finders; the line is edited
+    /// with readline's keys (see [`TextInput::handle_key_event`]).
     pub(crate) fn handle_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
             return;
         }
         match (key.code, key.modifiers) {
-            (KeyCode::Up, KeyModifiers::NONE) => self.history_previous(),
-            (KeyCode::Down, KeyModifiers::NONE) => self.history_next(),
+            (KeyCode::Up, KeyModifiers::ALT) => self.history_previous(),
+            (KeyCode::Down, KeyModifiers::ALT) => self.history_next(),
+            // up and down move a list's cursor, and a prompt has none.
+            (KeyCode::Up | KeyCode::Down, _) => {}
             _ => self.state.handle_key_event(key),
         }
     }
@@ -190,6 +202,10 @@ fn history_path(dir: &Path, kind: &HistoryKind) -> PathBuf {
         HistoryKind::Search => dir.join("search-history"),
         HistoryKind::AgentMessage => dir.join("agent-message-history"),
         HistoryKind::ThreadFilter => dir.join("thread-filter-history"),
+        HistoryKind::Finder(name, mode) => dir
+            .join("finder-history")
+            .join(mode)
+            .join(name.replace('%', "%25").replace('/', "%2F")),
         // A name is any string, so it is escaped to be one file name.
         HistoryKind::Input(name) => dir
             .join("input-history")

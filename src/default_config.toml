@@ -70,6 +70,25 @@ visit_context_lines = true
 # when nothing is unstaged; off, it opens at the top.
 status_cursor_on_changes = true
 
+# Show a finder's input row as a shell pipeline: the app's command piped to delta tui's own
+# filter, written `Δ`, as `<command> | Δ <filter>`, the text the input mode edits in its place and
+# the rest dim. Off, the row is only what the input mode edits: the command, or the filter.
+finder_pipeline = true
+
+# How a finder's filter matches what is typed. As in fzf, a row must match every term, terms
+# being separated by spaces (`\ ` is a space in a term); `'term` matches the term exactly,
+# `^term` at the row's start, `term$` at its end, and `!term` matches rows without the term; a
+# term with a capital letter matches case. Other terms match fuzzily: their letters in order,
+# anywhere in the row. `true` makes other terms match exactly instead, and `'term` fuzzily, as
+# `fzf --exact` does.
+finder_exact = false
+
+# Programs whose command delta tui runs again without asking, when it finds the command writing
+# rows piped to it, besides rg, grep, ag, ack, sift, fd, find, git grep and git ls-files, which it
+# knows only read (unless with an option that writes, such as find's -delete). Answering "always"
+# when delta tui asks adds a program here.
+rerun_programs = []
+
 # Renderer features that `renderer_features` offers, to turn on and off while
 # viewing a diff. They are passed to the renderer as DELTA_FEATURES=+<names>,
 # which delta adds to the features your own git config already sets: your
@@ -194,6 +213,12 @@ commands = {}
 #       view = word-diff {command} --word-diff
 #       view = pickaxe git log -S {input}
 views = {}
+
+# Named prompts for agents, offered by `@@` and bindable with `feature-key`. A
+# prompt starting with `@` is read from that file when it is sent. In git config:
+#   [delta]
+#       agent-prompt = bugs Review {range} for bugs
+#       agent-prompt = walkthrough @~/prompts/walkthrough.md
 agent_prompts = {}
 
 # Shell commands, by a fenced code block's language, that turn the block into an
@@ -237,6 +262,82 @@ image_commands = {}
 # "file"  - only prompt when discarding whole files,
 # "never" - never prompt when discarding.
 confirm_discard = "line"
+
+# Finder apps, by name. `.` opens `files`; `feature-key = <name> <key>` opens any app with a key.
+# In git config each part is `app = <name> <part> <value>`. The parts:
+#   source   - a shell command, run in the project's root, whose output lines are the items,
+#              or `provider config`, a list delta tui gives: its settings, as JSON lines with
+#              the fields `name`, `description`, `default` and `value`. A `{query}` in a
+#              command is filled in with the query, typed between its quotes in the
+#              command, and while there is none, the source does not run. files and search have none here: delta tui
+#              chooses theirs by what is installed. files lists with fd, else with find (on
+#              Windows, git ls-files); search searches with rg, else with git grep.
+#   items    - how its lines are read: `lines` (the default), each the item with the field
+#              `text`; `json`, each an object with `display`, optionally `match` (what the
+#              filter matches) and `id` (what keeps the cursor on the item when the list is made
+#              again), and any other fields; or `grep`, each a row of a grep command's output,
+#              with the fields `text`, `file` and `line`. delta draws the rows of `rg` and
+#              `git grep`; a row of another command that is a path has that file.
+#   start    - the input mode the app starts in: `filter` (the default) or `command`, where
+#              the text cursor starts at the end of the query.
+#   debounce - how long typing in the query or the command must stop before the source runs
+#              again, e.g. `300ms`.
+#   tree     - `true` if the items are paths, which ctrl+l then shows as a tree.
+#   preview  - `file <path> [<line>]`, `markdown <command>`, or `rows <command>`, whose output
+#              is shown as it is, colors included.
+#   <key>    - what the key, such as `right`, `enter` or `ctrl+o`, does with the selected item:
+#              `open <path> [<line>]` opens the file view, `edit <path> [<line>]` the editor,
+#              `alt-edit <path> [<line>]` the alt editor, `review <number or URL>` checks a
+#              GitHub PR out and opens its review, `run <command>` runs a shell command, and
+#              `op replace` replaces every match of an rg command with what is typed. right
+#              goes into the item, so it must open something in delta tui; it does so only with
+#              nothing typed, as with text typed it moves the text cursor.
+# `{name}` is filled in with the selected item's field of that name, quoted for the shell. An
+# argument written `$(<command>)` is what the command prints.
+[general.apps.files]
+tree = "true"
+preview = "file {text}"
+right = "open {text}"
+enter = "open {text}"
+
+# `,` opens search.
+[general.apps.search]
+items = "grep"
+start = "command"
+preview = "file {file} {line}"
+right = "open {file} {line}"
+enter = "open {file} {line}"
+"ctrl+r" = "op replace"
+
+# Choosing a GitHub PR to review. It has no key of its own: give it one with
+# `feature-key = prs <key>`.
+[general.apps.prs]
+source = "gh pr list --json number,title,author,url --jq '.[] | {display: \"#\\(.number) \\(.title) (\\(.author.login))\", id: (.number | tostring), number: (.number | tostring), url}'"
+items = "json"
+preview = "markdown gh pr view {number} --json title,author,body --jq '\"# \\(.title)\\n\\nby \\(.author.login)\\n\\n\\(.body)\"'"
+right = "review {number}"
+enter = "review {number}"
+"ctrl+o" = "run gh pr view --web {number}"
+
+# Searching the repository's GitHub issues. right opens one, with its comments, as a markdown file
+# in the repository's git directory, where it can be discussed with an agent; it is not synced
+# with GitHub. It has no key of its own: give it one with `feature-key = issues <key>`.
+[general.apps.issues]
+source = '''gh issue list --state all --search {query} --json number,title,author,url,state --jq '.[] | {display: "#\(.number) \(.title) (\(.state | ascii_downcase), \(.author.login))", id: (.number | tostring), number: (.number | tostring), url}''''
+items = "json"
+start = "command"
+debounce = "300ms"
+preview = '''markdown gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))''''
+right = '''open $(f="$(git rev-parse --git-common-dir)/delta/issues/{number}.md" && mkdir -p "$(dirname "$f")" && gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))' > "$f" && echo "$f")'''
+"ctrl+o" = "run gh issue view --web {number}"
+
+# Finding a setting of delta tui by its name or what it does, with its help, its
+# default and its value as the preview. It has no key of its own: give it one with
+# `feature-key = config <key>`.
+[general.apps.config]
+source = "provider config"
+items = "json"
+preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {description} {default} {value}'''
 
 [style]
 # fg / bg can be either of:
@@ -290,13 +391,9 @@ pr_summary = { fg = "yellow" }
 picker.prompt = { fg = "cyan" }
 # How many items a picker has, and how many match what is typed.
 picker.info = { mods = "DIM" }
-# The item a picker has selected, across its row.
-picker.selection_line = { mods = "BOLD|REVERSED" }
-# The letters of an item that match what is typed.
-picker.matched = { fg = "yellow", mods = "BOLD" }
 
 # Text that matches a search (/).
-search_match = { mods = "REVERSED" }
+search_match = { fg = "black", bg = "yellow" }
 
 # The bar at the left of the line the cursor is on. Its symbol can't be set in
 # git config.
@@ -393,6 +490,8 @@ root.scroll_view_up = ["ctrl+y"]
 root.scroll_view_down = ["ctrl+e"]
 root.search = ["/"]
 root.search_repo = [","]
+root.search_rgi = [";"]
+root.command_palette = ["alt+/"]
 root.search_backward = []
 root.search_next = ["n"]
 root.search_previous = ["N"]
@@ -440,13 +539,17 @@ root.renderer_features = ["H"]
 # the one row with the theme it was entered with, as `picker.quit` does.
 root.renderer_themes = ["T"]
 
-picker.next = ["down", "ctrl+n", "tab"]
-picker.previous = ["up", "ctrl+p", "shift+tab"]
+picker.next = ["down", "ctrl+n"]
+picker.previous = ["up", "ctrl+p"]
 picker.done = ["enter"]
 picker.cancel = ["esc", "ctrl+c"]
 # In theme mode, switch between the one row showing the theme on screen and the
 # list of every theme, where typing searches them.
 picker.toggle_list = ["ctrl+l"]
+# In a finder, move to the other part of the input row that can be edited: the command, with
+# the text cursor at the end of the query, or the filter; and back.
+picker.switch_input = ["tab", "ctrl+s"]
+picker.switch_input_back = ["shift+tab"]
 # Cancel in theme mode's one row, where letters are not typed, and in the
 # `renderer_features` list, where a letter sets a key.
 picker.quit = ["q"]

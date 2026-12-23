@@ -28,6 +28,7 @@ use std::mem;
 use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use unicode_width::UnicodeWidthStr;
 
@@ -415,6 +416,145 @@ pub(crate) fn renderer_command(
     Some(command)
 }
 
+/// `cat_command` as a process that renders the file at `disk_path`, displayed as `display_path`,
+/// asking for only its first `lines` if given, and for the line `highlight` to be highlighted.
+pub(crate) fn file_renderer_command(
+    command: &[String],
+    params: &crate::items::RenderParams,
+    dir: Option<&Path>,
+    display_path: &str,
+    disk_path: &Path,
+    lines: Option<usize>,
+    highlight: Option<u32>,
+) -> Option<Command> {
+    let mut cmd = renderer_command(command, params, dir)?;
+    if let Some(lines) = lines {
+        cmd.arg("--lines").arg(format!(":{lines}"));
+    }
+    if let Some(line) = highlight {
+        cmd.arg("--highlight-lines").arg(line.to_string());
+    }
+    cmd.arg("--file-name")
+        .arg(display_path)
+        .arg(disk_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    Some(cmd)
+}
+
+/// What a file renderer from [`file_renderer_command`] prints, or what went wrong.
+pub(crate) fn run_file_renderer(cmd: Command) -> Result<String, String> {
+    run_renderer(cmd, None, &Killer::default())
+}
+
+/// A renderer process run on another thread, which this thread can kill.
+#[derive(Clone, Default)]
+pub(crate) struct Killer(Arc<Mutex<Run>>);
+
+#[derive(Default)]
+enum Run {
+    #[default]
+    NotStarted,
+    Running(std::process::Child),
+    Done,
+    Killed,
+}
+
+impl Killer {
+    /// Kill the process, or keep it from starting.
+    pub(crate) fn kill(&self) {
+        let run = std::mem::replace(&mut *self.0.lock().unwrap(), Run::Killed);
+        if let Run::Running(mut child) = run {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    /// Keep `child`, its pipes taken, for [`Killer::kill`], unless it was killed already: then
+    /// kill `child` and return `false`.
+    pub(crate) fn hold(&self, mut child: std::process::Child) -> bool {
+        let mut run = self.0.lock().unwrap();
+        if matches!(*run, Run::Killed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        *run = Run::Running(child);
+        true
+    }
+
+    /// The child [`Killer::hold`] kept, to wait for now that its output is read, unless it was
+    /// killed.
+    pub(crate) fn release(&self) -> Option<std::process::Child> {
+        match std::mem::replace(&mut *self.0.lock().unwrap(), Run::Done) {
+            Run::Running(child) => Some(child),
+            _ => None,
+        }
+    }
+}
+
+/// What the renderer `cmd` prints, given `input` on its stdin if any, or what went wrong. It
+/// can be killed with `killer`.
+pub(crate) fn run_renderer(
+    mut cmd: Command,
+    input: Option<String>,
+    killer: &Killer,
+) -> Result<String, String> {
+    use std::io::Read;
+    let program = cmd.get_program().to_string_lossy().into_owned();
+    let failed = |err: std::io::Error| format!("failed to run {program}: {err}");
+    let killed = || format!("{program} was stopped");
+    let mut child = cmd
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(failed)?;
+    let stdin = child.stdin.take();
+    let mut stdout = child.stdout.take().expect("stdout was piped");
+    let mut stderr = child.stderr.take().expect("stderr was piped");
+    if !killer.hold(child) {
+        return Err(killed());
+    }
+
+    // The input is written, and errors read, on threads of their own, so that a renderer whose
+    // pipes fill does not wait on us while we wait on it.
+    let writer = stdin
+        .zip(input)
+        .map(|(mut stdin, input)| std::thread::spawn(move || stdin.write_all(input.as_bytes())));
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let mut out = vec![];
+    let read = stdout.read_to_end(&mut out);
+    let errors = errors.join().unwrap_or_default();
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
+
+    let Some(mut child) = killer.release() else {
+        return Err(killed());
+    };
+    let status = child.wait().map_err(failed)?;
+    read.map_err(failed)?;
+    if !status.success() {
+        let msg = errors.trim();
+        return Err(if msg.is_empty() {
+            format!("{program} exited with {status}")
+        } else {
+            msg.to_owned()
+        });
+    }
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
 /// Render a whole file directly through `cat_command` (e.g. `delta --paging=never cat --color=always`) with
 /// OSC 1717 V1 metadata, avoiding a synthetic diff.
 pub(crate) fn render_file_with_cat(
@@ -424,27 +564,9 @@ pub(crate) fn render_file_with_cat(
     display_path: &str,
     disk_path: &Path,
 ) -> Result<String, String> {
-    let mut cmd =
-        renderer_command(command, params, dir).ok_or_else(|| "cat_command is empty".to_owned())?;
-    cmd.arg("--file-name")
-        .arg(display_path)
-        .arg(disk_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let output = cmd
-        .output()
-        .map_err(|err| format!("failed to run {}: {err}", command[0]))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let msg = stderr.trim();
-        return Err(if msg.is_empty() {
-            format!("{} exited with {}", command[0], output.status)
-        } else {
-            msg.to_owned()
-        });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let cmd = file_renderer_command(command, params, dir, display_path, disk_path, None, None)
+        .ok_or_else(|| "cat_command is empty".to_owned())?;
+    run_file_renderer(cmd)
 }
 
 /// Whether `path` has a markdown file extension.

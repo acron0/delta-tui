@@ -582,7 +582,7 @@ fn hiding_a_file_puts_the_command_in_the_history() {
     drop(app);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys(":<up>"));
+    ctx.update(&mut app, keys(":<alt+up>"));
     assert_eq!(ctx.prompt_line(), "git diff -- ':(top,exclude)a.rs'|");
 }
 
@@ -604,13 +604,13 @@ fn command_and_file_histories_persist_separately() {
     drop(app);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys(":<up>"));
+    ctx.update(&mut app, keys(":<alt+up>"));
     assert_eq!(ctx.prompt_line(), "git diff --cached|");
 
-    ctx.update(&mut app, keys("&&<up>"));
+    ctx.update(&mut app, keys("&&<alt+up>"));
     assert_eq!(ctx.prompt_line(), "File filters: !a.rs|");
 
-    ctx.update(&mut app, keys(":<up><up><down>"));
+    ctx.update(&mut app, keys(":<alt+up><alt+up><alt+down>"));
     assert_eq!(ctx.prompt_line(), "git diff --cached|");
 }
 
@@ -630,7 +630,7 @@ fn command_history_is_scoped_to_the_worktree() {
     );
     let other = ctx.dir.parent().unwrap().join("other-worktree");
     let mut app = ctx.init_app_as_pager_of_at(other, &["git", "diff"]);
-    ctx.update(&mut app, keys(":<up>"));
+    ctx.update(&mut app, keys(":<alt+up>"));
 
     assert_eq!(ctx.prompt_line(), "git diff|");
 }

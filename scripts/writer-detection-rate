@@ -1,0 +1,71 @@
+#!/usr/bin/env -S uv run --script
+#
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+"""How often delta tui finds the command piped to it, such as rg in `rg -n fn | delta tui`.
+
+Runs each pipeline RUNS times in a terminal of its own, in DIR, and counts the runs whose
+`--log` says the writer was found. Usage: writer-detection-rate DIR [RUNS]
+"""
+
+import fcntl
+import os
+import pty
+import select
+import signal
+import struct
+import sys
+import termios
+import time
+from pathlib import Path
+
+PIPELINES = ["rg -n fn", "fd"]
+
+
+def found_writer(directory: Path, writer: str) -> bool:
+    log = directory / "delta-tui.log"
+    log.unlink(missing_ok=True)
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(directory)
+        os.execvp("sh", ["sh", "-c", f"{writer} | delta tui --log"])
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    drain(fd, pid, time.time() + 2)
+    os.write(fd, b"\x1b")
+    # Reading on, as delta tui blocks once what it draws fills the terminal's buffer.
+    if not drain(fd, pid, time.time() + 5):
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+        sys.exit("delta tui did not quit on esc")
+    text = log.read_text() if log.exists() else ""
+    return (
+        "Paging the output of None, or None" not in text and "Paging the output" in text
+    )
+
+
+def drain(fd: int, pid: int, until: float) -> bool:
+    """Read what the terminal shows until `until`, or until `pid` exits: whether it did."""
+    while time.time() < until:
+        if os.waitpid(pid, os.WNOHANG) != (0, 0):
+            return True
+        ready, _, _ = select.select([fd], [], [], 0.05)
+        if ready:
+            try:
+                os.read(fd, 65536)
+            except OSError:
+                pass
+    return False
+
+
+def main() -> None:
+    directory = Path(sys.argv[1])
+    runs = int(sys.argv[2]) if len(sys.argv) > 2 else 10
+    for writer in PIPELINES:
+        found = sum(found_writer(directory, writer) for _ in range(runs))
+        print(f"{writer}: found {found} of {runs}")
+
+
+if __name__ == "__main__":
+    main()

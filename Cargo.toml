@@ -16,6 +16,10 @@ harness = false
 name = "ui"
 harness = false
 
+[[bench]]
+name = "finder"
+harness = false
+
 [dev-dependencies]
 pretty_assertions = "1.4.1"
 temp-dir = "0.1.16"
@@ -63,6 +67,7 @@ sha2 = "0.11.1"
 chrono-humanize = "0.2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 rusqlite = { version = "0.44", features = ["bundled", "chrono", "fallible_uint"] }
+nucleo = "0.5.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.178"

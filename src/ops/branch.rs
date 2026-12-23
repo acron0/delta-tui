@@ -22,23 +22,19 @@ pub(crate) struct Checkout;
 impl OpTrait for Checkout {
     fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let result = app.pick(
+            let picker = PickerState::with_refs(PickerParams {
+                prompt: "Checkout".into(),
+                refs: &git::branches_tags(&*app.state.repo()?)?,
+                exclude_ref: git::head_ref(&*app.state.repo()?)?,
+                default: app.selected_rev(),
+                allow_custom_input: true,
+            });
+            crate::finder::choose(
+                app,
                 term,
-                PickerState::with_refs(PickerParams {
-                    prompt: "Checkout".into(),
-                    refs: &git::branches_tags(&*app.state.repo()?)?,
-                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                    default: app.selected_rev(),
-                    allow_custom_input: true,
-                }),
-            )?;
-
-            if let Some(data) = result {
-                let rev = data.display();
-                checkout(app, term, rev)?;
-            }
-
-            Ok(())
+                picker,
+                Rc::new(|app, term, rev| checkout(app, term, &rev)),
+            )
         }))
     }
 
@@ -77,7 +73,7 @@ fn pr_selector(rev: &str) -> Option<&str> {
     None
 }
 
-fn checkout_github_pr(app: &mut App, term: &mut Term, selector: &str) -> Res<()> {
+pub(crate) fn checkout_github_pr(app: &mut App, term: &mut Term, selector: &str) -> Res<()> {
     let repo = app.state.repo()?;
     let workdir = repo.workdir().ok_or(Error::NoRepoWorkdir)?;
     let uncommitted = git::status(workdir)?
@@ -129,23 +125,19 @@ impl OpTrait for Delete {
         let default = target.rev();
 
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let result = app.pick(
+            let picker = PickerState::with_branches(PickerParams {
+                prompt: "Delete".into(),
+                refs: &git::branches(&*app.state.repo()?, None)?,
+                exclude_ref: git::head_ref(&*app.state.repo()?)?,
+                default: default.clone(),
+                allow_custom_input: false,
+            });
+            crate::finder::choose(
+                app,
                 term,
-                PickerState::with_branches(PickerParams {
-                    prompt: "Delete".into(),
-                    refs: &git::branches(&*app.state.repo()?, None)?,
-                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                    default: default.clone(),
-                    allow_custom_input: false,
-                }),
-            )?;
-
-            if let Some(data) = result {
-                let branch_name = data.display();
-                delete(app, term, branch_name)?;
-            }
-
-            Ok(())
+                picker,
+                Rc::new(|app, term, branch_name| delete(app, term, &branch_name)),
+            )
         }))
     }
 
@@ -184,36 +176,31 @@ impl OpTrait for Rename {
         let default = target.rev();
 
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let result = app.pick(
+            let picker = PickerState::with_branches(PickerParams {
+                prompt: "Rename branch".into(),
+                refs: &git::branches(&*app.state.repo()?, None)?,
+                exclude_ref: None,
+                default: default.clone(),
+                allow_custom_input: false,
+            });
+            crate::finder::choose(
+                app,
                 term,
-                PickerState::with_branches(PickerParams {
-                    prompt: "Rename branch".into(),
-                    refs: &git::branches(&*app.state.repo()?, None)?,
-                    exclude_ref: None,
-                    default: default.clone(),
-                    allow_custom_input: false,
+                picker,
+                Rc::new(|app, term, old_name| {
+                    let new_name = app.prompt(
+                        term,
+                        &PromptParams {
+                            prompt: "Rename branch to".into(),
+                            ..Default::default()
+                        },
+                    )?;
+                    if new_name.is_empty() {
+                        return Err(Error::BranchNameRequired);
+                    }
+                    rename(app, term, &old_name, &new_name)
                 }),
-            )?;
-
-            if let Some(data) = result {
-                let old_name = data.display().to_string();
-
-                let new_name = app.prompt(
-                    term,
-                    &PromptParams {
-                        prompt: "Rename branch to".into(),
-                        ..Default::default()
-                    },
-                )?;
-
-                if new_name.is_empty() {
-                    return Err(Error::BranchNameRequired);
-                }
-
-                rename(app, term, &old_name, &new_name)?;
-            }
-
-            Ok(())
+            )
         }))
     }
 

@@ -141,6 +141,12 @@ pub(crate) struct PickerParams<'a> {
 }
 
 impl PickerState {
+    /// What the picker asks, its items, and whether what is typed may be chosen though it
+    /// matches none: what a finder needs to ask the same.
+    pub(crate) fn into_choices(self) -> (Cow<'static, str>, Vec<PickerItem>, bool) {
+        (self.prompt_text, self.items, self.allow_custom_input)
+    }
+
     /// Create a new picker with items
     pub fn new(
         prompt: impl Into<Cow<'static, str>>,
@@ -581,11 +587,13 @@ impl PickerState {
     }
 
     /// Check if picker is done
+    #[cfg(test)]
     pub fn is_done(&self) -> bool {
         self.status == PickerStatus::Done
     }
 
     /// Check if picker is cancelled
+    #[cfg(test)]
     pub fn is_cancelled(&self) -> bool {
         self.status == PickerStatus::Cancelled
     }

@@ -61,11 +61,36 @@ impl OpTrait for SearchPrevious {
 pub(crate) struct SearchRepo;
 impl OpTrait for SearchRepo {
     fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(run_search_repo))
+        Some(Rc::new(|app, term| {
+            crate::finder::open_app(app, term, "search")
+        }))
     }
 
     fn display(&self, _state: &State) -> String {
         "Search repo".into()
+    }
+}
+
+pub(crate) struct CommandPalette;
+impl OpTrait for CommandPalette {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
+        Some(Rc::new(crate::finder::palette::open))
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "Keys".into()
+    }
+}
+
+/// rgi, kept on its own key so that it can be compared with the finder's search.
+pub(crate) struct SearchRgi;
+impl OpTrait for SearchRgi {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
+        Some(Rc::new(run_search_repo))
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "Search repo with rgi".into()
     }
 }
 

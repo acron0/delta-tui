@@ -13,7 +13,9 @@
 //! A table of named entries is a list whose items start with the name:
 //! `command = html {command} | aha`, `view = diff git diff {commit}...` and
 //! `feature-key = side-by-side S`. Where two items have the same name, the one
-//! of `[delta]`, or of the feature later in force, wins. A binding is
+//! of `[delta]`, or of the feature later in force, wins. A finder app is a table
+//! of such tables: `app = notion source notion-search --json {query}` sets the
+//! `source` of the app `notion`. A binding is
 //! `bind = root.quit q`, one key an item; a binding's keys are those of every
 //! item for it.
 //!
@@ -50,8 +52,15 @@ pub(crate) const AGENT_PROMPTS: &str = "general.agent_prompts";
 /// Where image commands are in gitu's config.
 pub(crate) const IMAGE_COMMANDS: &str = "general.image_commands";
 
+/// Where finder apps are in gitu's config.
+pub(crate) const APPS: &str = "general.apps";
+
 /// The setting a feature key is in git config.
 pub(crate) const FEATURE_KEY: &str = "feature-key";
+
+/// The setting of the programs whose commands delta tui runs again without asking, in git
+/// config.
+pub(crate) const RERUN_PROGRAMS: &str = "rerun-programs";
 
 /// The setting the theme is in git config.
 pub(crate) const THEME: &str = "diff-renderer-theme";
@@ -84,6 +93,8 @@ pub(crate) enum Kind {
     List,
     /// A table of named entries: commands, views and feature keys.
     Table,
+    /// A table of named tables: finder apps, each a table of its parts.
+    Apps,
     Bindings,
 }
 
@@ -122,7 +133,13 @@ fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Sett
             (IMAGE_COMMANDS, "image-command"),
             (FEATURE_KEYS, FEATURE_KEY),
         ];
-        if let Some((_, name)) = tables.iter().find(|(at, _)| *at == path.join(".")) {
+        if path.join(".") == APPS {
+            settings.push(Setting {
+                name: "app".to_owned(),
+                path: path.clone(),
+                kind: Kind::Apps,
+            });
+        } else if let Some((_, name)) = tables.iter().find(|(at, _)| *at == path.join(".")) {
             settings.push(Setting {
                 name: (*name).to_owned(),
                 path: path.clone(),
@@ -195,9 +212,12 @@ pub(crate) fn read(
     defaults: &Figment,
 ) -> Res<Dict> {
     let settings = settings(defaults);
-    let (lists, singles): (Vec<&Setting>, Vec<&Setting>) = settings
-        .iter()
-        .partition(|setting| matches!(setting.kind, Kind::List | Kind::Table | Kind::Bindings));
+    let (lists, singles): (Vec<&Setting>, Vec<&Setting>) = settings.iter().partition(|setting| {
+        matches!(
+            setting.kind,
+            Kind::List | Kind::Table | Kind::Apps | Kind::Bindings
+        )
+    });
     let single_names: Vec<&str> = singles
         .iter()
         .map(|setting| setting.name.as_str())
@@ -231,6 +251,16 @@ pub(crate) fn read(
                     let mut path = setting.path.clone();
                     path.push(entry.to_owned());
                     insert(&mut config, &path, Value::from(rest.to_owned()));
+                }
+            }
+            Kind::Apps => {
+                for value in values {
+                    let (app, rest) = named(&value, &setting.name)?;
+                    let (part, part_value) = named(rest, &setting.name)?;
+                    let mut path = setting.path.clone();
+                    path.push(app.to_owned());
+                    path.push(part.to_owned());
+                    insert(&mut config, &path, Value::from(part_value.to_owned()));
                 }
             }
             Kind::Bindings => {

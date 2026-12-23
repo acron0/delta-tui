@@ -1,0 +1,1087 @@
+//! search, the finder app on `,`: a grep command's rows as delta draws them, each going to its
+//! file at its line.
+
+use super::helpers::finder::FinderFrame;
+use super::*;
+use crate::app::App;
+use crate::cmd_log::CmdLogEntry;
+
+/// `zz-a.txt`, whose second line has `zzneedle` in it, and `zz-b.txt`, whose first does.
+fn needles(ctx: &TestContext) {
+    fs::write(
+        ctx.dir.join("zz-a.txt"),
+        "first line\nthe zzneedle line\nlast line\n",
+    )
+    .unwrap();
+    fs::write(ctx.dir.join("zz-b.txt"), "zzneedle again\n").unwrap();
+}
+
+/// The app, with search's source `source` in place of the default, which depends on whether rg
+/// is installed.
+fn init_with_source(ctx: &mut TestContext, source: &str) -> App {
+    ctx.config()
+        .general
+        .apps
+        .get_mut("search")
+        .unwrap()
+        .insert("source".to_owned(), source.to_owned());
+    ctx.init_app()
+}
+
+/// The app, searching with `git grep`.
+fn init_with_git_grep(ctx: &mut TestContext) -> App {
+    init_with_source(ctx, "git grep -n --untracked -e {query}")
+}
+
+/// right, from the filter with nothing in it: with a query typed, right moves the text cursor.
+const GOES_IN: &str = "<ctrl+s><right>";
+
+/// `ctx` with search's `key` doing `target`, `edit` or `alt-edit`, to the selected row's file
+/// at its line, as no key does by default.
+fn bind_search_key(ctx: &mut TestContext, key: &str, target: &str) {
+    ctx.config()
+        .general
+        .apps
+        .get_mut("search")
+        .unwrap()
+        .insert(key.to_owned(), format!("{target} {{file}} {{line}}"));
+}
+
+/// Search for `pattern`, and update until `matched` rows match.
+fn search(ctx: &mut TestContext, app: &mut App, pattern: &str, matched: usize) -> FinderFrame {
+    ctx.update(app, keys(&format!(",{pattern}")));
+    ctx.wait_for_finder(app, |finder| finder.matched() == matched)
+}
+
+/// `rows` without the spaces delta puts between a row's line number and its text.
+fn rows(rows: Vec<String>) -> Vec<String> {
+    rows.into_iter()
+        .map(|row| row.replace(":  ", ":"))
+        .collect()
+}
+
+/// The arguments of the editor run, as `GITU_SHOW_EDITOR=true` runs it.
+fn editor_args(app: &App) -> Option<String> {
+    app.state
+        .current_cmd_log
+        .entries
+        .iter()
+        .find_map(|entry| match &*entry.read().unwrap() {
+            CmdLogEntry::Cmd { args, .. }
+                if args.trim_start_matches("cmd /C ").starts_with("true ") =>
+            {
+                Some(args.to_string())
+            }
+            _ => None,
+        })
+}
+
+#[test]
+fn comma_opens_search_in_its_command_mode() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_git_grep(&mut ctx);
+
+    ctx.update(&mut app, keys(","));
+
+    let finder = ctx.finder();
+    assert_eq!(finder.state().mode, "command", "{finder:#?}");
+    assert_eq!(finder.state().command, "git grep -n --untracked -e {query}");
+}
+
+#[test]
+fn typing_a_pattern_lists_its_matches_with_the_first_previewed_at_its_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| {
+        finder.preview_text().contains("the zzneedle line")
+    });
+    assert_eq!(
+        rows(finder.items()),
+        ["zz-a.txt:2:the zzneedle line", "zz-b.txt:1:zzneedle again"]
+    );
+    let cursor = finder
+        .preview
+        .iter()
+        .find(|row| row.starts_with('▌'))
+        .unwrap_or_else(|| panic!("{finder:#?}"));
+    assert!(cursor.contains("the zzneedle line"), "{finder:#?}");
+}
+
+/// The rows are delta's: the search command runs as delta's own subcommand, which knows what
+/// the command is, and draws its rows in their colors.
+#[test]
+fn rows_are_drawn_by_delta_in_its_colors() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+
+    search(&mut ctx, &mut app, "again", 1);
+
+    let crate::term::TermBackend::Test { buffer, .. } = &ctx.term else {
+        unreachable!();
+    };
+    let width = buffer.width as usize;
+    let y = buffer
+        .cells
+        .chunks(width)
+        .position(|row| {
+            row.iter()
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>()
+                .contains("zz-b.txt:1:")
+        })
+        .unwrap_or_else(|| panic!("{}", ctx.redact_buffer()));
+    // The cell after the cursor's bar, the first of the path.
+    assert_eq!(
+        format!("{:?}", buffer.cells[y * width + 1].fg),
+        "Indexed(5)"
+    );
+}
+
+/// An item's file and line are those delta's record on its row gives, not what its text says.
+#[test]
+fn an_items_file_and_line_come_from_the_record_on_its_row() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    ctx.config().general.diff_renderer.grep_command = vec![
+        "sh".into(),
+        "-c".into(),
+        r"printf '\033]1717;1;c;2;;zz-a.txt\033\\elsewhere:9:text\n'".into(),
+        "fake-delta".into(),
+    ];
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "x", 1);
+
+    ctx.update(&mut app, keys(GOES_IN));
+
+    assert!(
+        cursor_row(&ctx).contains("the zzneedle line"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// The row the cursor is on.
+fn cursor_row(ctx: &TestContext) -> String {
+    let screen = ctx.redact_buffer();
+    screen
+        .lines()
+        .find(|line| line.starts_with('▌'))
+        .unwrap_or_else(|| panic!("no cursor:\n{screen}"))
+        .to_owned()
+}
+
+#[test]
+fn right_opens_the_file_view_at_the_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    ctx.update(&mut app, keys(GOES_IN));
+
+    assert!(app.state.screens.last().unwrap().finder.is_none());
+    assert!(
+        cursor_row(&ctx).contains("the zzneedle line"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// enter opens the file view at the line, with the query typed.
+#[test]
+fn enter_opens_the_file_view_at_the_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(app.state.screens.last().unwrap().finder.is_none());
+    assert!(
+        cursor_row(&ctx).contains("the zzneedle line"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+#[test]
+fn a_key_that_edits_opens_the_editor_at_the_line() {
+    let mut ctx = setup_clone!();
+    bind_search_key(&mut ctx, "alt+enter", "edit");
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    ctx.update(&mut app, keys("<alt+enter>"));
+
+    let args = editor_args(&app).unwrap_or_else(|| panic!("{}", ctx.redact_buffer()));
+    assert!(args.contains("zz-a.txt"), "{args}");
+    assert!(args.contains('2'), "{args}");
+}
+
+#[test]
+fn the_filter_filters_the_results() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    ctx.update(&mut app, keys("<ctrl+s>zz-b"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(rows(finder.items()), ["zz-b.txt:1:zzneedle again"]);
+    assert_eq!(finder.state().query, "zzneedle", "{finder:#?}");
+}
+
+/// A command delta does not draw, such as `fd`, lists rows without records: a row that is a
+/// file's path goes to that file.
+#[test]
+fn a_row_without_a_record_that_is_a_path_goes_to_that_file() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_source(&mut ctx, "printf '%s\\n' zz-b.txt {query}");
+    search(&mut ctx, &mut app, "x", 2);
+
+    ctx.update(&mut app, keys(GOES_IN));
+
+    assert!(app.state.screens.last().unwrap().finder.is_none());
+    assert!(
+        ctx.redact_buffer().contains("zzneedle again"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// Coming back after editing a file runs the search again: the row of the edited line shows the
+/// edit, and the cursor stays on it, at the same file and line.
+#[test]
+fn returning_after_editing_a_file_shows_the_edit_with_the_cursor_on_it() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+    ctx.update(&mut app, keys(&format!("<down>{GOES_IN}")));
+
+    fs::write(ctx.dir.join("zz-b.txt"), "zzneedle edited\n").unwrap();
+    ctx.update(&mut app, keys("<left>"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| {
+        rows(finder.items()).contains(&"zz-b.txt:1:zzneedle edited".to_owned())
+    });
+    assert_eq!(
+        rows(finder.selected().into_iter().collect()),
+        ["zz-b.txt:1:zzneedle edited"]
+    );
+}
+
+/// What was searched for is remembered on going to a result, once however often it is gone to,
+/// and alt+up recalls it in a new search.
+#[test]
+fn alt_up_recalls_what_was_searched_for() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "again", 1);
+    ctx.update(&mut app, keys("<right><left><esc>"));
+    search(&mut ctx, &mut app, "zzneedle", 2);
+    ctx.update(&mut app, keys("<right><left><right><left><esc>"));
+
+    ctx.update(&mut app, keys(",<alt+up>"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    assert_eq!(finder.state().query, "zzneedle");
+
+    ctx.update(&mut app, keys("<alt+up>"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(finder.state().query, "again");
+
+    ctx.update(&mut app, keys("<alt+down><alt+down>"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 0);
+    assert_eq!(finder.state().query, "");
+}
+
+/// The query and the filter each have their own history.
+#[test]
+fn the_filter_has_a_history_of_its_own() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+    ctx.update(&mut app, keys("<ctrl+s>zz-b"));
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    ctx.update(&mut app, keys("<esc>"));
+
+    search(&mut ctx, &mut app, "zz", 2);
+    ctx.update(&mut app, keys("<ctrl+s><alt+up>"));
+    assert_eq!(ctx.finder().typed(), "zz-b");
+    ctx.update(&mut app, keys("<alt+up>"));
+    assert_eq!(ctx.finder().typed(), "zz-b");
+}
+
+/// `ctx` with `general.alt_editor` set to a program that writes its arguments to `opened` in the
+/// repository.
+#[cfg(unix)]
+pub(super) fn with_recording_alt_editor(ctx: &mut TestContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = ctx.dir.join(".git").join("alt-editor");
+    fs::write(&bin, "#!/bin/sh\necho \"$*\" >> opened\n").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    ctx.config().general.alt_editor = Some(bin.to_str().unwrap().to_owned());
+}
+
+/// Update until `opened` in the repository has something in it, and return it.
+pub(super) fn wait_for_opened(ctx: &mut TestContext, app: &mut App) -> String {
+    let path = ctx.dir.join("opened");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let opened = fs::read_to_string(&path).unwrap_or_default();
+        if !opened.is_empty() {
+            return opened;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{}",
+            ctx.redact_buffer()
+        );
+        ctx.update(app, vec![crossterm::event::Event::FocusGained]);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_key_that_alt_edits_opens_the_alt_editor_at_the_line() {
+    let mut ctx = setup_clone!();
+    bind_search_key(&mut ctx, "alt+enter", "alt-edit");
+    needles(&ctx);
+    with_recording_alt_editor(&mut ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    ctx.update(&mut app, keys("<alt+enter>"));
+
+    assert_eq!(wait_for_opened(&mut ctx, &mut app), "zz-a.txt:2\n");
+    assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
+}
+
+/// Whether `rg` is installed. Without it, a test that needs it checks nothing, unless
+/// `GITU_REQUIRE_RG` is set, as it is in CI.
+fn has_rg() -> bool {
+    let found = std::process::Command::new("rg")
+        .arg("--version")
+        .output()
+        .is_ok();
+    assert!(
+        found || std::env::var_os("GITU_REQUIRE_RG").is_none(),
+        "rg is not installed"
+    );
+    found
+}
+
+/// `a.txt` and `sub/b.txt` with `foo` in them, and `c.py`, which a search of `*.txt` leaves out.
+fn foos(ctx: &TestContext) {
+    fs::write(ctx.dir.join("a.txt"), "é foo ü foo\r\n").unwrap();
+    fs::create_dir_all(ctx.dir.join("sub")).unwrap();
+    fs::write(ctx.dir.join("sub").join("b.txt"), "x foo").unwrap();
+    fs::write(ctx.dir.join("c.py"), "foo\n").unwrap();
+}
+
+/// ctrl+r replaces every match of the search with what is typed, as it is: `$1` is not a group.
+#[test]
+fn ctrl_r_replaces_every_match_with_what_is_typed() {
+    if !has_rg() {
+        return;
+    }
+    let mut ctx = setup_clone!();
+    foos(&ctx);
+    let mut app = init_with_source(&mut ctx, "rg {query} -g '*.txt'");
+    search(&mut ctx, &mut app, "foo", 2);
+
+    ctx.update(&mut app, keys("<ctrl+r>bär $1<enter>"));
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("a.txt")).unwrap(),
+        "é bär $1 ü bär $1\r\n",
+        "{}",
+        ctx.redact_buffer()
+    );
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("sub").join("b.txt")).unwrap(),
+        "x bär $1"
+    );
+    assert_eq!(fs::read_to_string(ctx.dir.join("c.py")).unwrap(), "foo\n");
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Replaced 3 matches in 2 files"), "{screen}");
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 0);
+}
+
+#[test]
+fn ctrl_r_with_nothing_typed_replaces_nothing() {
+    if !has_rg() {
+        return;
+    }
+    let mut ctx = setup_clone!();
+    foos(&ctx);
+    let mut app = init_with_source(&mut ctx, "rg {query} -g '*.txt'");
+    search(&mut ctx, &mut app, "foo", 2);
+
+    ctx.update(&mut app, keys("<ctrl+r><enter>"));
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("a.txt")).unwrap(),
+        "é foo ü foo\r\n"
+    );
+    assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
+}
+
+#[test]
+fn ctrl_r_with_a_search_that_is_not_rg_says_replace_needs_rg() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    ctx.update(&mut app, keys("<ctrl+r>"));
+
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("Replace needs rg: search with rg to replace"),
+        "{screen}"
+    );
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("zz-b.txt")).unwrap(),
+        "zzneedle again\n"
+    );
+}
+
+/// delta tui started as `delta tui <args>`.
+fn init_with_command_line(ctx: &mut TestContext, args: &[&str]) -> App {
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        std::iter::once("gitu").chain(args.iter().copied()),
+    )
+    .unwrap();
+    let dir = ctx.dir.clone();
+    ctx.init_app_with_args(dir, args)
+}
+
+/// `delta tui git grep …` opens search with that command, its matches to be filtered.
+#[test]
+fn search_opens_with_a_git_grep_command_given_on_the_command_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+
+    let mut app =
+        init_with_command_line(&mut ctx, &["git", "grep", "-n", "--untracked", "zzneedle"]);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    assert_eq!(finder.state().mode, "filter", "{finder:#?}");
+    assert_eq!(finder.state().command, "git grep -n --untracked zzneedle");
+    ctx.update(&mut app, keys("zz-b"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(rows(finder.items()), ["zz-b.txt:1:zzneedle again"]);
+}
+
+/// The command given is run again as it is edited, as one typed in search is.
+#[test]
+fn a_command_given_on_the_command_line_runs_again_as_it_is_edited() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app =
+        init_with_command_line(&mut ctx, &["git", "grep", "-n", "--untracked", "zzneedle"]);
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+
+    ctx.update(&mut app, keys("<ctrl+s><ctrl+w>again"));
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(rows(finder.items()), ["zz-b.txt:1:zzneedle again"]);
+}
+
+/// grep's rows, which delta does not draw, go to the file and line they start with.
+#[test]
+fn a_grep_row_delta_does_not_draw_goes_to_its_file_at_its_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_command_line(&mut ctx, &["grep", "-rn", "the zzneedle", "."]);
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+
+    ctx.update(&mut app, keys("<right>"));
+
+    assert!(
+        cursor_row(&ctx).contains("the zzneedle line"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// Closing search opened from the command line ends delta tui, as there is nothing under it.
+#[test]
+fn esc_in_search_opened_from_the_command_line_quits() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_command_line(&mut ctx, &["grep", "-rn", "zzneedle", "."]);
+
+    ctx.update(&mut app, keys("<esc>"));
+
+    assert!(app.state.quit);
+}
+
+#[test]
+fn delta_tui_git_runs_only_git_grep() {
+    let mut ctx = setup_clone!();
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        ["gitu", "git", "log"],
+    )
+    .unwrap();
+    let dir = ctx.dir.clone();
+
+    let error = ctx.try_init_app_with_args(dir, args).err().unwrap();
+
+    assert_eq!(
+        error.to_string(),
+        "delta tui git runs only git grep: run delta tui git grep <pattern>"
+    );
+}
+
+/// `git grep` with delta tui as git's pager opens search with git's command.
+#[test]
+fn git_grep_paged_by_delta_tui_opens_search_with_its_command() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "grep", "-n", "--untracked", "zzneedle"]);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    assert_eq!(finder.state().command, "git grep -n --untracked zzneedle");
+}
+
+/// `git grep` run in a directory searches only that directory, as search does when it runs it
+/// again, with paths from the project's root.
+#[test]
+fn git_grep_paged_by_delta_tui_in_a_directory_searches_that_directory() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    fs::create_dir_all(ctx.dir.join("sub")).unwrap();
+    fs::write(ctx.dir.join("sub").join("zz-c.txt"), "zzneedle in sub\n").unwrap();
+    let sub = ctx.dir.join("sub");
+
+    let mut app =
+        ctx.init_app_as_pager_of_in(sub, &["git", "grep", "-n", "--untracked", "zzneedle"]);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(rows(finder.items()), ["sub/zz-c.txt:1:zzneedle in sub"]);
+    assert_eq!(
+        finder.state().command,
+        "git -C sub grep --full-name -n --untracked zzneedle"
+    );
+}
+
+/// Grep output piped in, from a command delta tui did not find, opens search over the rows
+/// piped: they can be filtered and gone to, and there is no command to run again.
+#[test]
+fn grep_output_piped_in_opens_search_over_its_rows() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+
+    let mut app = ctx.init_app_with_patch(
+        "zz-a.txt:2:the zzneedle line\nzz-b.txt:1:zzneedle again\n".to_owned(),
+    );
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    assert_eq!(finder.state().command, "");
+    ctx.update(&mut app, keys("<ctrl+s>zz-a"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(
+        (finder.state().mode, finder.typed().as_str()),
+        ("filter", "zz-a"),
+        "{finder:#?}"
+    );
+    ctx.update(&mut app, keys("<enter>"));
+    assert!(
+        cursor_row(&ctx).contains("the zzneedle line"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+#[test]
+fn text_piped_in_that_is_not_grep_output_is_paged() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+
+    let app = ctx.init_app_with_patch("zz-a.txt:2:the zzneedle line\nhello\n".to_owned());
+
+    assert!(app.state.screens.last().unwrap().finder.is_none());
+    assert!(
+        ctx.redact_buffer().contains("hello"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// A pattern starting with `-` is searched for, not taken for an option.
+#[test]
+fn a_pattern_starting_with_a_dash_is_searched_for() {
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join("zz-flags.txt"), "use --zz-flag here\n").unwrap();
+    let mut app = init_with_git_grep(&mut ctx);
+
+    let finder = search(&mut ctx, &mut app, "--zz-flag", 1);
+
+    assert_eq!(rows(finder.items()), ["zz-flags.txt:1:use --zz-flag here"]);
+}
+
+/// A search that matches nothing lists nothing: grep commands exit 1 then, which is not a
+/// failure.
+#[test]
+fn a_search_that_matches_nothing_lists_nothing_and_says_nothing() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    ctx.update(&mut app, keys("zzqx"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        settle(&mut ctx, &mut app);
+        let finder = app.state.screens.last().unwrap().finder.as_deref().unwrap();
+        if finder.list.is_settled() && !finder.list.is_busy() {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+    }
+    settle(&mut ctx, &mut app);
+
+    let finder = ctx.finder();
+    assert_eq!(finder.list, Vec::<String>::new(), "{finder:#?}");
+}
+
+/// Update a few times, as ticks do.
+fn settle(ctx: &mut TestContext, app: &mut App) {
+    for _ in 0..10 {
+        ctx.update(app, vec![crossterm::event::Event::FocusGained]);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// ctrl+r replaces the matches the search lists, which the user's rg config has a say in.
+#[test]
+fn ctrl_r_replaces_the_matches_listed_under_the_users_rg_config() {
+    if !has_rg() {
+        return;
+    }
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join("a.txt"), "Foo foo\n").unwrap();
+    let rg_config = ctx.dir.parent().unwrap().join("ripgreprc");
+    fs::write(&rg_config, "--ignore-case\n").unwrap();
+    temp_env::with_var("RIPGREP_CONFIG_PATH", Some(&rg_config), || {
+        let mut app = init_with_source(&mut ctx, "rg -e {query} -g a.txt");
+        search(&mut ctx, &mut app, "foo", 1);
+
+        ctx.update(&mut app, keys("<ctrl+r>bar<enter>"));
+
+        assert_eq!(
+            fs::read_to_string(ctx.dir.join("a.txt")).unwrap(),
+            "bar bar\n",
+            "{}",
+            ctx.redact_buffer()
+        );
+    });
+}
+
+/// A repository with `zzneedle` in `zz-a.txt` and `zz-b.txt`, and in `sub/zz-c.txt`, and the
+/// directory `sub`.
+fn needles_in_sub(ctx: &TestContext) -> std::path::PathBuf {
+    needles(ctx);
+    let sub = ctx.dir.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("zz-c.txt"), "zzneedle in sub\n").unwrap();
+    sub
+}
+
+/// delta tui started as `delta tui <args>` in `dir`.
+fn command_line_in(dir: &std::path::Path, args: &[&str]) -> crate::cli::Args {
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        std::iter::once("gitu").chain(args.iter().copied()),
+    )
+    .unwrap();
+    crate::cli::Args {
+        dir: Some(dir.to_path_buf()),
+        ..args
+    }
+}
+
+/// A search command given in a directory runs there, as it would in the shell, and its items
+/// go to their files from there.
+#[test]
+fn a_command_given_in_a_directory_runs_there() {
+    let mut ctx = setup_clone!();
+    let sub = needles_in_sub(&ctx);
+    let args = command_line_in(&sub, &["git", "grep", "-n", "--untracked", "zzneedle"]);
+    let dir = ctx.dir.clone();
+    let mut app = ctx.init_app_with_args(dir, args);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(rows(finder.items()), ["zz-c.txt:1:zzneedle in sub"]);
+    ctx.update(&mut app, keys("<right>"));
+
+    assert!(
+        cursor_row(&ctx).contains("zzneedle in sub"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// Grep output piped in from a directory has paths from that directory.
+#[test]
+fn grep_output_piped_in_in_a_directory_goes_to_files_there() {
+    let mut ctx = setup_clone!();
+    let sub = needles_in_sub(&ctx);
+    let args = command_line_in(&sub, &[]);
+    let mut app = ctx.init_app_with_patch_and_args(args, "zz-c.txt:1:zzneedle in sub\n".to_owned());
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+
+    ctx.update(&mut app, keys("<right>"));
+
+    assert!(
+        cursor_row(&ctx).contains("zzneedle in sub"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// A search command given outside a git repository runs where it was given.
+#[test]
+fn a_command_given_outside_a_repository_runs_there() {
+    let mut ctx = setup_clone!();
+    let outside = temp_dir::TempDir::new().unwrap();
+    fs::write(outside.path().join("notes.txt"), "a zzneedle here\n").unwrap();
+    let args = command_line_in(outside.path(), &["grep", "-rn", "zzneedle", "."]);
+    let mut app = ctx.init_app_without_repo(args);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(rows(finder.items()), ["./notes.txt:1:a zzneedle here"]);
+    ctx.update(&mut app, keys("<right>"));
+
+    assert!(
+        cursor_row(&ctx).contains("a zzneedle here"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// Any command, given after `--`, opens search over what it prints.
+#[test]
+fn a_command_after_dashes_opens_search_over_what_it_prints() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_command_line(&mut ctx, &["--", "sh", "-c", "echo zz-b.txt"]);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(finder.state().command, "sh -c 'echo zz-b.txt'");
+    ctx.update(&mut app, keys("<right>"));
+
+    assert!(
+        ctx.redact_buffer().contains("zzneedle again"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// tab moves to the next part of the input row that can be edited, as ctrl+s does: the command
+/// and the filter; shift+tab to the one before.
+#[test]
+fn tab_moves_between_the_parts_of_the_input_row() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    for (key, mode) in [
+        ("<tab>", "filter"),
+        ("<tab>", "command"),
+        ("<backtab>", "filter"),
+        ("<backtab>", "command"),
+    ] {
+        ctx.update(&mut app, keys(key));
+        assert_eq!(ctx.finder().state().mode, mode, "{key}");
+    }
+}
+
+/// The preview of a result is the file view right opens, with the result's line highlighted
+/// as the file view highlights its cursor's line, rendered with `cat-command` as delta tui
+/// renders files.
+#[test]
+fn the_preview_highlights_the_results_line_as_the_file_view_does() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let cat = super::finder::fake_cat(&ctx);
+    ctx.config().general.diff_renderer.cat_command =
+        vec!["sh".into(), cat.to_str().unwrap().replace('\\', "/")];
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "the zzneedle", 1);
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder
+            .preview
+            .iter()
+            .any(|row| row.starts_with('▌') && row.contains("the zzneedle line"))
+    });
+    let in_preview = super::finder::row_styles(&ctx, "▌the zzneedle line", 2);
+
+    ctx.update(&mut app, keys("<right>"));
+
+    let in_file_view = super::finder::row_styles(&ctx, "▌the zzneedle line", 2);
+    assert_eq!(in_preview, in_file_view);
+}
+
+/// The preview asks `cat-command` to highlight the result's line, as `delta cat
+/// --highlight-lines` does.
+#[test]
+fn the_preview_asks_cat_command_to_highlight_the_results_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let cat = super::finder::fake_cat(&ctx);
+    ctx.config().general.diff_renderer.cat_command =
+        vec!["sh".into(), cat.to_str().unwrap().replace('\\', "/")];
+    let mut app = init_with_git_grep(&mut ctx);
+
+    search(&mut ctx, &mut app, "the zzneedle", 1);
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder.preview_text().contains("the zzneedle line")
+    });
+
+    let args = super::finder::cat_args(&ctx);
+    assert!(
+        args.iter()
+            .any(|args| args.contains("--highlight-lines 2 ") && args.contains("zz-a.txt")),
+        "{args:?}"
+    );
+}
+
+/// The screen's rows, without trailing spaces.
+fn screen_rows(ctx: &TestContext) -> Vec<String> {
+    ctx.redact_buffer()
+        .lines()
+        .take_while(|row| !row.starts_with("styles_hash:"))
+        .map(|row| row.trim_end_matches('|').trim_end().to_owned())
+        .collect()
+}
+
+/// As in rgi, the input row is the command with what is typed in it, and nothing else, above
+/// the line over the results; there is no footer.
+#[test]
+fn the_input_row_is_the_command_with_the_query_in_it_above_the_results() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    let rows = screen_rows(&ctx);
+    let separator = rows
+        .iter()
+        .rposition(|row| !row.is_empty() && row.chars().all(|c| c == '─'))
+        .unwrap();
+    assert_eq!(
+        // The cursor, at the end of the query, is on its closing quote.
+        rows[separator - 1],
+        " git grep -n --untracked -e 'zzneedle' | Δ ''"
+    );
+    assert!(rows[separator + 1].contains("zz-a.txt:2:"), "{rows:#?}");
+    assert!(rows[separator + 2].contains("zz-b.txt:1:"), "{rows:#?}");
+    assert!(
+        rows[separator + 3..]
+            .iter()
+            .all(|row| row.trim().is_empty()),
+        "{rows:#?}"
+    );
+}
+
+/// What is typed stays where it is as more is typed: nothing before it on its row changes,
+/// such as a count of matches whose digits grow.
+#[test]
+fn what_is_typed_stays_still_as_more_is_typed() {
+    let mut ctx = setup_clone!();
+    for n in 0..12 {
+        fs::write(ctx.dir.join(format!("zz-{n}.txt")), "zzneedle\n").unwrap();
+    }
+    let mut app = init_with_git_grep(&mut ctx);
+    ctx.update(&mut app, keys(","));
+    let drawn = ctx.frames().len();
+
+    for c in "zzneedle".chars() {
+        ctx.update(&mut app, keys(&c.to_string()));
+        settle(&mut ctx, &mut app);
+    }
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 12);
+
+    // Where the query starts, after its opening quote, in each frame with some of it typed.
+    let columns: std::collections::BTreeSet<usize> = ctx.frames()[drawn..]
+        .iter()
+        .filter_map(|frame| {
+            let row = frame.lines().find(|row| row.contains("-e 'z"))?;
+            Some(row[..row.find("-e 'z")?].chars().count())
+        })
+        .collect();
+    assert_eq!(columns.len(), 1, "{columns:?}");
+}
+
+/// Without `finder-pipeline`, in the filter the input row is what filters, alone.
+#[test]
+fn without_the_pipeline_in_the_filter_the_input_row_is_the_filter_alone() {
+    let mut ctx = setup_clone!();
+    ctx.config().general.finder_pipeline = false;
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    ctx.update(&mut app, keys("<ctrl+s>zz-b"));
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+
+    let rows = screen_rows(&ctx);
+    let separator = rows
+        .iter()
+        .rposition(|row| !row.is_empty() && row.chars().all(|c| c == '─'))
+        .unwrap();
+    assert_eq!(rows[separator - 1].replace('█', ""), " zz-b");
+}
+
+/// A line above the input row too sets it apart from the preview, as rgi's preview box does.
+#[test]
+fn the_input_row_is_between_two_lines() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    let rows = screen_rows(&ctx);
+    let separator = rows
+        .iter()
+        .rposition(|row| !row.is_empty() && row.chars().all(|c| c == '─'))
+        .unwrap();
+    assert!(rows[separator - 1].contains("zzneedle"), "{rows:#?}");
+    assert!(
+        !rows[separator - 2].is_empty() && rows[separator - 2].chars().all(|c| c == '─'),
+        "{rows:#?}"
+    );
+}
+
+/// The background of each cell of the row showing `text`.
+fn row_backgrounds(ctx: &TestContext, text: &str) -> Vec<String> {
+    let crate::term::TermBackend::Test { buffer, .. } = &ctx.term else {
+        unreachable!();
+    };
+    let width = buffer.width as usize;
+    let row = buffer
+        .cells
+        .chunks(width)
+        .find(|row| {
+            row.iter()
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>()
+                .contains(text)
+        })
+        .unwrap_or_else(|| panic!("no row with {text}:\n{}", ctx.redact_buffer()));
+    row[1..]
+        .iter()
+        .map(|cell| format!("{:?}", cell.bg))
+        .collect()
+}
+
+/// As in rgi, the selected row has a background across it, over delta's colors: that of the
+/// line delta highlights in the preview, `cat-highlight-line-style`, by default delta's for
+/// its dark or light mode.
+#[test]
+fn the_selected_row_has_the_background_of_the_previews_highlighted_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    ctx.config().general.diff_renderer.color_mode = Some(crate::config::ColorMode::Dark);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    let dark = format!("{:?}", crate::style::Color::Rgb(0x33, 0x33, 0x33));
+    let selected = row_backgrounds(&ctx, "zz-a.txt:2:");
+    assert!(selected.iter().all(|bg| *bg == dark), "{selected:?}");
+    let other = row_backgrounds(&ctx, "zz-b.txt:1:");
+    assert!(other.iter().all(|bg| *bg != dark), "{other:?}");
+}
+
+/// The selected row's background is the user's `cat-highlight-line-style`, where they set it.
+#[test]
+fn the_selected_rows_background_is_cat_highlight_line_style() {
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join("zz-a.txt"), "a\n").unwrap();
+    super::pr::with_options(&mut ctx, &[("cat-highlight-line-style", "syntax #445566")]);
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys(".zz-a"));
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+
+    let ours = format!("{:?}", crate::style::Color::Rgb(0x44, 0x55, 0x66));
+    // What matches the filter stays marked as a match.
+    let selected = row_backgrounds(&ctx, "zz-a.txt");
+    let unmarked: Vec<&String> = selected
+        .iter()
+        .filter(|bg| **bg != format!("{:?}", crate::config::TEST_SEARCH_HIGHLIGHT_BG))
+        .collect();
+    assert!(
+        unmarked.len() > 10 && unmarked.iter().all(|bg| **bg == ours),
+        "{selected:?}"
+    );
+}
+
+/// A line longer than the preview is wide is cut, as fzf's preview cuts it, so that each line
+/// takes one row and the input row stays where it is.
+#[test]
+fn a_long_line_in_the_preview_is_cut_to_one_row() {
+    let mut ctx = setup_clone!();
+    let long = format!("zzneedle {}", "word ".repeat(40));
+    fs::write(
+        ctx.dir.join("zz-long.txt"),
+        format!("first\n{long}\nlast\n"),
+    )
+    .unwrap();
+    let cat = super::finder::fake_cat(&ctx);
+    ctx.config().general.diff_renderer.cat_command =
+        vec!["sh".into(), cat.to_str().unwrap().replace('\\', "/")];
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 1);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.preview_text().contains("last"));
+    let rows: Vec<&str> = finder.preview.iter().map(|row| row.trim()).collect();
+    let at = rows
+        .iter()
+        .position(|row| row.contains("zzneedle word"))
+        .unwrap_or_else(|| panic!("{finder:#?}"));
+    assert_eq!(rows[at + 1], "last", "{finder:#?}");
+    let rows_above_input = screen_rows(&ctx)
+        .iter()
+        .position(|row| row.contains("git grep -n"))
+        .unwrap();
+    assert_eq!(rows_above_input, 20 - 6 - 3 + 1, "{finder:#?}");
+}
+
+/// Search's filter matches a row's path, not its text: the pattern found the text, and the
+/// filter narrows the results to where they are.
+#[test]
+fn the_filter_matches_a_rows_path() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    // "again" is in zz-b.txt's row's text, and in neither path.
+    ctx.update(&mut app, keys("<ctrl+s>again"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "again");
+    settle(&mut ctx, &mut app);
+    assert_eq!(ctx.finder().matched(), 0, "{finder:#?}");
+
+    ctx.update(&mut app, keys("<ctrl+u>zz-b"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(rows(finder.items()), ["zz-b.txt:1:zzneedle again"]);
+}

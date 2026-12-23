@@ -1412,7 +1412,7 @@ fn rows_of<'a>(lines: impl Iterator<Item = &'a crate::diff_renderer::ParsedLine>
 
 /// The renderer's styled runs for a line, as owned `(text, style)` spans with
 /// tabs expanded (matching the built-in hunk-line rendering).
-fn rendered_spans(line: &crate::diff_renderer::ParsedLine) -> RenderedRow {
+pub(crate) fn rendered_spans(line: &crate::diff_renderer::ParsedLine) -> RenderedRow {
     let spans = line
         .runs
         .iter()

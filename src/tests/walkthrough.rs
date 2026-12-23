@@ -552,8 +552,8 @@ fn at_slash_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
         "picker should show prompt name, not full body:\n{picker}"
     );
 
-    // Now open @/ and pick `walkthrough` in one update (since pick() runs a nested loop).
-    ctx.update(&mut app, keys("@/walkthrough<enter>"));
+    // The finder opened by @/ is still open: choose `walkthrough` in it.
+    ctx.update(&mut app, keys("walkthrough<enter>"));
     let after = ctx.redact_buffer();
     assert!(after.contains("Message sent"), "{after}");
     let listened = review_cli(&ctx.dir, &["listen"], "").unwrap();

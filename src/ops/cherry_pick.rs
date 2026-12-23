@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::{process::Command, rc::Rc};
 
 use crate::{
@@ -57,21 +58,21 @@ impl OpTrait for CherryPick {
     fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let rev = target.rev();
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let result = app.pick(
+            // The menu has closed by the time one is chosen.
+            let args = app.state.pending_menu.as_ref().unwrap().args();
+            let picker = PickerState::with_refs(PickerParams {
+                prompt: "Cherry-pick".into(),
+                refs: &git::branches_tags(&*app.state.repo()?)?,
+                exclude_ref: git::head_ref(&*app.state.repo()?)?,
+                default: rev.clone().or_else(|| selected_rev(app)),
+                allow_custom_input: true,
+            });
+            crate::finder::choose(
+                app,
                 term,
-                PickerState::with_refs(PickerParams {
-                    prompt: "Cherry-pick".into(),
-                    refs: &git::branches_tags(&*app.state.repo()?)?,
-                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                    default: rev.clone().or_else(|| selected_rev(app)),
-                    allow_custom_input: true,
-                }),
-            )?;
-
-            if let Some(data) = result {
-                cherry_pick(app, term, data.display())?;
-            }
-            Ok(())
+                picker,
+                Rc::new(move |app, term, rev| cherry_pick(app, term, &rev, &args)),
+            )
         }))
     }
 
@@ -80,10 +81,10 @@ impl OpTrait for CherryPick {
     }
 }
 
-fn cherry_pick(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
+fn cherry_pick(app: &mut App, term: &mut Term, input: &str, args: &[OsString]) -> Res<()> {
     let mut cmd = Command::new("git");
     cmd.arg("cherry-pick");
-    cmd.args(app.state.pending_menu.as_ref().unwrap().args());
+    cmd.args(args);
     cmd.arg(input);
     app.run_cmd_interactive(term, cmd)
 }

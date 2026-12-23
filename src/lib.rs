@@ -1,6 +1,8 @@
 pub mod app;
 mod bindings;
 mod calling_process;
+pub mod process;
+pub use calling_process::start_finding_writer;
 mod capped_input;
 pub mod cli;
 mod cmd_log;
@@ -13,6 +15,7 @@ mod difftastic;
 pub mod error;
 mod feature_key;
 mod file_watcher;
+mod finder;
 mod git;
 mod gitu_diff;
 mod inline_image;
@@ -155,18 +158,23 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         return Ok(0);
     }
     needs_terminal(io::stdout().is_terminal())?;
-    // Before anything slower, and before reading the input: the git process on
-    // the other end of a pipe exits as soon as its output fits in the pipe, and
-    // cannot be found once it has. Reading to EOF is always too late — EOF is
-    // git closing the pipe.
+    // Before reading the input: the process on the other end of a pipe exits as
+    // soon as its output fits in the pipe, and cannot be found once it has.
+    // Reading to EOF is always too late — EOF is the writer closing the pipe.
+    // delta starts the search before anything else (`start_finding_writer`).
     let paging = pages(args, io::stdin().is_terminal());
-    let git_argv = paging.then(calling_process::paging_for).flatten();
-    log::debug!("Paging the output of {git_argv:?}");
+    let writer = paging.then(calling_process::writer).flatten();
+    let (git_argv, writer) = match writer {
+        Some(calling_process::Writer::Git(argv)) => (Some(argv), None),
+        Some(calling_process::Writer::Other(argv)) => (None, Some(argv)),
+        None => (None, None),
+    };
+    log::debug!("Paging the output of {git_argv:?}, or {writer:?}");
 
     log::debug!("Opening repo");
     let repo: Option<Repository> = match &args.file {
         Some(file) => open_repo_for_file(file).ok(),
-        None if paging => open_repo_from_env().ok(),
+        None if !needs_repository(args, paging) => open_repo_from_env().ok(),
         None => Some(open_repo_from_env()?),
     };
     let config_dir = match &repo {
@@ -193,7 +201,8 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
                 config.general.max_input_bytes,
             )
         })
-        .transpose()?;
+        .transpose()?
+        .map(|paged| Paged { writer, ..paged });
 
     let mut app = app::App::create(
         repo.map(Rc::new),
@@ -243,7 +252,17 @@ pub(crate) fn needs_terminal(stdout_is_terminal: bool) -> Res<()> {
 /// Whether gitu browses a patch on stdin, as git's pager, rather than opening
 /// the status view or a subcommand's screen.
 pub(crate) fn pages(args: &cli::Args, stdin_is_terminal: bool) -> bool {
-    args.command.is_none() && args.file.is_none() && !stdin_is_terminal
+    args.command.is_none()
+        && args.file.is_none()
+        && args.search.is_empty()
+        && args.app.is_none()
+        && !stdin_is_terminal
+}
+
+/// Whether delta tui, started with `args`, needs a git repository: all but a search command, a
+/// finder app and what is piped to it do.
+pub(crate) fn needs_repository(args: &cli::Args, paging: bool) -> bool {
+    !paging && args.search_command().is_none() && args.app.is_none()
 }
 
 /// Discover the git repository containing `file`, falling back to the current directory.
@@ -328,6 +347,7 @@ fn paged(
             || GitCommand::of(argv.to_vec()).is_some()
     }) {
         return Ok(Paged {
+            writer: None,
             text: String::new(),
             truncated: false,
             git_argv,
@@ -337,6 +357,7 @@ fn paged(
 
     let input = Capped::read(input, limit).map_err(Error::ReadPipedInput)?;
     Ok(Paged {
+        writer: None,
         text: input.text,
         truncated: input.truncated,
         git_argv,

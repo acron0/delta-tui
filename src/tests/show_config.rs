@@ -53,6 +53,17 @@ fn every_setting_is_listed_with_what_it_does() {
     }
 }
 
+/// agent-prompt says what it does, not what view, written above it, does.
+#[test]
+fn agent_prompt_says_what_it_does() {
+    let mut ctx = setup_clone!();
+    let shown = shown(&mut ctx, &[]);
+
+    let description = &find(&shown, "agent-prompt").description;
+
+    assert!(description.contains("prompts for agents"), "{description}");
+}
+
 /// A setting set in git config is shown with its value, as set; one not set is shown with its
 /// default. A style is written as delta writes one, and a key binding as `bind` takes one.
 #[test]

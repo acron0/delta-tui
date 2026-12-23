@@ -67,23 +67,19 @@ impl OpTrait for Merge {
         let rev = target.rev();
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let args = app.state.pending_menu.as_ref().unwrap().args();
-            let result = app.pick(
+            let picker = PickerState::with_refs(PickerParams {
+                prompt: "Merge".into(),
+                refs: &git::branches_tags(&*app.state.repo()?)?,
+                exclude_ref: git::head_ref(&*app.state.repo()?)?,
+                default: rev.clone(),
+                allow_custom_input: true,
+            });
+            crate::finder::choose(
+                app,
                 term,
-                PickerState::with_refs(PickerParams {
-                    prompt: "Merge".into(),
-                    refs: &git::branches_tags(&*app.state.repo()?)?,
-                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                    default: rev.clone(),
-                    allow_custom_input: true,
-                }),
-            )?;
-
-            if let Some(data) = result {
-                let rev = data.display();
-                merge(app, term, rev, &args)?;
-            }
-
-            Ok(())
+                picker,
+                Rc::new(move |app, term, rev| merge(app, term, &rev, &args)),
+            )
         }))
     }
 

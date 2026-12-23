@@ -141,17 +141,7 @@ impl OpTrait for ShowInAltEditor {
     fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let (file, line) = editor_target(target)?;
         Some(Rc::new(move |app, term| {
-            let Some(editor) = app.state.config.general.alt_editor.clone() else {
-                app.display_error("No alt editor is set: set delta.alt-editor");
-                return Ok(());
-            };
-            let program = editor.split_whitespace().next().unwrap_or_default();
-            let args = line_args(&file, line, program.to_lowercase());
-            let command = std::iter::once(editor.clone())
-                .chain(args.iter().map(|arg| shell_words::quote(arg).into_owned()))
-                .collect::<Vec<_>>()
-                .join(" ");
-            app.run_shell_async(term, &command, command.clone(), vec![])
+            open_in_alt_editor(app, term, &file, line)
         }))
     }
     fn is_target_op(&self) -> bool {
@@ -161,6 +151,26 @@ impl OpTrait for ShowInAltEditor {
     fn display(&self, _state: &State) -> String {
         "Show in alt editor".into()
     }
+}
+
+/// Open `file`, relative to the project's root, at `line` in `delta.alt-editor`.
+pub(crate) fn open_in_alt_editor(
+    app: &mut crate::app::App,
+    term: &mut crate::term::Term,
+    file: &str,
+    line: Option<u32>,
+) -> crate::Res<()> {
+    let Some(editor) = app.state.config.general.alt_editor.clone() else {
+        app.display_error("No alt editor is set: set delta.alt-editor");
+        return Ok(());
+    };
+    let program = editor.split_whitespace().next().unwrap_or_default();
+    let args = line_args(file, line, program.to_lowercase());
+    let command = std::iter::once(editor.clone())
+        .chain(args.iter().map(|arg| shell_words::quote(arg).into_owned()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    app.run_shell_async(term, &command, command.clone(), vec![])
 }
 
 fn goto_show_screen(r: String, target: Option<(String, u32)>) -> Option<Action> {
@@ -233,7 +243,7 @@ fn is_null_oid(hash: &str) -> bool {
 }
 
 pub(crate) const EDITOR_VARS: [&str; 4] = ["GITU_SHOW_EDITOR", "VISUAL", "EDITOR", "GIT_EDITOR"];
-fn editor(file: &Path, maybe_line: Option<u32>) -> Option<Action> {
+pub(crate) fn editor(file: &Path, maybe_line: Option<u32>) -> Option<Action> {
     let file = file.to_str().unwrap().to_string();
 
     Some(Rc::new(move |app, term| {

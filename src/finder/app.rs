@@ -1,0 +1,472 @@
+//! A finder app as config defines it: `app = <name> <part> <value>` in git config, or a table of
+//! parts under `general.apps` in delta tui's default config, where the built-in apps are. The
+//! parts are described there.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+
+use crossterm::event::{KeyCode, KeyModifiers};
+
+use super::Mode;
+
+/// A key, as bindings write one: a key with modifiers.
+pub(crate) type KeyCombo = Vec<(KeyModifiers, KeyCode)>;
+
+/// delta tui's own operations that an app's key can do.
+const OPS: [&str; 1] = ["replace"];
+
+/// The parts of an app that are not keys.
+const PARTS: [&str; 6] = ["source", "items", "start", "debounce", "tree", "preview"];
+
+#[derive(Clone, Debug)]
+pub(crate) struct App {
+    pub(crate) name: String,
+    pub(crate) source: String,
+    pub(crate) items: Items,
+    pub(crate) start: Mode,
+    pub(crate) debounce: Duration,
+    pub(crate) tree: bool,
+    pub(crate) preview: Option<Preview>,
+    /// What each key does with the selected item.
+    pub(crate) keys: Vec<(KeyCombo, Action)>,
+}
+
+/// How the source's output lines are read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Items {
+    /// Each line is an item, with the field `text`.
+    Lines,
+    /// Each line is a JSON object with `display`, and maybe `match`, `id` and other fields.
+    Json,
+    /// Each line is a row of a grep command's output, drawn by delta when the command is one it
+    /// knows (`rg`, `git grep`), with the fields `text`, and `file` and `line` from the row's
+    /// record. A row without a record that is a file's path has that file.
+    Grep,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Preview {
+    /// The file view of the file at `path`, at `line` if given.
+    File { path: String, line: Option<String> },
+    /// What a command prints, rendered as markdown.
+    Markdown(String),
+    /// What a command prints, shown as it is.
+    Rows(String),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Action {
+    /// The key, as config writes it.
+    pub(crate) key: String,
+    pub(crate) target: Target,
+    pub(crate) argument: Argument,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Target {
+    /// The file view, at a path and maybe a line.
+    Open,
+    /// The editor, at a path and maybe a line.
+    Edit,
+    /// The alt editor, at a path and maybe a line.
+    AltEdit,
+    /// A shell command.
+    Run,
+    /// A GitHub PR's review, by its number or URL, checking it out first.
+    Review,
+    /// One of delta tui's own operations: `replace`, which replaces every match of an rg
+    /// command.
+    Op,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Argument {
+    /// Filled in with the item's fields.
+    Template(String),
+    /// What a shell command, filled in with the item's fields, prints.
+    Command(String),
+}
+
+impl App {
+    /// The app `name`, from its `parts`, or what is wrong with them, in the user's terms.
+    pub(crate) fn parse(name: &str, parts: &BTreeMap<String, String>) -> Result<Self, String> {
+        let part = |part: &str| parts.get(part).map(|value| value.trim());
+        let source = part("source")
+            .ok_or_else(|| {
+                format!("app {name} has no source: add `app = {name} source <command>`")
+            })?
+            .to_owned();
+        let items = match part("items") {
+            None | Some("lines") => Items::Lines,
+            Some("json") => Items::Json,
+            Some("grep") => Items::Grep,
+            Some(other) => {
+                return Err(format!(
+                    "app {name}: items is '{other}', which is not lines, json or grep"
+                ));
+            }
+        };
+        let start = match part("start") {
+            None | Some("filter") => Mode::Filter,
+            Some("command") => Mode::Command,
+            Some(other) => {
+                return Err(format!(
+                    "app {name}: start is '{other}', which is not filter or command"
+                ));
+            }
+        };
+        let debounce = match part("debounce") {
+            None => Duration::ZERO,
+            Some(value) => parse_duration(value).ok_or_else(|| {
+                format!("app {name}: debounce is '{value}', which is not a time such as 300ms")
+            })?,
+        };
+        let tree = match part("tree") {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(other) => {
+                return Err(format!(
+                    "app {name}: tree is '{other}', which is not true or false"
+                ));
+            }
+        };
+        let preview = part("preview")
+            .map(|value| parse_preview(value).ok_or_else(|| {
+                format!(
+                    "app {name}: preview is '{value}', which is not file <path>, markdown <command> or rows <command>"
+                )
+            }))
+            .transpose()?;
+
+        let mut keys = vec![];
+        for (key, value) in parts
+            .iter()
+            .filter(|(part, _)| !PARTS.contains(&part.as_str()))
+        {
+            let combo = match crate::key_parser::parse_config_keys(key) {
+                Ok(("", combo)) if combo.len() == 1 => combo,
+                _ => {
+                    return Err(format!(
+                        "app {name}: '{key}' is not a part of an app or a key"
+                    ));
+                }
+            };
+            let action = parse_action(key, value.trim()).ok_or_else(|| {
+                format!(
+                    "app {name}: {key} is '{value}', which is not open, edit, alt-edit, review or run and what to open, edit, review or run, or op replace"
+                )
+            })?;
+            if key == "right" && action.target == Target::Run {
+                return Err(format!(
+                    "app {name}: right runs a command, but right opens something in delta tui: make it open, or put the command on another key"
+                ));
+            }
+            keys.push((combo, action));
+        }
+        Ok(Self {
+            name: name.to_owned(),
+            source,
+            items,
+            start,
+            debounce,
+            tree,
+            preview,
+            keys,
+        })
+    }
+
+    /// What `key` does, if anything.
+    pub(crate) fn action(&self, key: &KeyCombo) -> Option<&Action> {
+        self.keys
+            .iter()
+            .find(|(combo, _)| combo == key)
+            .map(|(_, action)| action)
+    }
+}
+
+/// Every app config defines, and what is wrong with those that are wrong, listed as other
+/// errors in config are.
+pub(crate) fn apps(
+    config: &BTreeMap<String, BTreeMap<String, String>>,
+) -> (BTreeMap<String, App>, Vec<String>) {
+    let mut apps = BTreeMap::new();
+    let mut errors = vec![];
+    for (name, parts) in config {
+        match App::parse(name, parts) {
+            Ok(app) => {
+                apps.insert(name.clone(), app);
+            }
+            Err(error) => errors.push(format!("- {error}")),
+        }
+    }
+    (apps, errors)
+}
+
+fn parse_duration(value: &str) -> Option<Duration> {
+    if let Some(ms) = value.strip_suffix("ms") {
+        return ms.trim().parse().ok().map(Duration::from_millis);
+    }
+    if let Some(s) = value.strip_suffix('s') {
+        return s.trim().parse::<f64>().ok().map(Duration::from_secs_f64);
+    }
+    None
+}
+
+fn parse_preview(value: &str) -> Option<Preview> {
+    let (kind, rest) = value.split_once(char::is_whitespace)?;
+    let rest = rest.trim().to_owned();
+    match kind {
+        "file" => {
+            let words = shell_words::split(&rest).ok()?;
+            match &words[..] {
+                [path] => Some(Preview::File {
+                    path: path.clone(),
+                    line: None,
+                }),
+                [path, line] => Some(Preview::File {
+                    path: path.clone(),
+                    line: Some(line.clone()),
+                }),
+                _ => None,
+            }
+        }
+        "markdown" => Some(Preview::Markdown(rest)),
+        "rows" => Some(Preview::Rows(rest)),
+        _ => None,
+    }
+}
+
+fn parse_action(key: &str, value: &str) -> Option<Action> {
+    let (target, rest) = value.split_once(char::is_whitespace)?;
+    let target = match target {
+        "open" => Target::Open,
+        "edit" => Target::Edit,
+        "alt-edit" => Target::AltEdit,
+        "run" => Target::Run,
+        "review" => Target::Review,
+        "op" => Target::Op,
+        _ => return None,
+    };
+    let rest = rest.trim();
+    if target == Target::Op && !OPS.contains(&rest) {
+        return None;
+    }
+    let argument = match command_of(rest) {
+        Some(command) => Argument::Command(command.to_owned()),
+        None => Argument::Template(rest.to_owned()),
+    };
+    Some(Action {
+        key: key.to_owned(),
+        target,
+        argument,
+    })
+}
+
+/// `template` with each `{name}` in it filled in with the field of that name, quoted for the
+/// shell if `quote`, or the name of a field it uses that `fields` lacks.
+/// The sources of the built-in apps that leave theirs to delta tui, by app, chosen by what is
+/// `installed`: files lists with fd, else with find, or on Windows, which has no find of that
+/// kind, with git ls-files; search searches with rg, else with git grep.
+pub(crate) fn chosen_sources(installed: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
+    let files = if installed("fd") {
+        "fd --type file --hidden --exclude .git"
+    } else if cfg!(windows) {
+        "git ls-files --cached --others --exclude-standard"
+    } else {
+        "find . -type f -not -path './.git/*' | cut -c3-"
+    };
+    let search = if installed("rg") {
+        "rg -e {query}"
+    } else {
+        "git grep -n --untracked -e {query}"
+    };
+    BTreeMap::from([
+        ("files".to_owned(), files.to_owned()),
+        ("search".to_owned(), search.to_owned()),
+    ])
+}
+
+/// Whether `program` is on `PATH`.
+pub(crate) fn installed(program: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names = if cfg!(windows) {
+        vec![format!("{program}.exe")]
+    } else {
+        vec![program.to_owned()]
+    };
+    std::env::split_paths(&path).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
+}
+
+/// The provider `source` names, if it is written `provider <name>`: a list delta tui gives.
+pub(crate) fn provider_of(source: &str) -> Option<&str> {
+    source.strip_prefix("provider ").map(str::trim)
+}
+
+/// The command in `value` if it is written `$(<command>)`.
+pub(crate) fn command_of(value: &str) -> Option<&str> {
+    let command = value.strip_prefix("$(")?.strip_suffix(')')?;
+    Some(command.trim())
+}
+
+/// What to say when an item of `app` lacks the field `name`, which `user`, its preview or a key,
+/// uses.
+pub(crate) fn missing_field(app: &str, user: &str, name: &str) -> String {
+    format!(
+        "This {app} item has no {name}, which its {user} uses: make {app}'s source print a {name}, or change its {user}"
+    )
+}
+
+pub(crate) fn fill(
+    template: &str,
+    fields: &HashMap<String, String>,
+    quote: bool,
+) -> Result<String, String> {
+    let mut filled = String::new();
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        let Some(len) = rest[start + 1..].find('}') else {
+            break;
+        };
+        let name = &rest[start + 1..start + 1 + len];
+        let is_name = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+        filled.push_str(&rest[..start]);
+        if is_name {
+            let value = fields.get(name).ok_or_else(|| name.to_owned())?;
+            if quote {
+                filled.push_str(&shell_words::quote(value));
+            } else {
+                filled.push_str(value);
+            }
+        } else {
+            filled.push_str(&rest[start..start + 2 + len]);
+        }
+        rest = &rest[start + 2 + len..];
+    }
+    filled.push_str(rest);
+    Ok(filled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_lists_with_fd_if_it_is_installed() {
+        let sources = chosen_sources(|program| program == "fd");
+        assert_eq!(sources["files"], "fd --type file --hidden --exclude .git");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_lists_with_find_without_fd() {
+        let sources = chosen_sources(|_| false);
+        assert_eq!(
+            sources["files"],
+            "find . -type f -not -path './.git/*' | cut -c3-"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn files_lists_with_git_ls_files_on_windows_without_fd() {
+        let sources = chosen_sources(|_| false);
+        assert_eq!(
+            sources["files"],
+            "git ls-files --cached --others --exclude-standard"
+        );
+    }
+
+    #[test]
+    fn search_searches_with_rg_if_it_is_installed_else_git_grep() {
+        assert_eq!(
+            chosen_sources(|program| program == "rg")["search"],
+            "rg -e {query}"
+        );
+        assert_eq!(
+            chosen_sources(|_| false)["search"],
+            "git grep -n --untracked -e {query}"
+        );
+    }
+
+    #[test]
+    fn a_program_is_installed_if_it_is_on_path() {
+        assert!(installed("git"));
+        assert!(!installed("no-such-program-for-delta-tui"));
+    }
+
+    fn parts(parts: &[(&str, &str)]) -> BTreeMap<String, String> {
+        parts
+            .iter()
+            .map(|(part, value)| ((*part).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn an_app_is_read_from_its_parts() {
+        let app = App::parse(
+            "notion",
+            &parts(&[
+                ("source", "notion-search --json {query}"),
+                ("items", "json"),
+                ("start", "command"),
+                ("debounce", "300ms"),
+                ("preview", "markdown notion-fetch {id}"),
+                ("right", "open $(notion-pull {id})"),
+                ("ctrl+o", "run open {url}"),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(app.items, Items::Json);
+        assert_eq!(app.start, Mode::Command);
+        assert_eq!(app.debounce, Duration::from_millis(300));
+        assert!(matches!(app.preview, Some(Preview::Markdown(ref c)) if c == "notion-fetch {id}"));
+        let right = app
+            .action(&vec![(KeyModifiers::NONE, KeyCode::Right)])
+            .unwrap();
+        assert_eq!(right.target, Target::Open);
+        assert!(matches!(right.argument, Argument::Command(ref c) if c == "notion-pull {id}"));
+        let ctrl_o = app
+            .action(&vec![(KeyModifiers::CONTROL, KeyCode::Char('o'))])
+            .unwrap();
+        assert_eq!(ctrl_o.target, Target::Run);
+    }
+
+    #[test]
+    fn right_may_not_run_a_command() {
+        let error = App::parse(
+            "notion",
+            &parts(&[("source", "x"), ("right", "run open {url}")]),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "app notion: right runs a command, but right opens something in delta tui: make it open, or put the command on another key"
+        );
+    }
+
+    #[test]
+    fn a_part_that_is_neither_a_part_nor_a_key_is_refused() {
+        let error = App::parse("x", &parts(&[("source", "x"), ("sorce", "y")])).unwrap_err();
+        assert_eq!(error, "app x: 'sorce' is not a part of an app or a key");
+    }
+
+    #[test]
+    fn fields_fill_their_names_quoted_for_the_shell_in_a_command() {
+        let fields: HashMap<String, String> = [("id".to_owned(), "a b".to_owned())].into();
+        assert_eq!(fill("pull {id}", &fields, true).unwrap(), "pull 'a b'");
+        assert_eq!(fill("{id}.md", &fields, false).unwrap(), "a b.md");
+        assert_eq!(fill("pull {url}", &fields, true).unwrap_err(), "url");
+        // A word in braces is taken for a field, so awk's `{print}` cannot be written in a
+        // preview or an action; braces around anything else are left as they are.
+        assert_eq!(
+            fill("awk '{print}' {id}", &fields, true).unwrap_err(),
+            "print"
+        );
+        assert_eq!(fill("x {} y { z }", &fields, true).unwrap(), "x {} y { z }");
+    }
+}

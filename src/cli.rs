@@ -6,11 +6,23 @@ use clap::{FromArgMatches, Parser, Subcommand, error::ErrorKind};
 #[command(name = "gitu")]
 #[command(flatten_help = true)]
 pub struct Args {
+    /// The directory delta tui was started in, where a search command given to it runs: the
+    /// current directory if not given. Not a command-line option.
+    #[arg(skip)]
+    pub dir: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Option<Commands>,
 
     /// Open a file directly in the file view.
     pub file: Option<PathBuf>,
+
+    /// A command whose output lines search opens over: `delta tui -- <command>`.
+    #[arg(last = true)]
+    pub search: Vec<String>,
+
+    /// Open the finder app with this name, such as files or search, alone: closing it quits.
+    #[clap(long, conflicts_with_all = ["file", "search"])]
+    pub app: Option<String>,
 
     /// Jump to this 1-based line number when opening a file directly in the file view.
     #[clap(long)]
@@ -134,6 +146,65 @@ pub enum Commands {
         #[command(subcommand)]
         command: ReviewCommand,
     },
+    /// Search with rg: `delta tui rg <pattern>` opens search with this command.
+    #[command(disable_help_flag = true)]
+    Rg {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Search with git grep: `delta tui git grep <pattern>` opens search with this command.
+    #[command(disable_help_flag = true)]
+    Git {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Search with grep: `delta tui grep -rn <pattern> .` opens search with this command.
+    #[command(disable_help_flag = true)]
+    Grep {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Find files with fd: `delta tui fd <pattern>` opens search with this command.
+    #[command(disable_help_flag = true)]
+    Fd {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+}
+
+impl Args {
+    /// The command line search runs, given after `--` or as a search subcommand, or what is
+    /// wrong with it.
+    pub(crate) fn search_command(&self) -> Option<Result<String, String>> {
+        if !self.search.is_empty() {
+            return Some(Ok(shell_words::join(&self.search)));
+        }
+        self.command.as_ref().and_then(Commands::search_command)
+    }
+}
+
+impl Commands {
+    /// The command line search runs, if this is a command search runs, or what is wrong with it.
+    pub(crate) fn search_command(&self) -> Option<Result<String, String>> {
+        let (program, args) = match self {
+            Commands::Rg { args } => ("rg", args),
+            Commands::Git { args } => {
+                if args.first().map(String::as_str) != Some("grep") {
+                    return Some(Err(
+                        "delta tui git runs only git grep: run delta tui git grep <pattern>"
+                            .to_owned(),
+                    ));
+                }
+                ("git", args)
+            }
+            Commands::Grep { args } => ("grep", args),
+            Commands::Fd { args } => ("fd", args),
+            _ => return None,
+        };
+        Some(Ok(shell_words::join(
+            std::iter::once(program).chain(args.iter().map(String::as_str)),
+        )))
+    }
 }
 
 /// The side of a PR's diff a line is on: the new file's, or the old file's, for a removed line.

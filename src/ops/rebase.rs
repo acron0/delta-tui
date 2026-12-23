@@ -77,21 +77,19 @@ impl OpTrait for RebaseElsewhere {
 
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let args = app.state.pending_menu.as_ref().unwrap().args();
-            let result = app.pick(
+            let picker = PickerState::with_refs(PickerParams {
+                prompt: "Rebase onto".into(),
+                refs: &git::branches_tags(&*app.state.repo()?)?,
+                exclude_ref: git::head_ref(&*app.state.repo()?)?,
+                default: default_ref.clone().map(crate::item_data::Rev::Ref),
+                allow_custom_input: true,
+            });
+            crate::finder::choose(
+                app,
                 term,
-                PickerState::with_refs(PickerParams {
-                    prompt: "Rebase onto".into(),
-                    refs: &git::branches_tags(&*app.state.repo()?)?,
-                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                    default: default_ref.clone().map(crate::item_data::Rev::Ref),
-                    allow_custom_input: true,
-                }),
-            )?;
-
-            if let Some(data) = result {
-                rebase_elsewhere(app, term, data.display(), &args)?;
-            }
-            Ok(())
+                picker,
+                Rc::new(move |app, term, rev| rebase_elsewhere(app, term, &rev, &args)),
+            )
         }))
     }
 
