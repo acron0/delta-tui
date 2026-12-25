@@ -2572,14 +2572,13 @@ fn log_visits(ctx: &mut TestContext) -> std::path::PathBuf {
     log
 }
 
-/// `visit-command` runs each time the file view opens a file, given the file's absolute path, and
-/// the line the view opens at when there is one, as `{location}`: `<path>` or `<path>:<line>`.
+/// A file given on the command line, as `delta tui <file>` is run by scripts and agents, is not a
+/// visit: only a file the user opens from within delta tui is.
 #[test]
-fn visit_command_runs_with_the_location_the_file_view_opens() {
+fn visit_command_does_not_run_for_a_file_given_on_the_command_line() {
     let mut ctx = setup_clone!();
     setup_notes(&mut ctx);
     let log = log_visits(&mut ctx);
-    let notes = fs::canonicalize(ctx.dir.join("notes.md")).unwrap();
 
     let args = crate::cli::try_parse_with(
         <crate::cli::Args as clap::CommandFactory>::command(),
@@ -2588,11 +2587,36 @@ fn visit_command_runs_with_the_location_the_file_view_opens() {
     .unwrap();
     let mut app = ctx.init_app_with_args(ctx.dir.clone(), args);
     ctx.update(&mut app, vec![]);
+    assert!(super::pr::screen_text(&ctx).contains("hello world"));
 
-    assert_eq!(
-        visits_logged(&log, 1),
-        vec![format!("{}:2", notes.display())]
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(visits_logged(&log, 0), Vec::<String>::new());
+}
+
+/// `.` on a line of a diff is a visit to its file at that line: `{location}` is the file's
+/// absolute path, then `:<line>`.
+#[test]
+fn visit_command_runs_with_the_location_dot_opens() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let log = log_visits(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>"));
+
+    ctx.update(&mut app, keys("."));
+
+    let logged = visits_logged(&log, 1);
+    let [location] = &logged[..] else {
+        panic!("expected one visit, got {logged:?}");
+    };
+    let (path, line) = location.rsplit_once(':').unwrap();
+    let dir = fs::canonicalize(&ctx.dir).unwrap();
+    assert!(
+        std::path::Path::new(path).starts_with(&dir),
+        "{location} is not in {}",
+        dir.display()
     );
+    assert!(line.parse::<u32>().is_ok(), "{location} has no line");
 }
 
 /// A file picked in the files finder is a visit; the finder's preview of a file is not.

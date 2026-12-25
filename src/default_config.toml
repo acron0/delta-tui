@@ -256,9 +256,9 @@ image_commands = {}
 # Pressing `ctrl+c` sends `SIGTERM` to cancel the running command. e.g.:
 #   send_message_command = "agent sessions dispatch --commit \"$DELTA_COMMIT\""
 
-# A shell command run in the background whenever a file is opened in the file
-# view, as `delta tui <file>` and a finder's enter do; a finder's preview does
-# not run it. `{location}` is filled in, shell-quoted, with the file's absolute
+# A shell command run in the background whenever the user opens a file in the
+# file view from within delta tui, as a finder's enter and `.` do. Neither a
+# finder's preview nor `delta tui <file>`, which scripts and agents run, runs it. `{location}` is filled in, shell-quoted, with the file's absolute
 # path, followed by `:<line>` when the file opens at a line. e.g. to record
 # visits in wormhole:
 #   visit_command = "wormhole visit {location}"

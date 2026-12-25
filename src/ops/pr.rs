@@ -732,11 +732,6 @@ pub(crate) fn file_screen(
     display_path: String,
     line: Option<u32>,
 ) -> Res<crate::screen::Screen> {
-    let visit = config
-        .general
-        .visit_command
-        .clone()
-        .map(|command| (command, disk_path.clone(), root.clone()));
     let config_dir = repo
         .as_deref()
         .map(|r| r.workdir().unwrap_or(r.path()).to_path_buf())
@@ -756,9 +751,6 @@ pub(crate) fn file_screen(
     screen.file = Some(display_path);
     if let Some(line) = line {
         screen.select_matching(|data| new_line_of(data) == Some(line));
-    }
-    if let Some((command, disk_path, dir)) = visit {
-        run_visit_command(&command, &disk_path, line, dir);
     }
     Ok(screen)
 }
@@ -799,6 +791,11 @@ pub(crate) fn open_file(
     let size = term.size().map_err(Error::Term)?;
     let root = app.state.workspace_root()?;
     let disk_path = root.join(&path);
+    // The user chose this file from within delta tui: a visit, as `delta tui <file>`, which
+    // scripts and agents run, is not.
+    if let Some(command) = &app.state.config.general.visit_command {
+        run_visit_command(command, &disk_path, line, root.clone());
+    }
     let screen = file_screen(
         Arc::clone(&app.state.config),
         app.state.repo.clone(),
