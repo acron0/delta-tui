@@ -434,9 +434,7 @@ pub(crate) fn file_renderer_command(
     if let Some(line) = highlight {
         cmd.arg("--highlight-lines").arg(line.to_string());
     }
-    cmd.arg("--file-name")
-        .arg(display_path)
-        .arg(disk_path);
+    cmd.arg("--file-name").arg(display_path).arg(disk_path);
     Some(cmd)
 }
 
