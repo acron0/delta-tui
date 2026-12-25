@@ -52,7 +52,7 @@ pub(crate) fn ui(term: &mut TermBackend, state: &mut State) -> Res<()> {
     let started = std::time::Instant::now();
     let size = term.size().unwrap();
     if state.screens.last().unwrap().finder.is_some() {
-        return ui_finder(term, state, size);
+        return ui_finder(term, state, size, started);
     }
 
     // The screen gets what the panels below it leave, and has to know before it
@@ -80,48 +80,21 @@ pub(crate) fn ui(term: &mut TermBackend, state: &mut State) -> Res<()> {
         matches: search_matches(&layout, state, screen_leaves),
         style: Style::from(&state.config.style.search_match),
     };
-
-    let computed = layout.compute([size.0, size.1]);
-
-    let mut items = computed.iter().collect::<Vec<_>>();
-    items.sort_by_key(|item| [item.pos[1], item.pos[0]]);
-
-    // Images are drawn after the text, and never on the terminal's last row, where drawing one
-    // would scroll the terminal. One drawn where the last frame drew it is left there: the text
-    // is not written over it, which would erase it, and it is not sent again.
+    // No image is drawn on the terminal's last row, where drawing one would scroll the terminal.
     let screen = state.screens.last().unwrap();
     let bottom = rows.min(size.1.saturating_sub(1));
     let placements = crate::inline_image::placements(screen.image_rows(), bottom);
-    let kept = term.kept_images(&placements);
-    let covered = Covered(
-        placements
-            .iter()
-            .zip(&kept)
-            .filter(|&(_, &kept)| kept)
-            .map(|(placement, _)| (placement.y..placement.y + placement.rows, placement.x))
-            .collect(),
-    );
-
-    term.begin_sync_update();
-    let res = print_spans(term, size, items, &highlight, &covered)
-        .and_then(|()| term.queue_images(&placements, &kept));
-    term.end_sync_update();
-    res?;
-    log::debug!(
-        "frame: built in {:?}, with {} images, {} sent",
-        started.elapsed(),
-        placements.len(),
-        kept.iter().filter(|&&kept| !kept).count()
-    );
-
-    term.flush().map_err(Error::Term)?;
-
-    Ok(())
+    draw(term, size, layout, &highlight, &placements, started)
 }
 
 /// A finder: its preview, then the panels every screen has below it, such as the command log, then
 /// its list.
-fn ui_finder(term: &mut TermBackend, state: &mut State, size: (u16, u16)) -> Res<()> {
+fn ui_finder(
+    term: &mut TermBackend,
+    state: &mut State,
+    size: (u16, u16),
+    started: std::time::Instant,
+) -> Res<()> {
     let below = panels_height(state, size);
     let (list_rows, preview_rows) = crate::finder::rows(size.1, below);
     let finder = state
@@ -135,14 +108,7 @@ fn ui_finder(term: &mut TermBackend, state: &mut State, size: (u16, u16)) -> Res
         screen.fit_to(size.0, preview_rows);
     }
     // Without a preview, the screen the finder was opened over is drawn above it.
-    let has_preview = state
-        .screens
-        .last()
-        .unwrap()
-        .finder
-        .as_deref()
-        .unwrap()
-        .has_preview();
+    let has_preview = finder.has_preview();
     let under = state.screens.len().checked_sub(2);
     if !has_preview && let Some(under) = under {
         state.screens[under].fit_to(size.0, preview_rows);
@@ -174,7 +140,7 @@ fn ui_finder(term: &mut TermBackend, state: &mut State, size: (u16, u16)) -> Res
                 }
                 Some(crate::finder::View::Error(message)) => {
                     let style = Style::from(&state.config.style.error_msg);
-                    let rows = wrapped(message, size.0 as usize);
+                    let rows = screen::threads::wrap_plain(message, size.0 as usize);
                     let shown = rows.len().min(preview_rows as usize);
                     for row in rows.into_iter().take(shown) {
                         layout.row(opts(), |layout| layout_span(layout, (row.into(), style)));
@@ -188,11 +154,7 @@ fn ui_finder(term: &mut TermBackend, state: &mut State, size: (u16, u16)) -> Res
                 }
                 None => 0,
             };
-            for _ in drawn..preview_rows as usize {
-                layout.row(opts(), |layout| {
-                    layout_span(layout, (" ".into(), Style::new()))
-                });
-            }
+            layout_blank_rows(layout, (preview_rows as usize).saturating_sub(drawn));
         });
         layout.col(opts(), |layout| layout_panels(layout, state, size));
         layout.col(opts(), |layout| {
@@ -206,18 +168,60 @@ fn ui_finder(term: &mut TermBackend, state: &mut State, size: (u16, u16)) -> Res
         });
     });
 
-    let computed = layout.compute([size.0, size.1]);
-    let mut items = computed.iter().collect::<Vec<_>>();
-    items.sort_by_key(|item| [item.pos[1], item.pos[0]]);
     let highlight = Highlight {
         matches: vec![],
         style: Style::new(),
     };
+    draw(term, size, layout, &highlight, &[], started)
+}
+
+/// Draw `layout` and then `placements`, the images of the frame, over it. An image drawn where the
+/// last frame drew it is left there: the text is not written over it, which would erase it, and
+/// it is not sent again.
+fn draw(
+    term: &mut TermBackend,
+    size: (u16, u16),
+    mut layout: UiTree,
+    highlight: &Highlight,
+    placements: &[crate::inline_image::Placement],
+    started: std::time::Instant,
+) -> Res<()> {
+    let computed = layout.compute([size.0, size.1]);
+    let mut items = computed.iter().collect::<Vec<_>>();
+    items.sort_by_key(|item| [item.pos[1], item.pos[0]]);
+
+    let kept = term.kept_images(placements);
+    let covered = Covered(
+        placements
+            .iter()
+            .zip(&kept)
+            .filter(|&(_, &kept)| kept)
+            .map(|(placement, _)| (placement.y..placement.y + placement.rows, placement.x))
+            .collect(),
+    );
+
     term.begin_sync_update();
-    let res = print_spans(term, size, items, &highlight, &Covered(vec![]));
+    let res = print_spans(term, size, items, highlight, &covered)
+        .and_then(|()| term.queue_images(placements, &kept));
     term.end_sync_update();
     res?;
+    log::debug!(
+        "frame: built in {:?}, with {} images, {} sent",
+        started.elapsed(),
+        placements.len(),
+        kept.iter().filter(|&&kept| !kept).count()
+    );
+
     term.flush().map_err(Error::Term)
+}
+
+/// `count` blank rows.
+pub(crate) fn layout_blank_rows(layout: &mut UiTree<'_>, count: usize) {
+    for _ in 0..count {
+        layout.row(opts(), |layout| {
+            layout_span(layout, (" ".into(), Style::new()));
+        });
+    }
 }
 
 /// The menu, agent status bar, command log, prompt and picker, which sit below the screen.
@@ -298,29 +302,6 @@ fn layout_agent_status<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usi
 }
 
 /// How many rows the panels take, by laying them out on their own.
-/// `text`'s lines, each broken between words into rows `width` columns wide at most.
-fn wrapped(text: &str, width: usize) -> Vec<String> {
-    use unicode_width::UnicodeWidthStr;
-    let mut rows = vec![];
-    for line in text.lines() {
-        let mut row = String::new();
-        for word in line.split(' ') {
-            if !row.is_empty() && row.width() + 1 + word.width() > width {
-                rows.push(std::mem::take(&mut row));
-            }
-            if !row.is_empty() {
-                row.push(' ');
-            }
-            row.push_str(word);
-        }
-        rows.push(row);
-    }
-    // A word wider than a row is cut.
-    rows.into_iter()
-        .map(|row| picker::fit(&row, width).into_owned())
-        .collect()
-}
-
 pub(crate) fn panels_height(state: &State, size: (u16, u16)) -> u16 {
     let mut layout = UiTree::new();
     layout.col(opts(), |layout| layout_panels(layout, state, size));

@@ -2748,7 +2748,7 @@ fn truncate_preview(text: &str, max_chars: usize) -> String {
 }
 
 /// Wrap plain multi-line text to `width` columns per line.
-fn wrap_plain(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap_plain(text: &str, width: usize) -> Vec<String> {
     let mut rows = Vec::new();
     for para in text.trim().lines() {
         let trimmed = para.trim();

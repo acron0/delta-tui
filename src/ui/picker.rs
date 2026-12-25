@@ -1,17 +1,15 @@
-use std::borrow::Cow;
-
 use crate::style::Style;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::config::Config;
-use crate::items::RenderedRow;
 use crate::picker::PickerState;
 use crate::ui::layout::opts;
-use crate::ui::{DASHES, UiTree, layout_cursor, layout_span, repeat_chars};
+use crate::ui::{DASHES, UiTree, layout_blank_rows, layout_cursor, layout_span, repeat_chars};
 
 const MAX_ITEMS_DISPLAY: usize = 10;
 
-/// Layout the picker UI
+/// The picker: the selected item alone in one row, a grid of columns, or a list under a
+/// separator and the row of what is typed.
 pub(crate) fn layout_picker<'a>(
     layout: &mut UiTree<'a>,
     state: &'a PickerState,
@@ -22,17 +20,6 @@ pub(crate) fn layout_picker<'a>(
         layout_one_row(layout, state, config);
         return;
     }
-    layout_picker_list(layout, state, config, width, MAX_ITEMS_DISPLAY);
-}
-
-/// The picker as a list `rows` high, under a separator and the row of what is typed.
-pub(crate) fn layout_picker_list<'a>(
-    layout: &mut UiTree<'a>,
-    state: &'a PickerState,
-    config: &Config,
-    width: usize,
-    rows: usize,
-) {
     // Separator line
     let separator_style = Style::from(&config.style.separator);
     repeat_chars(layout, width, DASHES, separator_style);
@@ -51,23 +38,22 @@ pub(crate) fn layout_picker_list<'a>(
             return;
         }
 
-        layout_typed(
-            layout,
-            (state.filtered_count(), state.total_items()),
-            &state.prompt_text,
-            &state.input_state,
-            config,
-            width,
-        );
+        // How many items match of how many, the name of what is asked for, and the text.
+        let info_style: Style = (&config.style.picker.info).into();
+        let mut row = InputRow::default();
+        let count = format!(" {}/{}  ", state.filtered_count(), state.total_items());
+        row.label(&count, info_style);
+        row.label(&format!("{}: ", state.prompt_text), prompt_style);
+        row.typed(&state.input_state, Style::new());
+        layout_input_row(layout, &row, width);
     });
 
     // Calculate visible items range (scroll window)
     let cursor = state.cursor();
     let total_items = state.filtered_items().count();
-    let visible_count = rows.min(total_items);
-    let start = calculate_visible_range(cursor, total_items, rows);
+    let visible_count = MAX_ITEMS_DISPLAY.min(total_items);
+    let start = calculate_visible_range(cursor, total_items, MAX_ITEMS_DISPLAY);
 
-    // Render items - always `rows` of them, for a fixed height
     let mut rendered_count = 0;
     for (display_idx, (original_idx, item)) in state
         .filtered_items()
@@ -78,8 +64,8 @@ pub(crate) fn layout_picker_list<'a>(
         let indices = state.match_indices(original_idx);
         layout_row(
             layout,
-            item.display.as_ref().into(),
-            indices.as_deref(),
+            &[(item.display.as_ref(), Style::new())],
+            indices.as_deref().unwrap_or_default(),
             (display_idx == cursor).then(|| (&config.style.selection_line).into()),
             false,
             config,
@@ -88,16 +74,11 @@ pub(crate) fn layout_picker_list<'a>(
         rendered_count += 1;
     }
 
-    // Fill remaining rows with empty lines to maintain fixed height
-    for _ in rendered_count..rows {
-        layout.row(opts(), |layout| {
-            layout_span(layout, (" ".into(), Style::new()));
-        });
-    }
+    // Always the same number of rows, for a fixed height.
+    layout_blank_rows(layout, MAX_ITEMS_DISPLAY - rendered_count);
 }
 
-/// A finder's list `rows` high, under a separator and the row of what is typed, over a footer
-/// showing the command the list comes from.
+/// A finder's row of what is typed between two lines, and its list `rows` high below.
 pub(crate) fn layout_finder_list<'a>(
     layout: &mut UiTree<'a>,
     finder: &'a crate::finder::Finder,
@@ -109,8 +90,9 @@ pub(crate) fn layout_finder_list<'a>(
     let tree = finder.tree.as_ref().filter(|_| finder.in_tree);
     // The input row between two lines, apart from the preview above and the list below.
     repeat_chars(layout, width, DASHES, Style::from(&config.style.separator));
-    layout.row(opts(), |layout| {
-        layout_finder_input(layout, finder, config, width);
+    layout.row(opts(), |layout| match finder_input_row(finder, config) {
+        Some(row) => layout_input_row(layout, &row, width),
+        None => layout_span(layout, (" ".into(), Style::new())),
     });
     repeat_chars(layout, width, DASHES, Style::from(&config.style.separator));
 
@@ -123,11 +105,16 @@ pub(crate) fn layout_finder_list<'a>(
     let error_style = Style::from(&config.style.error_msg);
     let failure_rows: Vec<&str> =
         failure.map_or(vec![], |failure| failure.lines().take(rows).collect());
-    for row in &failure_rows {
-        layout.row(opts(), |layout| {
-            let row = fit(row, width.saturating_sub(1)).into_owned();
-            layout_span(layout, (format!(" {row}").into(), error_style));
-        });
+    for &row in &failure_rows {
+        layout_row(
+            layout,
+            &[(row, error_style)],
+            &[],
+            None,
+            false,
+            config,
+            width,
+        );
     }
     let rows = rows - failure_rows.len();
 
@@ -142,229 +129,218 @@ pub(crate) fn layout_finder_list<'a>(
             Some(tree) => {
                 let row = &tree.rows()[n];
                 let text = format!("{}{}", "  ".repeat(row.depth), row.name());
-                layout_row(layout, text.into(), None, selected(n), true, config, width);
+                layout_row(
+                    layout,
+                    &[(text.as_str(), Style::new())],
+                    &[],
+                    selected(n),
+                    true,
+                    config,
+                    width,
+                );
             }
             None => {
                 let Some(item) = list.item(n) else {
                     continue;
                 };
                 let indices = list.match_indices(n);
-                match &item.rendered {
-                    Some(rendered) => {
-                        layout_rendered_row(layout, rendered, &indices, selected(n), config, width);
-                    }
-                    None => {
-                        layout_row(
-                            layout,
-                            item.display.as_str().into(),
-                            Some(&indices),
-                            selected(n),
-                            true,
-                            config,
-                            width,
-                        );
-                    }
+                let spans: Vec<(&str, Style)> = match &item.rendered {
+                    Some(rendered) => rendered
+                        .iter()
+                        .map(|(text, style)| (text.as_str(), *style))
+                        .collect(),
+                    None => vec![(item.display.as_str(), Style::new())],
+                };
+                layout_row(layout, &spans, &indices, selected(n), true, config, width);
+            }
+        }
+    }
+    layout_blank_rows(layout, rows - shown.len());
+}
+
+/// A row of text being edited, a char and its style at a time: a label, then a lead, which are
+/// not edited, then the text being edited, then a trail, which follows it.
+#[derive(Default)]
+struct InputRow {
+    chars: Vec<(char, Style)>,
+    /// Where the label ends.
+    label: usize,
+    /// Where the text being edited is.
+    text: std::ops::Range<usize>,
+    /// The char the text cursor is on, or the end of the text.
+    cursor: usize,
+}
+
+impl InputRow {
+    fn push(&mut self, text: &str, style: Style) {
+        self.chars.extend(text.chars().map(|c| (c, style)));
+    }
+
+    /// Append `text` in `style` to the label.
+    fn label(&mut self, text: &str, style: Style) {
+        self.push(text, style);
+        self.label = self.chars.len();
+        self.lead("", style);
+    }
+
+    /// Append `text` in `style` to the lead.
+    fn lead(&mut self, text: &str, style: Style) {
+        self.push(text, style);
+        self.text = self.chars.len()..self.chars.len();
+        self.cursor = self.chars.len();
+    }
+
+    /// Append the text being edited, in `style`, with its cursor.
+    fn typed(&mut self, input: &crate::text_input::TextInput, style: Style) {
+        let start = self.chars.len();
+        self.push(&input.value, style);
+        self.text = start..self.chars.len();
+        self.cursor = start + input.position();
+    }
+
+    /// Append `text` in `style` to the trail.
+    fn trail(&mut self, text: &str, style: Style) {
+        self.push(text, style);
+    }
+}
+
+/// A finder's row of what is typed, and nothing that is always the same. In the command mode
+/// the command, the quotes of its query's slots `dim`; in the filter the filter; with
+/// `finder-pipeline`, `<command> | Δ <filter>`, the part the input mode does not edit `dim`, the
+/// command `<stdin>` for rows piped in and an empty filter `''`; in the tree, where nothing is
+/// typed, none.
+fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<InputRow> {
+    use crate::finder::Mode;
+    if finder.in_tree {
+        return None;
+    }
+    let dim: Style = (&config.style.picker.info).into();
+    let mut row = InputRow::default();
+    row.label(" ", Style::new());
+    let pipeline = config.general.finder_pipeline && (!finder.piped || finder.stdin);
+    match finder.mode {
+        Mode::Command => {
+            let (_, slots) = crate::finder::command_row(&finder.command, &finder.query);
+            let quote = |at: usize| {
+                slots
+                    .iter()
+                    .any(|slot| at + 1 == slot.start || at == slot.end)
+            };
+            row.typed(&finder.row, Style::new());
+            let text = row.text.clone();
+            for (at, (_, style)) in row.chars[text].iter_mut().enumerate() {
+                if quote(at) {
+                    *style = dim;
                 }
             }
-        }
-    }
-    for _ in shown.len()..rows {
-        layout.row(opts(), |layout| {
-            layout_span(layout, (" ".into(), Style::new()));
-        });
-    }
-}
-
-/// `text` cut to `width` columns, ending in `…` where it was cut.
-pub(crate) fn fit(text: &str, width: usize) -> Cow<'_, str> {
-    use unicode_width::UnicodeWidthStr;
-    if text.width() <= width {
-        return Cow::Borrowed(text);
-    }
-    let kept: String = text
-        .chars()
-        .scan(1, |used, c| {
-            *used += UnicodeWidthStr::width(c.encode_utf8(&mut [0; 4]) as &str);
-            (*used <= width).then_some(c)
-        })
-        .collect();
-    Cow::Owned(format!("{kept}…"))
-}
-
-/// The row of what is typed in the modal picker: how many items match of how many, the name of
-/// what is asked for, and the text, with the text cursor.
-fn layout_typed<'a>(
-    layout: &mut UiTree<'a>,
-    (matched, total): (usize, usize),
-    name: &str,
-    input: &'a crate::text_input::TextInput,
-    config: &Config,
-    width: usize,
-) {
-    let prompt_style: Style = (&config.style.picker.prompt).into();
-    let info_style: Style = (&config.style.picker.info).into();
-    layout_text(
-        layout,
-        &[
-            (format!(" {matched}/{total}  "), info_style),
-            (format!("{name}: "), prompt_style),
-        ],
-        input,
-        ("", Style::new()),
-        width,
-    );
-}
-
-/// `input`, with the text cursor, after the spans of `lead` and before `trail`. Text too long
-/// for the row is cut, before the cursor at its start and after it at its end, so that the row
-/// stays one row with the cursor in view.
-fn layout_text<'a>(
-    layout: &mut UiTree<'a>,
-    lead: &[(String, Style)],
-    input: &'a crate::text_input::TextInput,
-    (trail, trail_style): (&str, Style),
-    width: usize,
-) {
-    use unicode_width::UnicodeWidthStr;
-    let lead_width: usize = lead.iter().map(|(text, _)| text.width()).sum();
-    let budget = width.saturating_sub(lead_width + 1);
-    for (text, style) in lead {
-        layout_span(layout, (text.clone().into(), *style));
-    }
-    let (before, at_cursor, after) = input.split_at_cursor();
-    let before = cut_start(before, budget);
-    let mut room = budget.saturating_sub(before.width());
-    let after: String = after
-        .chars()
-        .scan(0, |used, c| {
-            *used += UnicodeWidthStr::width(c.encode_utf8(&mut [0; 4]) as &str);
-            (*used <= room).then_some(c)
-        })
-        .collect();
-    room = room.saturating_sub(after.width());
-    layout_span(layout, (before, Style::new()));
-    // At the end of the text the cursor is on the space after it, if there is one, so that
-    // what follows does not move as the cursor does.
-    let trail = match trail.strip_prefix(' ') {
-        Some(rest) if at_cursor.is_empty() => rest,
-        _ => trail,
-    };
-    layout_cursor(layout, at_cursor);
-    layout_span(layout, (after.into(), Style::new()));
-    if !trail.is_empty() {
-        layout_span(layout, (fit(trail, room).into_owned().into(), trail_style));
-    }
-}
-
-/// The finder's command row, being edited, after `lead` and before `trail`, the quotes around
-/// the query `dim` (see [`crate::finder::command_row`]); cut to `width` as [`layout_text`] cuts
-/// what is typed.
-fn layout_command<'a>(
-    layout: &mut UiTree<'a>,
-    lead: &[(String, Style)],
-    finder: &crate::finder::Finder,
-    dim: Style,
-    (trail, trail_style): (&str, Style),
-    width: usize,
-) {
-    use unicode_width::UnicodeWidthChar;
-    // The row as it shows, a char and its style at a time, and where the cursor is in it.
-    let (_, slots) = crate::finder::command_row(&finder.command, &finder.query);
-    let quote = |at: usize| {
-        slots
-            .iter()
-            .any(|slot| at + 1 == slot.start || at == slot.end)
-    };
-    let shown: Vec<(char, Style)> = finder
-        .row
-        .value
-        .chars()
-        .enumerate()
-        .map(|(at, c)| (c, if quote(at) { dim } else { Style::new() }))
-        .collect();
-    let cursor = finder.row.position();
-    let width_of = |chars: &[(char, Style)]| -> usize {
-        chars.iter().map(|(c, _)| c.width().unwrap_or(0)).sum()
-    };
-    let lead_width: usize = lead
-        .iter()
-        .map(|(text, _)| unicode_width::UnicodeWidthStr::width(text.as_str()))
-        .sum();
-    let budget = width.saturating_sub(lead_width + 1);
-    for (text, style) in lead {
-        layout_span(layout, (text.clone().into(), *style));
-    }
-    // What is before the cursor, cut at its start to fit, as `cut_start` cuts.
-    let mut before = &shown[..cursor];
-    let cut = width_of(before) > budget;
-    while width_of(before) + usize::from(cut) > budget && !before.is_empty() {
-        before = &before[1..];
-    }
-    if cut {
-        layout_span(layout, ("…".into(), Style::new()));
-    }
-    let mut room = budget.saturating_sub(width_of(before) + usize::from(cut));
-    let spans = |chars: &[(char, Style)]| {
-        let mut spans: Vec<(String, Style)> = vec![];
-        for &(c, style) in chars {
-            match spans.last_mut() {
-                Some((text, last)) if *last == style => text.push(c),
-                _ => spans.push((c.to_string(), style)),
+            if pipeline {
+                let filter = shell_words::quote(&finder.input.value);
+                row.trail(&format!(" | Δ {filter}"), dim);
             }
         }
-        spans
-    };
-    for (text, style) in spans(before) {
-        layout_span(layout, (text.into(), style));
+        Mode::Filter => {
+            if pipeline {
+                let command = match finder.stdin {
+                    true => "<stdin>".to_owned(),
+                    false => crate::finder::command_row(&finder.command, &finder.query).0,
+                };
+                row.lead(&format!("{command} | Δ "), dim);
+            }
+            row.typed(&finder.input, Style::new());
+        }
     }
-    let at_cursor = shown
-        .get(cursor)
-        .map(|&(c, _)| c.to_string())
-        .unwrap_or_default();
-    // At the end, on the space after the command, as in `layout_text`.
-    let trail = match trail.strip_prefix(' ') {
-        Some(rest) if at_cursor.is_empty() => rest,
-        _ => trail,
-    };
-    layout_cursor(layout, at_cursor);
-    let mut after = &shown[(cursor + 1).min(shown.len())..];
-    while width_of(after) > room {
-        after = &after[..after.len() - 1];
-    }
-    room = room.saturating_sub(width_of(after));
-    for (text, style) in spans(after) {
-        layout_span(layout, (text.into(), style));
-    }
-    if !trail.is_empty() {
-        layout_span(layout, (fit(trail, room).into_owned().into(), trail_style));
-    }
+    Some(row)
 }
 
-/// A finder's row of what is typed, and nothing that is always the same, as in rgi: in the
-/// command mode the command with the query in it; in the filter the filter; in the tree, where
-/// nothing is typed, nothing.
-fn layout_finder_input<'a>(
-    layout: &mut UiTree<'a>,
-    finder: &'a crate::finder::Finder,
-    config: &Config,
-    width: usize,
-) {
-    let dim: Style = (&config.style.picker.info).into();
-    // Nothing is typed in the tree.
-    if finder.in_tree {
-        layout_span(layout, (" ".into(), Style::new()));
-        return;
+/// `row`, cut to `width` so that it stays one row with the text cursor in view: its lead, if
+/// wider than half of what its label leaves, then what is before the cursor, are cut at their
+/// start, and what is after the cursor at its end, each with `…` where it was cut. So what is
+/// typed does not move as more is typed, nor its trail as the cursor moves, while the row has
+/// room. At the end of the text the cursor is on the space its trail starts with, if it does.
+fn layout_input_row(layout: &mut UiTree<'_>, row: &InputRow, width: usize) {
+    use unicode_width::UnicodeWidthChar;
+    let chars = &row.chars;
+    let ellipsis = |cut: bool| usize::from(cut);
+    let label = &chars[..row.label];
+    let room = width.saturating_sub(width_of(label));
+    let (lead, lead_cut) = cut_start(&chars[row.label..row.text.start], room / 2);
+    let room = room.saturating_sub(width_of(lead) + ellipsis(lead_cut));
+    let at_cursor = chars[..row.text.end].get(row.cursor).map(|&(c, _)| c);
+    let room = room.saturating_sub(at_cursor.map_or(1, |c| c.width().unwrap_or(0)));
+    let (before, before_cut) = cut_start(&chars[row.text.start..row.cursor], room);
+    let room = room.saturating_sub(width_of(before) + ellipsis(before_cut));
+    let on_trail_space = chars.get(row.cursor).is_some_and(|&(c, _)| c == ' ');
+    let after_start = match at_cursor {
+        None if !on_trail_space => row.cursor,
+        _ => row.cursor + 1,
+    };
+    let (after, after_cut) = cut_end(&chars[after_start..], room);
+
+    let mut spans = Spans::default();
+    spans.extend(label);
+    if lead_cut {
+        spans.push('…', chars[row.label].1);
     }
-    if config.general.finder_pipeline && (!finder.piped || finder.stdin) {
-        return layout_finder_pipeline(layout, finder, dim, width);
+    spans.extend(lead);
+    if before_cut {
+        spans.push('…', chars[row.text.start].1);
     }
-    let margin = [(" ".to_owned(), Style::new())];
-    match finder.mode {
-        crate::finder::Mode::Command => {
-            layout_command(layout, &margin, finder, dim, ("", dim), width);
+    spans.extend(before);
+    spans.layout(layout);
+    layout_cursor(layout, at_cursor.map_or(String::new(), String::from));
+    spans.extend(after);
+    if after_cut {
+        spans.push('…', chars[after_start + after.len()].1);
+    }
+    spans.layout(layout);
+}
+
+fn width_of(chars: &[(char, Style)]) -> usize {
+    use unicode_width::UnicodeWidthChar;
+    chars.iter().map(|(c, _)| c.width().unwrap_or(0)).sum()
+}
+
+/// `chars` cut at their start to `room` columns, leaving a column for `…`, and whether they were
+/// cut.
+fn cut_start(mut chars: &[(char, Style)], room: usize) -> (&[(char, Style)], bool) {
+    let cut = width_of(chars) > room;
+    while cut && width_of(chars) + 1 > room && !chars.is_empty() {
+        chars = &chars[1..];
+    }
+    (chars, cut)
+}
+
+/// `chars` cut at their end, as [`cut_start`] cuts at the start.
+fn cut_end(mut chars: &[(char, Style)], room: usize) -> (&[(char, Style)], bool) {
+    let cut = width_of(chars) > room;
+    while cut && width_of(chars) + 1 > room && !chars.is_empty() {
+        chars = &chars[..chars.len() - 1];
+    }
+    (chars, cut)
+}
+
+/// Chars gathered into spans of one style.
+#[derive(Default)]
+struct Spans(Vec<(String, Style)>);
+
+impl Spans {
+    fn push(&mut self, c: char, style: Style) {
+        match self.0.last_mut() {
+            Some((text, last)) if *last == style => text.push(c),
+            _ => self.0.push((c.to_string(), style)),
         }
-        crate::finder::Mode::Filter => {
-            layout_text(layout, &margin, &finder.input, ("", dim), width);
+    }
+
+    fn extend(&mut self, chars: &[(char, Style)]) {
+        for &(c, style) in chars {
+            self.push(c, style);
+        }
+    }
+
+    /// Lay out the spans gathered, and start again.
+    fn layout(&mut self, layout: &mut UiTree<'_>) {
+        for (text, style) in self.0.drain(..) {
+            layout_span(layout, (text.into(), style));
         }
     }
 }
@@ -381,152 +357,60 @@ fn layout_gutter(layout: &mut UiTree<'_>, selected: Option<Style>, bar: bool, co
     layout_span(layout, (symbol.to_string().into(), gutter_style));
 }
 
-/// A finder's row of what is typed as a shell pipeline, with `finder-pipeline`: its command,
-/// the query filled in, or `<stdin>` for rows piped in, piped to delta tui's own filter,
-/// `<command> | Δ <filter>`, the text the input mode edits in its place and the rest `dim`, an
-/// empty query or filter shown as `''`.
-fn layout_finder_pipeline<'a>(
-    layout: &mut UiTree<'a>,
-    finder: &'a crate::finder::Finder,
-    dim: Style,
-    width: usize,
-) {
-    use crate::finder::Mode;
-    // The filter is always shown, `''` with none, so that it is there to see.
-    let filter = |text: &str| format!(" | Δ {text}");
-    if finder.mode == Mode::Command {
-        let margin = [(" ".to_owned(), Style::new())];
-        let filter_trail = filter(&shell_words::quote(&finder.input.value));
-        return layout_command(layout, &margin, finder, dim, (&filter_trail, dim), width);
-    }
-    let command = match finder.stdin {
-        true => "<stdin>".to_owned(),
-        false => crate::finder::command_row(&finder.command, &finder.query).0,
-    };
-    // A lead too long to leave room for what is typed is cut at its start.
-    let lead = command + &filter("");
-    let lead = cut_start(&lead, width / 2);
-    layout_text(
-        layout,
-        &[(" ".to_owned(), Style::new()), (lead.into_owned(), dim)],
-        &finder.input,
-        ("", dim),
-        width,
-    );
-}
-
-/// `text` cut at its start to `width` columns, starting with `…` where it was cut.
-fn cut_start(text: &str, width: usize) -> Cow<'_, str> {
-    use unicode_width::UnicodeWidthStr;
-    if text.width() <= width {
-        return Cow::Borrowed(text);
-    }
-    let kept: String = text
-        .chars()
-        .rev()
-        .scan(1, |used, c| {
-            *used += UnicodeWidthStr::width(c.encode_utf8(&mut [0; 4]) as &str);
-            (*used <= width).then_some(c)
-        })
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    Cow::Owned(format!("…{kept}"))
-}
-
-/// An item's row: its gutter ([`layout_gutter`]), and if it is selected the row in `selected`,
-/// the style of the selected row, across it; then its text with the letters `indices` gives
-/// marked as search matches are.
-fn layout_row<'a>(
-    layout: &mut UiTree<'a>,
-    text: Cow<'a, str>,
-    indices: Option<&[usize]>,
+/// An item's row: its gutter ([`layout_gutter`]), then its spans, the graphemes `indices` gives
+/// marked as search matches are, cut to `width` with `…` where cut. If it is selected,
+/// `selected`, the style of the selected row, is over its spans' styles and runs to the end of
+/// the row, so that the row stands out over a renderer's colors.
+fn layout_row(
+    layout: &mut UiTree<'_>,
+    spans: &[(&str, Style)],
+    indices: &[usize],
     selected: Option<Style>,
     bar: bool,
     config: &Config,
     width: usize,
 ) {
-    let is_selected = selected.is_some();
-    let style = selected.unwrap_or_default();
-    let text = match fit(&text, width.saturating_sub(1)) {
-        Cow::Owned(cut) => Cow::Owned(cut),
-        Cow::Borrowed(_) => text,
-    };
-    layout.row(opts(), |layout| {
-        layout_gutter(layout, selected, bar, config);
-        let used = 1 + unicode_width::UnicodeWidthStr::width(text.as_ref());
-        match indices {
-            Some(indices) => render_highlighted_text(layout, &text, indices, style, config),
-            None => layout_span(layout, (text, style)),
-        }
-        // The selected item's style runs to the end of its row, so that the row stands out.
-        if is_selected {
-            layout_span(
-                layout,
-                (" ".repeat(width.saturating_sub(used)).into(), style),
-            );
-        }
-    });
-}
-
-/// A row as the renderer drew it, as [`layout_row`] lays out a finder's row of text: with its
-/// gutter and the selected row's style, `selected`, over the renderer's colors, as in rgi, the
-/// characters at `indices` marked as matches, and cut to `width`.
-fn layout_rendered_row<'a>(
-    layout: &mut UiTree<'a>,
-    row: &RenderedRow,
-    indices: &[usize],
-    selected: Option<Style>,
-    config: &Config,
-    width: usize,
-) {
     use unicode_width::UnicodeWidthStr;
-    let is_selected = selected.is_some();
     let base = selected.unwrap_or_default();
     let highlight: Style = (&config.style.search_match).into();
     let room = width.saturating_sub(1);
-    let total: usize = row.spans.iter().map(|(text, _)| text.width()).sum();
+    let total: usize = spans.iter().map(|(text, _)| text.width()).sum();
     // Room for `…` where the row is cut.
     let keep = if total > room {
         room.saturating_sub(1)
     } else {
         room
     };
-    let mut spans: Vec<(String, Style)> = vec![];
+    let mut shown: Vec<(String, Style)> = vec![];
     let mut used = 0;
     let mut n = 0;
-    'spans: for (text, span_style) in &row.spans {
+    'spans: for &(text, span_style) in spans {
         for grapheme in text.graphemes(true) {
             if used + grapheme.width() > keep {
                 break 'spans;
             }
             used += grapheme.width();
-            // The selected row's style over the renderer's colors, so that it shows across them.
-            let mut style = match selected {
-                Some(selected) => span_style.patch(selected),
-                None => *span_style,
-            };
+            let mut style = span_style.patch(base);
             if indices.contains(&n) {
                 style = style.patch(highlight);
             }
             n += 1;
-            match spans.last_mut() {
+            match shown.last_mut() {
                 Some((last, last_style)) if *last_style == style => last.push_str(grapheme),
-                _ => spans.push((grapheme.to_owned(), style)),
+                _ => shown.push((grapheme.to_owned(), style)),
             }
         }
     }
     if total > room {
-        spans.push(("…".to_owned(), base));
+        shown.push(("…".to_owned(), base));
         used += 1;
     }
     layout.row(opts(), |layout| {
-        layout_gutter(layout, selected, true, config);
-        for (text, style) in spans {
+        layout_gutter(layout, selected, bar, config);
+        for (text, style) in shown {
             layout_span(layout, (text.into(), style));
         }
-        if is_selected {
+        if selected.is_some() {
             layout_span(layout, (" ".repeat(room.saturating_sub(used)).into(), base));
         }
     });
@@ -642,46 +526,6 @@ fn calculate_visible_range(cursor: usize, total: usize, max_items: usize) -> usi
         total - max_items
     } else {
         cursor - half
-    }
-}
-
-/// Render text with specific characters highlighted (for fuzzy match visualization)
-fn render_highlighted_text<'a>(
-    layout: &mut UiTree<'a>,
-    text: &str,
-    highlight_indices: &[usize],
-    base_style: Style,
-    config: &Config,
-) {
-    let highlight_style: Style = (&config.style.search_match).into();
-
-    let mut buffer = String::new();
-
-    for (idx, grapheme) in text.graphemes(true).enumerate() {
-        let should_highlight = highlight_indices.contains(&idx);
-
-        if should_highlight {
-            // Flush non-highlighted buffer
-            if !buffer.is_empty() {
-                layout_span(layout, (Cow::Owned(buffer.clone()), base_style));
-                buffer.clear();
-            }
-            // Render highlighted character, over the row's style
-            layout_span(
-                layout,
-                (
-                    Cow::Owned(grapheme.to_string()),
-                    base_style.patch(highlight_style),
-                ),
-            );
-        } else {
-            buffer.push_str(grapheme);
-        }
-    }
-
-    // Flush remaining buffer
-    if !buffer.is_empty() {
-        layout_span(layout, (Cow::Owned(buffer), base_style));
     }
 }
 
@@ -953,5 +797,44 @@ mod tests {
             layout_picker(layout, &state, &config, 20);
         });
         insta::assert_snapshot!(render_to_string(layout.compute([20, 15]), 20, 15));
+    }
+
+    /// The row `lead`, `typed` with the cursor at `position`, then `trail`, drawn `width` wide.
+    fn input_row(lead: &str, typed: &str, position: usize, trail: &str, width: usize) -> String {
+        let mut input = crate::text_input::TextInput::default();
+        input.value = typed.to_owned();
+        input.move_to(position);
+        let mut row = InputRow::default();
+        row.label(" ", Style::new());
+        row.lead(lead, Style::new());
+        row.typed(&input, Style::new());
+        row.trail(trail, Style::new());
+        let mut layout = LayoutTree::new();
+        layout.row(crate::ui::layout::opts(), |layout| {
+            layout_input_row(layout, &row, width);
+        });
+        render_to_string(layout.compute([width as u16, 1]), width, 1)
+    }
+
+    #[test]
+    fn a_lead_wider_than_half_the_row_is_cut_at_its_start() {
+        let lead = "abcdefghijklmnopqrstuvwxyz | Δ ";
+        assert_eq!(input_row(lead, "x", 1, "", 20), " …xyz | Δ x█");
+        // What is typed does not move as more is typed.
+        assert_eq!(input_row(lead, "xyz", 3, "", 20), " …xyz | Δ xyz█");
+    }
+
+    #[test]
+    fn text_too_long_for_the_row_is_cut_before_the_cursor_at_its_start() {
+        assert_eq!(input_row("", "abcdefghijklmnop", 16, "", 10), " …jklmnop█");
+        assert_eq!(input_row("", "abcdefghijklmnop", 0, "", 10), " abcdefgh…");
+    }
+
+    #[test]
+    fn a_trail_stays_put_as_the_cursor_moves_and_is_cut_at_its_end() {
+        let trail = " | Δ longfilter";
+        assert_eq!(input_row("", "abc", 0, trail, 12), " abc | Δ lo…");
+        // At the end of the text, the cursor is on the trail's space.
+        assert_eq!(input_row("", "abc", 3, trail, 12), " abc█| Δ lo…");
     }
 }
