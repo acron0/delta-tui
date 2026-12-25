@@ -16,7 +16,9 @@ pub(crate) type KeyCombo = Vec<(KeyModifiers, KeyCode)>;
 const OPS: [&str; 1] = ["replace"];
 
 /// The parts of an app that are not keys.
-const PARTS: [&str; 6] = ["source", "items", "start", "debounce", "tree", "preview"];
+const PARTS: [&str; 7] = [
+    "source", "items", "start", "query", "debounce", "tree", "preview",
+];
 
 #[derive(Clone, Debug)]
 pub(crate) struct App {
@@ -24,6 +26,8 @@ pub(crate) struct App {
     pub(crate) source: String,
     pub(crate) items: Items,
     pub(crate) start: Mode,
+    /// The query the finder starts with, selected, so that what is typed first replaces it.
+    pub(crate) query: String,
     pub(crate) debounce: Duration,
     pub(crate) tree: bool,
     pub(crate) preview: Option<Preview>,
@@ -133,6 +137,12 @@ impl App {
             "start",
             &[("filter", Mode::Filter), ("command", Mode::Command)],
         )?;
+        let query = part("query").unwrap_or_default().to_owned();
+        if !query.is_empty() && !source.contains("{query}") {
+            return Err(format!(
+                "app {name}: query is '{query}', but its source has no {{query}} to fill in: add one, or remove the query"
+            ));
+        }
         let debounce = match part("debounce") {
             None => Duration::ZERO,
             Some(value) => parse_duration(value).ok_or_else(|| {
@@ -180,6 +190,7 @@ impl App {
             source,
             items,
             start,
+            query,
             debounce,
             tree,
             preview,
@@ -460,6 +471,15 @@ mod tests {
             .action(&vec![(KeyModifiers::CONTROL, KeyCode::Char('o'))])
             .unwrap();
         assert_eq!(ctrl_o.target, Target::Run);
+    }
+
+    #[test]
+    fn a_query_needs_a_source_with_a_query_to_fill_in() {
+        let error = App::parse("notion", &parts(&[("source", "x"), ("query", ".")])).unwrap_err();
+        assert_eq!(
+            error,
+            "app notion: query is '.', but its source has no {query} to fill in: add one, or remove the query"
+        );
     }
 
     #[test]

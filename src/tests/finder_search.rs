@@ -73,10 +73,10 @@ fn editor_args(app: &App) -> Option<String> {
         })
 }
 
-/// right moves the text cursor back once it has moved, even with nothing typed: only from where
-/// the cursor started does right go into the selected item.
+/// right moves the text cursor back after left: into the query, so that what is typed then goes
+/// into the query.
 #[test]
-fn right_moves_the_text_cursor_back_after_left_with_nothing_typed() {
+fn right_moves_the_text_cursor_back_after_left() {
     let mut ctx = setup_clone!();
     let mut app = init_with_git_grep(&mut ctx);
     ctx.update(&mut app, keys(","));
@@ -90,8 +90,50 @@ fn right_moves_the_text_cursor_back_after_left_with_nothing_typed() {
             finder.state().query.as_str(),
             finder.state().command.as_str()
         ),
-        ("x", "git grep -n --untracked -e {query}")
+        (".x", "git grep -n --untracked -e {query}")
     );
+}
+
+/// Search opens with `.` as its query, listing every line, the query selected so that what is
+/// typed first replaces it.
+#[test]
+fn search_opens_with_dot_as_its_query_selected() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+
+    ctx.update(&mut app, keys(","));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() > 2);
+    assert_eq!(finder.state().query, ".");
+
+    ctx.update(&mut app, keys("zzneedle"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    assert_eq!(finder.state().query, "zzneedle");
+}
+
+/// Moving the text cursor first keeps the starting query, unselected; backspace first clears it.
+#[test]
+fn moving_first_keeps_the_starting_query_and_backspace_first_clears_it() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_git_grep(&mut ctx);
+
+    ctx.update(&mut app, keys(",<left>x"));
+    assert_eq!(ctx.finder().state().query, "x.");
+
+    ctx.update(&mut app, keys("<esc>,<backspace>"));
+    assert_eq!(ctx.finder().state().query, "");
+}
+
+/// tab, and only tab, moves to the filter: ctrl+s is not a finder's key.
+#[test]
+fn ctrl_s_does_not_switch_the_input_mode() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_git_grep(&mut ctx);
+    ctx.update(&mut app, keys(","));
+
+    ctx.update(&mut app, keys("<ctrl+s>"));
+
+    assert_eq!(ctx.finder().state().mode, "command");
 }
 
 #[test]
@@ -232,7 +274,7 @@ fn the_filter_filters_the_results() {
     let mut app = init_with_git_grep(&mut ctx);
     search(&mut ctx, &mut app, "zzneedle", 2);
 
-    ctx.update(&mut app, keys("<ctrl+s>zz-b"));
+    ctx.update(&mut app, keys("<tab>zz-b"));
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(rows(finder.items()), ["zz-b.txt:1:zzneedle again"]);
@@ -300,9 +342,10 @@ fn alt_up_recalls_what_was_searched_for() {
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(finder.state().query, "again");
 
+    // Past the newest, the query it started with.
     ctx.update(&mut app, keys("<alt+down><alt+down>"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 0);
-    assert_eq!(finder.state().query, "");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() > 2);
+    assert_eq!(finder.state().query, ".");
 }
 
 /// The query and the filter each have their own history.
@@ -312,12 +355,12 @@ fn the_filter_has_a_history_of_its_own() {
     needles(&ctx);
     let mut app = init_with_git_grep(&mut ctx);
     search(&mut ctx, &mut app, "zzneedle", 2);
-    ctx.update(&mut app, keys("<ctrl+s>zz-b"));
+    ctx.update(&mut app, keys("<tab>zz-b"));
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     ctx.update(&mut app, keys("<esc>"));
 
     search(&mut ctx, &mut app, "zz", 2);
-    ctx.update(&mut app, keys("<ctrl+s><alt+up>"));
+    ctx.update(&mut app, keys("<tab><alt+up>"));
     assert_eq!(ctx.finder().typed(), "zz-b");
     ctx.update(&mut app, keys("<alt+up>"));
     assert_eq!(ctx.finder().typed(), "zz-b");
@@ -496,7 +539,7 @@ fn a_command_given_on_the_command_line_runs_again_as_it_is_edited() {
         init_with_command_line(&mut ctx, &["git", "grep", "-n", "--untracked", "zzneedle"]);
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
 
-    ctx.update(&mut app, keys("<ctrl+s><ctrl+w>again"));
+    ctx.update(&mut app, keys("<tab><ctrl+w>again"));
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(rows(finder.items()), ["zz-b.txt:1:zzneedle again"]);
@@ -595,7 +638,7 @@ fn grep_output_piped_in_opens_search_over_its_rows() {
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
     assert_eq!(finder.state().command, "");
-    ctx.update(&mut app, keys("<ctrl+s>zz-a"));
+    ctx.update(&mut app, keys("<tab>zz-a"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(
         (finder.state().mode, finder.typed().as_str()),
@@ -941,7 +984,7 @@ fn without_the_pipeline_in_the_filter_the_input_row_is_the_filter_alone() {
     let mut app = init_with_git_grep(&mut ctx);
     search(&mut ctx, &mut app, "zzneedle", 2);
 
-    ctx.update(&mut app, keys("<ctrl+s>zz-b"));
+    ctx.update(&mut app, keys("<tab>zz-b"));
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
 
     let rows = screen_rows(&ctx);
@@ -1076,7 +1119,7 @@ fn the_filter_matches_a_rows_path() {
     search(&mut ctx, &mut app, "zzneedle", 2);
 
     // "again" is in zz-b.txt's row's text, and in neither path.
-    ctx.update(&mut app, keys("<ctrl+s>again"));
+    ctx.update(&mut app, keys("<tab>again"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "again");
     settle(&mut ctx, &mut app);
     assert_eq!(ctx.finder().matched(), 0, "{finder:#?}");

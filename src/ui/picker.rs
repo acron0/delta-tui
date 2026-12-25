@@ -205,9 +205,10 @@ impl InputRow {
 }
 
 /// A finder's row of what is typed, and nothing that is always the same. In the command mode
-/// the command, the quotes of its query's slots `dim`; in the filter the filter; with
-/// `finder-pipeline`, `<command> | Δ <filter>`, the part the input mode does not edit `dim`, the
-/// command `<stdin>` for rows piped in and an empty filter `''`; in the tree, where nothing is
+/// the command, each query in it between `dim` quotes, `''` when empty, a selected query in the
+/// style of the list's selected row; in the filter the filter; with `finder-pipeline`,
+/// `<command> | Δ '<filter>'`, the filter between quotes as the query is, the part the input mode
+/// does not edit `dim`, the command `<stdin>` for rows piped in. In the tree, where nothing is
 /// typed, none.
 fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<InputRow> {
     use crate::finder::Mode;
@@ -226,16 +227,20 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
                     .iter()
                     .any(|slot| at + 1 == slot.start || at == slot.end)
             };
+            let selected = finder.selected_style(config);
+            let in_query =
+                |at: usize| finder.query_selected && slots.iter().any(|slot| slot.contains(&at));
             row.typed(&finder.row(), Style::new());
             let text = row.text.clone();
             for (at, (_, style)) in row.chars[text].iter_mut().enumerate() {
                 if quote(at) {
                     *style = dim;
+                } else if in_query(at) {
+                    *style = selected;
                 }
             }
             if pipeline {
-                let filter = shell_words::quote(&finder.input.value);
-                row.trail(&format!(" | Δ {filter}"), dim);
+                row.trail(&format!(" | Δ '{}'", finder.input.value), dim);
             }
         }
         Mode::Filter => {
@@ -244,9 +249,12 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
                     true => "<stdin>".to_owned(),
                     false => crate::finder::command_row(&finder.command, &finder.query).0,
                 };
-                row.lead(&format!("{command} | Δ "), dim);
+                row.lead(&format!("{command} | Δ '"), dim);
+                row.typed(&finder.input, Style::new());
+                row.trail("'", dim);
+            } else {
+                row.typed(&finder.input, Style::new());
             }
-            row.typed(&finder.input, Style::new());
         }
     }
     Some(row)
@@ -256,7 +264,7 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
 /// wider than half of what its label leaves, then what is before the cursor, are cut at their
 /// start, and what is after the cursor at its end, each with `…` where it was cut. So what is
 /// typed does not move as more is typed, nor its trail as the cursor moves, while the row has
-/// room. At the end of the text the cursor is on the space its trail starts with, if it does.
+/// room. At the end of the text the cursor is on the char its trail starts with, if it has one.
 fn layout_input_row(layout: &mut UiTree<'_>, row: &InputRow, width: usize) {
     use unicode_width::UnicodeWidthChar;
     let chars = &row.chars;
@@ -265,15 +273,16 @@ fn layout_input_row(layout: &mut UiTree<'_>, row: &InputRow, width: usize) {
     let room = width.saturating_sub(width_of(label));
     let (lead, lead_cut) = cut_start(&chars[row.label..row.text.start], room / 2);
     let room = room.saturating_sub(width_of(lead) + ellipsis(lead_cut));
-    let at_cursor = chars[..row.text.end].get(row.cursor).map(|&(c, _)| c);
+    // At the end of the text the cursor is drawn on its trail's first char, or, a space, in its
+    // place.
+    let at_cursor = chars
+        .get(row.cursor)
+        .map(|&(c, _)| c)
+        .filter(|&c| row.cursor < row.text.end || c != ' ');
     let room = room.saturating_sub(at_cursor.map_or(1, |c| c.width().unwrap_or(0)));
     let (before, before_cut) = cut_start(&chars[row.text.start..row.cursor], room);
     let room = room.saturating_sub(width_of(before) + ellipsis(before_cut));
-    let on_trail_space = chars.get(row.cursor).is_some_and(|&(c, _)| c == ' ');
-    let after_start = match at_cursor {
-        None if !on_trail_space => row.cursor,
-        _ => row.cursor + 1,
-    };
+    let after_start = row.cursor + usize::from(row.cursor < chars.len());
     let (after, after_cut) = cut_end(&chars[after_start..], room);
 
     let mut spans = Spans::default();

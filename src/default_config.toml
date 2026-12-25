@@ -282,6 +282,8 @@ confirm_discard = "line"
 #              `git grep`; a row of another command that is a path has that file.
 #   start    - the input mode the app starts in: `filter` (the default) or `command`, where
 #              the text cursor starts at the end of the query.
+#   query    - the query the app starts with, selected, so that what is typed first replaces
+#              it; none by default.
 #   debounce - how long typing in the query or the command must stop before the source runs
 #              again, e.g. `300ms`.
 #   tree     - `true` if the items are paths, which ctrl+l then shows as a tree.
@@ -304,6 +306,7 @@ enter = "open {text}"
 [general.apps.search]
 items = "grep"
 start = "command"
+query = "."
 preview = "file {file} {line}"
 enter = "open {file} {line}"
 "ctrl+r" = "op replace"
@@ -546,7 +549,7 @@ picker.cancel = ["esc", "ctrl+c"]
 picker.toggle_list = ["ctrl+l"]
 # In a finder, move to the other part of the input row that can be edited: the command, with
 # the text cursor at the end of the query, or the filter; and back.
-picker.switch_input = ["tab", "ctrl+s"]
+picker.switch_input = ["tab"]
 picker.switch_input_back = ["shift+tab"]
 # Cancel in theme mode's one row, where letters are not typed, and in the
 # `renderer_features` list, where a letter sets a key.

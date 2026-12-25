@@ -81,6 +81,9 @@ pub(crate) struct Finder {
     pub(crate) command: String,
     /// What fills `{query}` in the command.
     pub(crate) query: String,
+    /// Whether the query is the app's starting query, selected: the first key that edits replaces
+    /// it, and any other key unselects it.
+    pub(crate) query_selected: bool,
     /// Where the text cursor is, in chars, in the command row (see [`command_row`]).
     row_cursor: usize,
     /// What the last kill in the command row took, for ctrl+y to put back.
@@ -261,7 +264,7 @@ impl Finder {
             Some(text) => (String::new(), List::of_text(text, runs)),
             None => (
                 app.source.clone(),
-                List::of_command(filled_in(&app.source, ""), runs),
+                List::of_command(filled_in(&app.source, &app.query), runs),
             ),
         };
         Self {
@@ -270,10 +273,11 @@ impl Finder {
             piped: piped.is_some(),
             stdin: false,
             input: TextInput::default(),
-            row_cursor: query_end(&command, ""),
+            row_cursor: query_end(&command, &app.query),
             row_killed: String::new(),
             command,
-            query: String::new(),
+            query: app.query.clone(),
+            query_selected: !app.query.is_empty(),
             mode: app.start,
             run_due: None,
             list,
@@ -324,7 +328,11 @@ impl Finder {
     fn typed_to_remember(&self) -> Vec<(HistoryKind, String)> {
         [Remembered::Query, Remembered::Command, Remembered::Filter]
             .into_iter()
-            .filter(|&which| which != Remembered::Command || self.command != self.app.source)
+            .filter(|&which| match which {
+                Remembered::Command => self.command != self.app.source,
+                Remembered::Query => self.query != self.app.query,
+                Remembered::Filter => true,
+            })
             .map(|which| (self.history_kind(which), self.remembered_text(which)))
             .filter(|(_, text)| !text.is_empty())
             .map(|(kind, text)| (kind, text.to_owned()))
@@ -399,6 +407,7 @@ impl Finder {
     fn go_to_mode(&mut self, mode: Mode) {
         self.mode = mode;
         self.history = None;
+        self.query_selected = false;
         if mode == Mode::Command {
             self.row_cursor = query_end(&self.command, &self.query);
         }
@@ -444,6 +453,17 @@ impl Finder {
     /// moves the cursor as it would across the whole row, and does nothing if it would edit
     /// across the segment's edge. Says whether the command or the query changed.
     fn edit_command(&mut self, apply: impl Fn(&mut TextInput)) -> bool {
+        // A key that edits replaces a selected query; any other key unselects it.
+        if std::mem::take(&mut self.query_selected) {
+            let mut edited = self.row();
+            apply(&mut edited);
+            if edited.value != self.row().value {
+                self.query.clear();
+                self.row_cursor = query_end(&self.command, &self.query);
+                self.edit_command(apply);
+                return true;
+            }
+        }
         let row = self.row();
         let at = row.position();
         let (segment, start) = segment_at(&self.command, &self.query, at);
@@ -783,6 +803,7 @@ impl Finder {
             Remembered::Command => self.command = value,
         }
         self.row_cursor = query_end(&self.command, &self.query);
+        self.query_selected = false;
         self.typed_changed();
     }
 }
@@ -949,6 +970,7 @@ pub(crate) fn finder_screen(
     // is shown as a tree of the files its rows lead to.
     if given.is_some() {
         definition.start = Mode::Filter;
+        definition.query = String::new();
         definition.tree = true;
     }
     let (dir, piped, stdin) = match given {
@@ -1359,6 +1381,7 @@ pub(crate) fn choose(
         source: String::new(),
         items: app::Items::Json,
         start: Mode::Filter,
+        query: String::new(),
         debounce: Duration::ZERO,
         tree: false,
         preview: None,

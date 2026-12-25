@@ -560,6 +560,7 @@ fn each_app(test: &str, source: impl Fn(&Held) -> String) -> Vec<EachApp> {
             // What is tested is the finder, whatever its app lists and does with an item: the
             // app's items and targets have tests of their own.
             parts.insert("items".to_owned(), "lines".to_owned());
+            parts.remove("query");
             parts.insert("enter".to_owned(), "open {text}".to_owned());
             let app = ctx.init_app();
             EachApp {
@@ -579,7 +580,7 @@ fn to_mode(ctx: &mut TestContext, app: &mut App, mode: &str) {
         if ctx.finder().state().mode == mode {
             return;
         }
-        ctx.update(app, keys("<ctrl+s>"));
+        ctx.update(app, keys("<tab>"));
     }
     panic!("no input mode {mode}:\n{}", ctx.redact_buffer());
 }
@@ -811,8 +812,8 @@ fn input_row(ctx: &TestContext) -> String {
 }
 
 /// With `finder-pipeline`, the input row is the app's command piped to delta's filter, `Δ`, as a
-/// shell pipeline reads, with the text the input mode edits in its place, and with no filter
-/// typed, `''` after `Δ`, so that the filter is there to see.
+/// shell pipeline reads, with the text the input mode edits in its place, and the filter between
+/// quotes, as the query is, `''` with none, so that it is there to see.
 #[test]
 fn with_finder_pipeline_the_input_row_is_a_pipeline() {
     let mut ctx = setup_clone!();
@@ -828,13 +829,13 @@ fn with_finder_pipeline_the_input_row_is_a_pipeline() {
     assert_eq!(ctx.finder().state().query, "a b");
 
     // To the filter.
-    ctx.update(&mut app, keys("<ctrl+s>"));
-    assert_eq!(input_row(&ctx), "echo zz 'a b' | Δ █");
+    ctx.update(&mut app, keys("<tab>"));
+    assert_eq!(input_row(&ctx), "echo zz 'a b' | Δ ''");
     ctx.update(&mut app, keys("x y"));
-    assert_eq!(input_row(&ctx), "echo zz 'a b' | Δ x y█");
+    assert_eq!(input_row(&ctx), "echo zz 'a b' | Δ 'x y'");
 
     // Back to the command, the cursor at the end of the query.
-    ctx.update(&mut app, keys("<ctrl+s>z"));
+    ctx.update(&mut app, keys("<tab>z"));
     assert_eq!(input_row(&ctx), "echo zz 'a bz' | Δ 'x y'");
 }
 
@@ -848,7 +849,7 @@ fn with_finder_pipeline_only_the_text_of_the_input_mode_is_edited() {
         &[("source", "echo zz {query}"), ("start", "command")],
     );
     ctx.update(&mut app, keys(&KEY.to_string()));
-    ctx.update(&mut app, keys("ab<ctrl+s>xy"));
+    ctx.update(&mut app, keys("ab<tab>xy"));
 
     ctx.update(
         &mut app,
@@ -857,7 +858,7 @@ fn with_finder_pipeline_only_the_text_of_the_input_mode_is_edited() {
 
     let state = ctx.finder().state().clone();
     assert_eq!((state.query.as_str(), state.filter.as_str()), ("ab", "xy"));
-    assert_eq!(input_row(&ctx), "echo zz 'ab' | Δ xy");
+    assert_eq!(input_row(&ctx), "echo zz 'ab' | Δ 'xy'");
 }
 
 /// The query's slot in the command is the query between quotes, in every input mode, so that
@@ -869,13 +870,13 @@ fn the_querys_slot_shows_the_query_between_quotes_in_every_mode() {
     ctx.update(&mut app, keys(&KEY.to_string()));
 
     // The filter, then the command, with no query.
-    assert_eq!(input_row(&ctx), "echo zz '' | Δ █");
-    ctx.update(&mut app, keys("<ctrl+s>"));
+    assert_eq!(input_row(&ctx), "echo zz '' | Δ ''");
+    ctx.update(&mut app, keys("<tab>"));
     assert_eq!(input_row(&ctx), "echo zz '' | Δ ''");
 
     // The filter, with a query.
-    ctx.update(&mut app, keys("ab<ctrl+s>"));
-    assert_eq!(input_row(&ctx), "echo zz 'ab' | Δ █");
+    ctx.update(&mut app, keys("ab<tab>"));
+    assert_eq!(input_row(&ctx), "echo zz 'ab' | Δ ''");
 }
 
 /// The command and the query are edited in one row: between the query's quotes typing edits the
