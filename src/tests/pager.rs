@@ -660,7 +660,7 @@ fn opening_a_folded_file_shows_its_diff() {
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
-    ctx.update(&mut app, keys("<backtab><tab>"));
+    ctx.update(&mut app, keys("<shift+tab><tab>"));
 
     assert!(
         ctx.redact_buffer().contains("changed"),
@@ -834,7 +834,7 @@ fn search_reveals_a_match_inside_a_fold() {
     fs::write(ctx.dir.join("firstfile"), "changed\n").unwrap();
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
-    ctx.update(&mut app, keys("<backtab>/changed<enter>"));
+    ctx.update(&mut app, keys("<shift+tab>/changed<enter>"));
 
     assert!(
         matches!(
@@ -1949,7 +1949,7 @@ fn a_replaced_line_and_three_added(ctx: &TestContext) {
 fn folded_to_stat_rows(ctx: &mut TestContext) -> String {
     ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     ctx.redact_buffer()
 }
 
@@ -2060,7 +2060,7 @@ fn a_folded_file_shows_the_renderers_header_with_file_style() {
     ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::FileStyle;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
 
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("a.rs"), "{buffer}");
@@ -2198,13 +2198,13 @@ fn unfolding_everything_heads_the_files_with_the_renderers_headers() {
     ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
-    ctx.update(&mut app, keys("<backtab><backtab>"));
+    ctx.update(&mut app, keys("<shift+tab><shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("~ firstfile ~"), "{buffer}");
     assert!(buffer.contains("changed"), "{buffer}");
     assert!(!buffer.contains("firstfile | 2 +-"), "{buffer}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("firstfile | 2 +-"), "{buffer}");
     assert!(!buffer.contains("~ firstfile ~"), "{buffer}");
@@ -2226,7 +2226,7 @@ fn files_starting_unfolded_are_headed_by_the_renderers_headers() {
     assert!(buffer.contains("changed"), "{buffer}");
     assert!(!buffer.contains("firstfile | 2 +-"), "{buffer}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("firstfile | 2 +-"), "{buffer}");
     assert!(!buffer.contains("~ firstfile ~"), "{buffer}");
@@ -2240,7 +2240,7 @@ fn unfolding_everything_from_a_diffstat_heads_the_files_with_the_renderers_heade
     ctx.config().general.diff_renderer.command = file_header_renderer();
     let mut app = ctx.init_app_as_pager_of(&["git", "diff", "--stat"]);
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
 
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("~ firstfile ~"), "{buffer}");

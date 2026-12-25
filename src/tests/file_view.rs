@@ -1527,7 +1527,7 @@ fn shift_tab_folds_a_markdown_files_outermost_headings() {
     commit(&ctx.dir, "notes.md", OUTLINE);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys(".notes<enter>/beta<enter><backtab>"));
+    ctx.update(&mut app, keys(".notes<enter>/beta<enter><shift+tab>"));
     let screen = ctx.redact_buffer();
     assert!(cursor_row(&ctx).contains("One"), "{screen}");
     assert!(screen.contains("intro"), "{screen}");
@@ -1536,7 +1536,7 @@ fn shift_tab_folds_a_markdown_files_outermost_headings() {
     assert!(!screen.contains("One sub"), "{screen}");
     assert!(!screen.contains("gamma"), "{screen}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("intro"), "{screen}");
     assert!(!screen.contains("alpha"), "{screen}");
@@ -1561,7 +1561,7 @@ fn shift_tab_folds_a_markdown_files_outermost_headings() {
     assert!(!row_of(&screen, "# Two").ends_with('…'), "{screen}");
     assert!(row_of(&screen, "## Two sub").ends_with('…'), "{screen}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("alpha"), "{screen}");
     assert!(screen.contains("beta"), "{screen}");
@@ -1599,7 +1599,7 @@ fn rendered_markdown_headings_show_without_rules_in_the_contents_view() {
     ctx.config().general.markdown_renderer = super::markdown::fake_markdown_renderer();
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys(".notes<enter><backtab><backtab>"));
+    ctx.update(&mut app, keys(".notes<enter><shift+tab><shift+tab>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("One"), "{screen}");
     assert!(screen.contains("Two"), "{screen}");
@@ -1618,7 +1618,7 @@ fn tab_and_right_and_left_on_a_heading_in_the_contents_view() {
 
     ctx.update(
         &mut app,
-        keys(".notes<enter><backtab><backtab>/One<enter><tab>"),
+        keys(".notes<enter><shift+tab><shift+tab>/One<enter><tab>"),
     );
     let screen = ctx.redact_buffer();
     assert!(screen.contains("alpha"), "{screen}");
@@ -1953,7 +1953,10 @@ fn shift_tab_leaves_markdown_details_folded() {
     commit(&ctx.dir, "notes.md", DETAILS);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys(".notes<enter><backtab><backtab><backtab>"));
+    ctx.update(
+        &mut app,
+        keys(".notes<enter><shift+tab><shift+tab><shift+tab>"),
+    );
     let screen = ctx.redact_buffer();
     assert!(screen.contains("before"), "{screen}");
     assert!(screen.contains("d2 source"), "{screen}");

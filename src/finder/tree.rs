@@ -13,8 +13,6 @@ pub(crate) struct Tree {
     cursor: usize,
     /// The first row shown when the tree was last drawn (see [`super::scrolled`]).
     offset: Cell<usize>,
-    /// The path of the row the cursor is on, to keep it there when the rows change.
-    selected: Option<String>,
 }
 
 pub(crate) struct Row {
@@ -45,25 +43,33 @@ struct Dir {
 }
 
 impl Tree {
-    /// The tree unfolded down to `path`, with the cursor on it.
-    pub(crate) fn at(path: &str) -> Self {
+    /// The tree of `paths` unfolded down to `path`, with the cursor on it.
+    pub(crate) fn at<'a>(path: &str, paths: impl Iterator<Item = &'a str>) -> Self {
         let mut unfolded = BTreeSet::new();
         let mut at = 0;
         while let Some(slash) = path[at..].find('/') {
             at += slash + 1;
             unfolded.insert(path[..at].to_owned());
         }
-        Self {
+        let mut tree = Self {
             unfolded,
             rows: vec![],
             cursor: 0,
             offset: Cell::new(0),
-            selected: Some(path.to_owned()),
-        }
+        };
+        tree.make_rows(paths, Some(path.to_owned()));
+        tree
     }
 
     /// Make the rows from `paths`, keeping the cursor on the entry it was on.
     pub(crate) fn refresh<'a>(&mut self, paths: impl Iterator<Item = &'a str>) {
+        let selected = self.selected_path();
+        self.make_rows(paths, selected);
+    }
+
+    /// Make the rows from `paths`, with the cursor on `selected` if it is one of them, else on
+    /// the row it was on.
+    fn make_rows<'a>(&mut self, paths: impl Iterator<Item = &'a str>, selected: Option<String>) {
         let mut top = Dir::default();
         for path in paths {
             let mut dir = &mut top;
@@ -78,15 +84,12 @@ impl Tree {
         }
         self.rows.clear();
         self.push_rows(&top, "", 0);
-        if let Some(at) = self
-            .selected
-            .as_ref()
-            .and_then(|selected| self.rows.iter().position(|row| &row.path == selected))
+        if let Some(at) =
+            selected.and_then(|selected| self.rows.iter().position(|row| row.path == selected))
         {
             self.cursor = at;
         }
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
-        self.selected = self.rows.get(self.cursor).map(|row| row.path.clone());
     }
 
     fn push_rows(&mut self, dir: &Dir, prefix: &str, depth: usize) {
@@ -143,11 +146,9 @@ impl Tree {
     }
 
     fn move_to(&mut self, cursor: usize) {
-        if self.rows.is_empty() {
-            return;
+        if !self.rows.is_empty() {
+            self.cursor = cursor;
         }
-        self.cursor = cursor;
-        self.selected = Some(self.rows[self.cursor].path.clone());
     }
 
     /// The first row of `rows` shown, scrolled as little as keeps the cursor in view.

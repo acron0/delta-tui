@@ -18,11 +18,15 @@ struct Edit {
     replacement: Vec<u8>,
 }
 
+/// A line of `rg --json` output: a match, or a message replace has no use for.
 #[derive(Deserialize)]
-struct RgMessage {
-    #[serde(rename = "type")]
-    kind: String,
-    data: Option<serde_json::Value>,
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RgMessage {
+    Match {
+        data: MatchData,
+    },
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Deserialize)]
@@ -100,15 +104,10 @@ fn parse_rg_json(rg_json: &str) -> Result<BTreeMap<PathBuf, Vec<Edit>>, String> 
             continue;
         }
         let message: RgMessage = serde_json::from_str(line)
-            .map_err(|e| format!("rg printed something not JSON: {e}"))?;
-        if message.kind != "match" {
+            .map_err(|e| format!("rg printed a line not understood: {e}"))?;
+        let RgMessage::Match { data } = message else {
             continue;
-        }
-        let data = message
-            .data
-            .ok_or_else(|| "rg printed a match without its data".to_owned())?;
-        let data: MatchData = serde_json::from_value(data)
-            .map_err(|e| format!("rg printed a match not understood: {e}"))?;
+        };
         let path = bytes_to_pathbuf(&data.path.into_bytes()?);
         for submatch in data.submatches {
             let Some(replacement) = submatch.replacement else {

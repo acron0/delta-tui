@@ -69,6 +69,11 @@ impl fmt::Display for FeatureKey {
         if let Some(c) = self.char() {
             return write!(f, "{c}");
         }
+        // A terminal sends shift+tab as backtab, with or without shift.
+        let (modifiers, code) = match self.code {
+            KeyCode::BackTab => (self.modifiers | KeyModifiers::SHIFT, KeyCode::Tab),
+            code => (self.modifiers, code),
+        };
         for (modifier, name) in [
             (KeyModifiers::CONTROL, "ctrl"),
             (KeyModifiers::ALT, "alt"),
@@ -77,11 +82,11 @@ impl fmt::Display for FeatureKey {
             (KeyModifiers::HYPER, "hyper"),
             (KeyModifiers::META, "meta"),
         ] {
-            if self.modifiers.contains(modifier) {
+            if modifiers.contains(modifier) {
                 write!(f, "{name}+")?;
             }
         }
-        match self.code {
+        match code {
             KeyCode::Char(' ') => write!(f, "space"),
             KeyCode::Char(c) => write!(f, "{c}"),
             KeyCode::F(n) => write!(f, "f{n}"),
@@ -96,7 +101,6 @@ impl fmt::Display for FeatureKey {
             KeyCode::PageUp => write!(f, "pageup"),
             KeyCode::PageDown => write!(f, "pagedown"),
             KeyCode::Tab => write!(f, "tab"),
-            KeyCode::BackTab => write!(f, "backtab"),
             KeyCode::Delete => write!(f, "delete"),
             KeyCode::Insert => write!(f, "insert"),
             KeyCode::Esc => write!(f, "esc"),
@@ -153,6 +157,7 @@ mod tests {
             "alt+enter",
             "ctrl+alt+x",
             "f5",
+            "shift+tab",
         ] {
             assert_eq!(FeatureKey::parse(written).unwrap().to_string(), written);
         }

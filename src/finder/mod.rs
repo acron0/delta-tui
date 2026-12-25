@@ -214,22 +214,21 @@ struct Arrived {
 }
 
 impl Finder {
-    /// The finder `app` is, its source run in `dir` within `root` with an empty query, its rows
-    /// drawn as `grep` says if they are grep rows; or, given `piped`, text piped in, the finder
-    /// over its rows, with no command.
+    /// The finder `app` is, its source run in `dir` within `root` with an empty query, its lines
+    /// read as `reading` says; or, given `piped`, text piped in, the finder over its rows, with
+    /// no command.
     pub(crate) fn new(
         app: app::App,
         root: PathBuf,
         dir: String,
-        grep: Option<list::Grep>,
+        reading: list::Reading,
         piped: Option<&str>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let runs = list::Runs {
             root: root.clone(),
             dir,
-            items: app.items,
-            grep,
+            reading,
         };
         let (command, list) = match piped {
             Some(text) => (String::new(), List::of_text(text, runs)),
@@ -352,9 +351,9 @@ impl Finder {
             return;
         };
         // Not moving anywhere: the tree unfolded down to the selected file, on it.
-        self.tree = Some(Tree::at(&path));
+        self.tree = Some(Tree::at(&path, self.list.paths()));
+        self.tree_of = self.list.version();
         self.in_tree = true;
-        self.refresh_tree();
     }
 
     /// Make the tree's entries again from the list.
@@ -883,7 +882,9 @@ pub(crate) fn finder_screen(
     };
     let mut definition = app::App::parse(name, parts)?;
     let root = app.state.workspace_root().map_err(|e| e.to_string())?;
-    let grep = match definition.items {
+    let reading = match definition.items {
+        app::Items::Lines => list::Reading::Lines,
+        app::Items::Json => list::Reading::Json,
         app::Items::Grep => {
             let command = &app.state.config.general.diff_renderer.grep_command;
             let params = app.render_params((size.0, rows(size.1, 0).0));
@@ -894,7 +895,7 @@ pub(crate) fn finder_screen(
                     "{name} needs a delta that draws grep rows for delta tui: update delta"
                 ));
             };
-            Some(list::Grep {
+            list::Reading::Grep(list::Grep {
                 command: shell_words::join(command),
                 env: drawing
                     .get_envs()
@@ -902,7 +903,6 @@ pub(crate) fn finder_screen(
                     .collect(),
             })
         }
-        _ => None,
     };
     // A provider's list is made here, and has no command.
     let provided = match app::provider_of(&definition.source) {
@@ -934,7 +934,7 @@ pub(crate) fn finder_screen(
         Some(Given::Command { dir, .. } | Given::Rows { dir, .. }) => dir.clone(),
         None => String::new(),
     };
-    let mut finder = Finder::new(definition, root, dir, grep, piped);
+    let mut finder = Finder::new(definition, root, dir, reading, piped);
     finder.selected_background = selected_background(app);
     finder.list.exact = app.state.config.general.finder_exact;
     finder.stdin = matches!(given, Some(Given::Rows { .. }));
@@ -1399,7 +1399,7 @@ pub(crate) fn choose(
         definition,
         root,
         String::new(),
-        None,
+        list::Reading::Json,
         Some(&rows.join("\n")),
     );
     finder.chooser = Some(Chooser { chosen, typed });

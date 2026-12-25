@@ -738,12 +738,12 @@ fn walkthrough_respects_start_folded_and_shift_tab_toggles_step_outline() {
     );
 
     // shift+tab unfolds all steps, and shift+tab again folds back to the step outline.
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let all_open = ctx.redact_buffer();
     assert!(all_open.contains("First step prose."), "{all_open}");
     assert!(all_open.contains("Second step prose."), "{all_open}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let back_to_outline = ctx.redact_buffer();
     assert!(
         back_to_outline.contains("[1/2] First step"),

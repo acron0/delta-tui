@@ -807,8 +807,8 @@ fn tab_moves_between_the_parts_of_the_input_row() {
     for (key, mode) in [
         ("<tab>", "filter"),
         ("<tab>", "command"),
-        ("<backtab>", "filter"),
-        ("<backtab>", "command"),
+        ("<shift+tab>", "filter"),
+        ("<shift+tab>", "command"),
     ] {
         ctx.update(&mut app, keys(key));
         assert_eq!(ctx.finder().state().mode, mode, "{key}");

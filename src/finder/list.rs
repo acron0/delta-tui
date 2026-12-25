@@ -6,13 +6,11 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Matcher, Nucleo, Utf32Str};
 
-use super::app::Items;
 use crate::diff_renderer::{Killer, LineKind};
 use crate::items::RenderedRow;
 use std::collections::HashMap;
@@ -56,11 +54,16 @@ impl Item {
             .unwrap_or(&self.display)
     }
 
-    /// The item a line the source printed in `root` is, as `items` says to read it, or none if
-    /// it shows nothing.
-    fn of_line(line: &str, items: Items, root: &Path, dir: &str) -> Result<Option<Self>, String> {
-        match items {
-            Items::Lines => {
+    /// The item a line the source printed in `dir` within `root` is, read as `reading` says, or
+    /// none if it shows nothing.
+    fn of_line(
+        line: &str,
+        reading: &Reading,
+        root: &Path,
+        dir: &str,
+    ) -> Result<Option<Self>, String> {
+        match reading {
+            Reading::Lines => {
                 let text = from_root(dir, line);
                 Ok(Some(Self {
                     display: text.clone(),
@@ -69,7 +72,7 @@ impl Item {
                     fields: [("text".to_owned(), text)].into(),
                 }))
             }
-            Items::Json => {
+            Reading::Json => {
                 let not_an_item = || format!("This is not a JSON object with a display: {line}");
                 let serde_json::Value::Object(object) =
                     serde_json::from_str(line).map_err(|_| not_an_item())?
@@ -98,7 +101,7 @@ impl Item {
                     fields,
                 }))
             }
-            Items::Grep => {
+            Reading::Grep(_) => {
                 let Some(parsed) = crate::diff_renderer::parse_ansi_lines(line)
                     .lines
                     .into_iter()
@@ -189,36 +192,37 @@ fn from_root(dir: &str, path: &str) -> String {
     format!("{dir}{path}")
 }
 
-/// How many of its first rows text piped in must have, each, to be taken for grep output.
-const GREP_ROWS: usize = 20;
+/// How many of its first rows decide what text piped in is.
+const PIPED_ROWS: usize = 20;
 
-/// Whether `text` is grep output: each of its first rows, without colors, has a file in `root`.
-pub(crate) fn is_grep_output(text: &str, root: &Path) -> bool {
-    let rows: Vec<String> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .take(GREP_ROWS)
-        .map(crate::diff_renderer::strip_ansi)
-        .collect();
-    !rows.is_empty()
-        && rows
-            .iter()
-            .all(|row| location(row.trim_end_matches('\n'), root).is_some())
-}
-
-/// Whether `text` is a list of paths of files in `root` joined with `dir`, as fd or find prints
-/// one: one per row, `./` before each or not.
-pub(crate) fn is_path_list(text: &str, root: &Path, dir: &str) -> bool {
+/// The finder app that opens `text` piped in from `dir` within `root`, from its first rows that
+/// are not blank: `files` for paths of files, `./` before each or not, as fd or find prints them;
+/// `search` for grep output, rows that, without colors, are a file's path or start with one (see
+/// [`location`]); none for anything else, which is paged.
+pub(crate) fn app_for_piped(text: &str, root: &Path, dir: &str) -> Option<&'static str> {
     let rows: Vec<&str> = text
         .lines()
         .filter(|line| !line.trim().is_empty())
+        .take(PIPED_ROWS)
         .collect();
+    if rows.is_empty() {
+        return None;
+    }
     let in_dir = root.join(dir);
-    !rows.is_empty()
-        && rows.iter().take(GREP_ROWS).all(|row| {
-            let path = row.strip_prefix("./").unwrap_or(row);
-            !path.is_empty() && in_dir.join(path).is_file()
-        })
+    let is_file = |row: &&str| {
+        let path = row.strip_prefix("./").unwrap_or(row);
+        !path.is_empty() && in_dir.join(path).is_file()
+    };
+    if rows.iter().all(is_file) {
+        Some("files")
+    } else if rows
+        .iter()
+        .all(|row| location(&crate::diff_renderer::strip_ansi(row), &in_dir).is_some())
+    {
+        Some("search")
+    } else {
+        None
+    }
 }
 
 /// `filter` written in nucleo's syntax, which is fzf's, with each term matched as it is written,
@@ -259,14 +263,22 @@ fn exact(filter: &str) -> String {
 /// One run of the source command.
 struct Run {
     killer: Killer,
-    done: Arc<AtomicBool>,
-    /// What the command said on stderr, if it failed.
-    failed: Arc<Mutex<Option<String>>>,
+    /// Set once the run is done: what is wrong, if the command failed or printed a line that is
+    /// not an item.
+    outcome: Arc<OnceLock<Option<String>>>,
 }
 
 impl Run {
+    /// A run that has nothing to run, done already, with `outcome`.
+    fn finished(outcome: Option<String>) -> Self {
+        Self {
+            killer: Killer::default(),
+            outcome: Arc::new(OnceLock::from(outcome)),
+        }
+    }
+
     fn is_done(&self) -> bool {
-        self.done.load(Ordering::Acquire)
+        self.outcome.get().is_some()
     }
 }
 
@@ -279,26 +291,59 @@ impl Drop for Run {
 }
 
 /// How a source whose items are grep rows is run, so that delta draws its rows: the command
-/// that runs the source as delta's own subcommand, and the environment delta draws in.
+/// that runs delta drawing grep rows, and the environment delta draws in.
 #[derive(Clone)]
 pub(crate) struct Grep {
     pub(crate) command: String,
     pub(crate) env: Vec<(OsString, OsString)>,
 }
 
-/// Where and how a list's command runs, and how its lines are read.
+impl Grep {
+    /// delta drawing the grep rows on its input, told that `from` wrote them.
+    fn reading(&self, from: &str) -> String {
+        format!(
+            "{} --grep-input-from {}",
+            self.command,
+            shell_words::quote(from)
+        )
+    }
+
+    /// `command` run so that delta draws its rows: rg and git as delta's own subcommands, which
+    /// tell it most about what they print; any other command's output handed to delta, told what
+    /// wrote it.
+    fn drawing(&self, command: &str) -> String {
+        let program = command.split_whitespace().next();
+        if program.is_some_and(|program| DRAWN_BY_DELTA.contains(&program)) {
+            format!("{} {command}", self.command)
+        } else {
+            // Failing as the command does, not as delta does.
+            format!("set -o pipefail; {command} | {}", self.reading(command))
+        }
+    }
+}
+
+/// The programs delta runs as its own subcommands, knowing what their output is.
+const DRAWN_BY_DELTA: [&str; 2] = ["rg", "git"];
+
+/// How a list's lines are read (an app's `items`).
+#[derive(Clone)]
+pub(crate) enum Reading {
+    /// Each line is an item, with the field `text`.
+    Lines,
+    /// Each line is a JSON object with `display` and any other fields.
+    Json,
+    /// Each line is a grep row, drawn by delta as `Grep` says.
+    Grep(Grep),
+}
+
+/// Where a list's command runs, and how its lines are read.
 pub(crate) struct Runs {
     pub(crate) root: PathBuf,
     /// The directory within `root` the command runs in, ending in `/`, or empty for `root`:
     /// the paths it prints are from there, and items' files are made paths from `root`.
     pub(crate) dir: String,
-    pub(crate) items: Items,
-    /// For a source of grep rows, how delta draws them.
-    pub(crate) grep: Option<Grep>,
+    pub(crate) reading: Reading,
 }
-
-/// The programs delta runs as its own subcommands, knowing what their output is.
-const DRAWN_BY_DELTA: [&str; 2] = ["rg", "git"];
 
 pub(crate) struct List {
     /// What is run, if anything is.
@@ -376,38 +421,24 @@ impl List {
     /// The rows of `text`, read as `runs` says, with no command to run again.
     pub(crate) fn of_text(text: &str, runs: Runs) -> Self {
         let mut list = Self::of_command(None, runs);
-        // Grep rows are drawn by delta, as a command's are, told that grep wrote them.
-        if list.runs.items == Items::Grep
-            && let Some(grep) = &list.runs.grep
-        {
-            let from = "grep";
-            let mut sh = Command::new("sh");
-            sh.arg("-c")
-                .arg(format!(
-                    "{} --grep-input-from {}",
-                    grep.command,
-                    shell_words::quote(from)
-                ))
-                .envs(grep.env.iter().map(|(name, value)| (name, value)));
-            list.run = Some(spawn(
-                sh,
+        let run = match &list.runs.reading {
+            // Grep rows are drawn by delta, as a command's are, told that grep wrote them.
+            Reading::Grep(grep) => spawn(
+                &grep.reading("grep"),
                 Some(text.to_owned()),
-                from,
+                "grep",
                 &list.runs,
                 &list.nucleo,
-            ));
-            return list;
-        }
-        let injector = list.nucleo.injector();
-        for line in text.lines() {
-            if let Ok(Some(item)) =
-                Item::of_line(line, list.runs.items, &list.runs.root, &list.runs.dir)
-            {
-                injector.push(item, |item, columns| {
-                    columns[0] = item.matched.as_str().into();
-                });
-            }
-        }
+            ),
+            reading => Run::finished(add(
+                text.lines(),
+                reading,
+                &list.runs.root,
+                &list.runs.dir,
+                &list.nucleo.injector(),
+            )),
+        };
+        list.run = Some(run);
         list
     }
 
@@ -419,21 +450,12 @@ impl List {
     pub(crate) fn run(&mut self, command: Option<String>) {
         // The run before is killed, its list kept on screen.
         self.run = None;
-        self.next = command.as_ref().map(|command| {
-            let nucleo = nucleo();
-            let run = start(command, &self.runs, &nucleo);
-            Next {
-                nucleo,
-                run,
-                returning: false,
+        match &command {
+            Some(command) => self.start_next(command, false),
+            None => {
+                self.next = None;
+                self.swap_in(nucleo(), None, false);
             }
-        });
-        if self.next.is_none() {
-            self.nucleo = nucleo();
-            self.failure = None;
-            self.replaced += 1;
-            self.cursor = 0;
-            self.reparse(false);
         }
         self.command = command;
     }
@@ -445,21 +467,48 @@ impl List {
 
     /// Run the command again, keeping the list shown until the new run is done.
     pub(crate) fn rerun(&mut self) {
-        let Some(command) = &self.command else {
-            return;
-        };
+        if let Some(command) = self.command.clone() {
+            self.start_next(&command, true);
+        }
+    }
+
+    /// Start a run of `command` whose list is to replace the one shown, as `returning` says
+    /// (see [`Next`]).
+    fn start_next(&mut self, command: &str, returning: bool) {
         let nucleo = nucleo();
         let run = start(command, &self.runs, &nucleo);
         self.next = Some(Next {
             nucleo,
             run,
-            returning: true,
+            returning,
         });
     }
 
-    /// Whether a run is still adding items, or nucleo still matching them.
+    /// Show the list `nucleo` holds, filled by `run`: with the cursor kept on its item once the
+    /// list is matched if `returning`, else at the top.
+    fn swap_in(&mut self, nucleo: Nucleo<Item>, run: Option<Run>, returning: bool) {
+        self.failure = None;
+        if returning {
+            if let Some(selected) = self.selected_item().map(Item::key) {
+                self.returning_to = Some((selected, self.cursor));
+            }
+        } else {
+            self.cursor = 0;
+        }
+        self.nucleo = nucleo;
+        self.run = run;
+        self.replaced += 1;
+        self.reparse(false);
+    }
+
+    /// Whether no run is adding items to the list shown or to come.
+    fn runs_done(&self) -> bool {
+        self.run.as_ref().is_none_or(Run::is_done) && self.next.is_none()
+    }
+
+    /// Whether a run is still adding items.
     pub(crate) fn is_busy(&self) -> bool {
-        self.run.as_ref().is_some_and(|run| !run.is_done()) || self.next.is_some()
+        !self.runs_done()
     }
 
     /// Whether every item the command lists has arrived and been matched against the filter.
@@ -477,30 +526,13 @@ impl List {
             }
         });
         if due && let Some(next) = self.next.take() {
-            let Next {
-                nucleo,
-                run,
-                returning,
-            } = next;
-            self.failure = None;
-            if returning && let Some(selected) = self.selected_item().map(Item::key) {
-                self.returning_to = Some((selected, self.cursor));
-            }
-            if !returning {
-                self.cursor = 0;
-            }
-            self.nucleo = nucleo;
-            self.run = Some(run);
-            self.replaced += 1;
-            self.reparse(false);
+            self.swap_in(next.nucleo, Some(next.run), next.returning);
         }
-        if let Some(run) = self.run.as_ref().filter(|run| run.is_done())
-            && let Some(failed) = run.failed.lock().unwrap().take()
-        {
-            self.failure = Some(failed);
+        if let Some(Some(failed)) = self.run.as_ref().and_then(|run| run.outcome.get()) {
+            self.failure = Some(failed.clone());
         }
-        // Whether the run was done before the tick, so that its last lines were in it.
-        let done = self.run.as_ref().is_none_or(Run::is_done) && self.next.is_none();
+        // Whether the runs were done before the tick, so that their last lines were in it.
+        let done = self.runs_done();
         let status = self.nucleo.tick(TICK_MS);
         self.settled = done && !status.running;
         if !status.running {
@@ -528,8 +560,7 @@ impl List {
         self.filter = filter.to_owned();
         self.reparse(append);
         self.cursor = 0;
-        let done = self.run.as_ref().is_none_or(Run::is_done) && self.next.is_none();
-        self.settled = done && !self.nucleo.tick(TICK_MS).running;
+        self.settled = self.runs_done() && !self.nucleo.tick(TICK_MS).running;
     }
 
     fn reparse(&mut self, append: bool) {
@@ -549,7 +580,7 @@ impl List {
         );
     }
 
-    /// Every item's text, matched or not.
+    /// The file each item leads to (see [`Item::path`]), matched or not.
     pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         let snapshot = self.nucleo.snapshot();
         (0..snapshot.item_count())
@@ -573,7 +604,6 @@ impl List {
         self.cursor
     }
 
-    /// Put the cursor on the matching item that shows `display`, if one does.
     /// Put the cursor on the first matching item that leads to `path`.
     pub(crate) fn select(&mut self, path: &str) {
         let snapshot = self.nucleo.snapshot();
@@ -642,56 +672,65 @@ impl List {
     }
 }
 
-/// Run `command` as `runs` says, adding each line it prints to `nucleo`. Grep rows are drawn by
-/// delta: rg and git run as its own subcommands, which tell it most about what they print; any
-/// other command's output is handed to it, told what wrote it.
+/// Run `command` as `runs` says, adding each line it prints to `nucleo`.
 fn start(command: &str, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
-    let mut sh = Command::new("sh");
-    match &runs.grep {
-        Some(grep)
-            if command
-                .split_whitespace()
-                .next()
-                .is_some_and(|program| DRAWN_BY_DELTA.contains(&program)) =>
-        {
-            sh.arg("-c")
-                .arg(format!("{} {command}", grep.command))
-                .envs(grep.env.iter().map(|(name, value)| (name, value)));
-        }
-        Some(grep) if runs.items == Items::Grep => {
-            // Failing as the command does, not as delta does.
-            sh.arg("-c")
-                .arg(format!(
-                    "set -o pipefail; {command} | {} --grep-input-from {}",
-                    grep.command,
-                    shell_words::quote(command)
-                ))
-                .envs(grep.env.iter().map(|(name, value)| (name, value)));
-        }
-        _ => {
-            sh.arg("-c").arg(command);
-        }
-    }
-    spawn(sh, None, command, runs, nucleo)
+    let script = match &runs.reading {
+        Reading::Grep(grep) => grep.drawing(command),
+        Reading::Lines | Reading::Json => command.to_owned(),
+    };
+    spawn(&script, None, command, runs, nucleo)
 }
 
-/// Run `sh`, given `input`, as `runs` says, adding each line it prints to `nucleo`; `command` is
-/// what it runs, as messages say.
+/// Add the item each of `lines` is, read as `reading` says, to `injector`, skipping blank lines;
+/// what is wrong with the first line that is not an item, if one is not.
+fn add(
+    lines: impl IntoIterator<Item = impl AsRef<str>>,
+    reading: &Reading,
+    root: &Path,
+    dir: &str,
+    injector: &nucleo::Injector<Item>,
+) -> Option<String> {
+    let mut unreadable = None;
+    for line in lines {
+        let line = line.as_ref();
+        if line.trim().is_empty() {
+            continue;
+        }
+        match Item::of_line(line, reading, root, dir) {
+            Ok(None) => {}
+            Ok(Some(item)) => {
+                injector.push(item, |item, columns| {
+                    columns[0] = item.matched.as_str().into();
+                });
+            }
+            Err(error) => {
+                unreadable.get_or_insert(error);
+            }
+        }
+    }
+    unreadable
+}
+
+/// Run `script` under `sh -c`, given `input`, as `runs` says, adding each line it prints to
+/// `nucleo`; `command` is what it runs, as messages say.
 fn spawn(
-    mut sh: Command,
+    script: &str,
     input: Option<String>,
     command: &str,
     runs: &Runs,
     nucleo: &Nucleo<Item>,
 ) -> Run {
-    let (root, dir, items) = (runs.root.clone(), runs.dir.clone(), runs.items);
+    let (root, dir, reading) = (runs.root.clone(), runs.dir.clone(), runs.reading.clone());
+    let mut sh = Command::new("sh");
+    sh.arg("-c").arg(script);
+    if let Reading::Grep(grep) = &reading {
+        sh.envs(grep.env.iter().map(|(name, value)| (name, value)));
+    }
     let killer = Killer::default();
-    let done = Arc::new(AtomicBool::new(false));
-    let failed = Arc::new(Mutex::new(None));
+    let outcome = Arc::new(OnceLock::new());
     let run = Run {
         killer: killer.clone(),
-        done: Arc::clone(&done),
-        failed: Arc::clone(&failed),
+        outcome: Arc::clone(&outcome),
     };
     let injector = nucleo.injector();
     let child = sh
@@ -707,8 +746,7 @@ fn spawn(
     let mut child = match child {
         Ok(child) => child,
         Err(err) => {
-            *failed.lock().unwrap() = Some(format!("Couldn't run {command}: {err}"));
-            done.store(true, Ordering::Release);
+            let _ = outcome.set(Some(format!("Couldn't run {command}: {err}")));
             return run;
         }
     };
@@ -721,7 +759,7 @@ fn spawn(
         });
     }
     if !killer.hold(child) {
-        done.store(true, Ordering::Release);
+        let _ = outcome.set(None);
         return run;
     }
     let command = command.to_owned();
@@ -731,44 +769,24 @@ fn spawn(
             let _ = stderr.read_to_string(&mut text);
             text
         });
-        let mut unreadable = None;
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else {
-                break;
-            };
-            if line.trim().is_empty() {
-                continue;
-            }
-            match Item::of_line(&line, items, &root, &dir) {
-                Ok(None) => {}
-                Ok(Some(item)) => {
-                    injector.push(item, |item, columns| {
-                        columns[0] = item.matched.as_str().into();
-                    });
-                }
-                Err(error) => {
-                    unreadable.get_or_insert(error);
-                }
-            }
-        }
+        let lines = BufReader::new(stdout).lines().map_while(Result::ok);
+        let unreadable = add(lines, &reading, &root, &dir, &injector);
         let errors = errors.join().unwrap_or_default();
-        if let Some(error) = unreadable {
-            *failed.lock().unwrap() = Some(error);
-        }
-        if let Some(mut child) = killer.release()
-            && let Ok(status) = child.wait()
-            && !status.success()
-            // A grep command exits 1, saying nothing, when nothing matches.
-            && !(items == Items::Grep && status.code() == Some(1) && errors.trim().is_empty())
-        {
-            let said = errors.trim();
-            *failed.lock().unwrap() = Some(if said.is_empty() {
-                format!("{command} exited with {status}")
-            } else {
-                format!("{command}: {said}")
+        let failed = killer
+            .release()
+            .and_then(|mut child| child.wait().ok())
+            .filter(|status| {
+                !status.success()
+                    // A grep command exits 1, saying nothing, when nothing matches.
+                    && !(matches!(reading, Reading::Grep(_))
+                        && status.code() == Some(1)
+                        && errors.trim().is_empty())
+            })
+            .map(|status| match errors.trim() {
+                "" => format!("{command} exited with {status}"),
+                said => format!("{command}: {said}"),
             });
-        }
-        done.store(true, Ordering::Release);
+        let _ = outcome.set(failed.or(unreadable));
     });
     run
 }
@@ -776,6 +794,23 @@ fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line given that is not an item is reported, as a command's is.
+    #[test]
+    fn a_line_given_that_is_not_an_item_is_reported() {
+        let runs = Runs {
+            root: std::env::temp_dir(),
+            dir: String::new(),
+            reading: Reading::Json,
+        };
+        let mut list = List::of_text("{\"display\": \"a\"}\nnot json", runs);
+        list.tick();
+        assert_eq!(
+            list.failure(),
+            Some("This is not a JSON object with a display: not json")
+        );
+        assert_eq!(list.total_count(), 1);
+    }
 
     #[test]
     fn exact_makes_each_plain_term_exact_and_quoted_terms_fuzzy() {

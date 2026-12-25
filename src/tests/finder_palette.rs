@@ -41,7 +41,7 @@ fn opened_from_search_it_lists_searchs_keys() {
 
     ctx.update(&mut app, keys(",<alt+/>"));
 
-    for key in ["right", "enter", "ctrl+r", "tab"] {
+    for key in ["right", "enter", "ctrl+r", "tab", "shift+tab"] {
         ctx.update(&mut app, keys(&format!("<ctrl+u>{key}")));
         let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == key);
         assert!(

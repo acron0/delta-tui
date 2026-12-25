@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent};
 use unicode_width::UnicodeWidthStr;
 
-use crate::{Res, app::App, menu::Menu, ops::Op, picker, term::Term};
+use crate::{Res, app::App, feature_key::FeatureKey, menu::Menu, ops::Op, picker, term::Term};
 
 /// Open the palette over the screen or finder in view.
 pub(crate) fn open(app: &mut App, term: &mut Term) -> Res<()> {
@@ -75,7 +75,7 @@ fn screen_keys(app: &App) -> Vec<(String, String)> {
             } else {
                 format!("Turn the feature {name} on or off")
             };
-            (key_name(key.modifiers, key.code), what)
+            (key.to_string(), what)
         });
     table
         .iter()
@@ -102,10 +102,10 @@ fn finder_keys(app: &App, finder: &super::Finder) -> Vec<(String, String)> {
             let what = match (&action.target, &action.argument) {
                 (super::app::Target::Op, _) => "replace every match with what is typed".to_owned(),
                 (target, super::app::Argument::Template(argument)) => {
-                    format!("{} {argument}", target_name(*target))
+                    format!("{} {argument}", target.name())
                 }
                 (target, super::app::Argument::Command(command)) => {
-                    format!("{} $({command})", target_name(*target))
+                    format!("{} $({command})", target.name())
                 }
             };
             (action.key.clone(), what)
@@ -131,7 +131,10 @@ fn finder_keys(app: &App, finder: &super::Finder) -> Vec<(String, String)> {
     ] {
         if let Some(combo) = combos.first() {
             keys.push((
-                combo.iter().map(|&(m, c)| key_name(m, c)).collect(),
+                combo
+                    .iter()
+                    .map(|&(modifiers, code)| FeatureKey { modifiers, code }.to_string())
+                    .collect(),
                 what.to_owned(),
             ));
         }
@@ -139,46 +142,4 @@ fn finder_keys(app: &App, finder: &super::Finder) -> Vec<(String, String)> {
     keys.push(("alt+up".to_owned(), "what was typed before".to_owned()));
     keys.push(("alt+down".to_owned(), "what was typed after".to_owned()));
     keys
-}
-
-fn target_name(target: super::app::Target) -> &'static str {
-    use super::app::Target;
-    match target {
-        Target::Open => "open",
-        Target::Edit => "edit",
-        Target::AltEdit => "alt-edit",
-        Target::Review => "review",
-        Target::Run => "run",
-        Target::Op => "op",
-    }
-}
-
-/// A key as config writes it, such as `ctrl+s`.
-fn key_name(modifiers: KeyModifiers, code: KeyCode) -> String {
-    let mut name = String::new();
-    for (modifier, word) in [
-        (KeyModifiers::CONTROL, "ctrl+"),
-        (KeyModifiers::ALT, "alt+"),
-        (KeyModifiers::SHIFT, "shift+"),
-    ] {
-        if modifiers.contains(modifier) {
-            name.push_str(word);
-        }
-    }
-    match code {
-        KeyCode::Char(' ') => name.push_str("space"),
-        KeyCode::Char(c) => name.push(c),
-        KeyCode::Enter => name.push_str("enter"),
-        KeyCode::Esc => name.push_str("esc"),
-        KeyCode::Tab => name.push_str("tab"),
-        // As config writes it; the terminal sends it as backtab.
-        KeyCode::BackTab => name.push_str("shift+tab"),
-        KeyCode::Backspace => name.push_str("backspace"),
-        KeyCode::Up => name.push_str("up"),
-        KeyCode::Down => name.push_str("down"),
-        KeyCode::Left => name.push_str("left"),
-        KeyCode::Right => name.push_str("right"),
-        other => name.push_str(&format!("{other:?}").to_lowercase()),
-    }
-    name
 }

@@ -62,6 +62,16 @@ pub(crate) struct Action {
     pub(crate) argument: Argument,
 }
 
+/// Each target, as an app's key writes it.
+const TARGETS: [(&str, Target); 6] = [
+    ("open", Target::Open),
+    ("edit", Target::Edit),
+    ("alt-edit", Target::AltEdit),
+    ("run", Target::Run),
+    ("review", Target::Review),
+    ("op", Target::Op),
+];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Target {
     /// The file view, at a path and maybe a line.
@@ -87,6 +97,17 @@ pub(crate) enum Argument {
     Command(String),
 }
 
+impl Target {
+    /// The target as an app's key writes it.
+    pub(crate) fn name(self) -> &'static str {
+        TARGETS
+            .iter()
+            .find(|(_, target)| *target == self)
+            .map(|(name, _)| *name)
+            .expect("every target is in TARGETS")
+    }
+}
+
 impl App {
     /// The app `name`, from its `parts`, or what is wrong with them, in the user's terms.
     pub(crate) fn parse(name: &str, parts: &BTreeMap<String, String>) -> Result<Self, String> {
@@ -96,40 +117,29 @@ impl App {
                 format!("app {name} has no source: add `app = {name} source <command>`")
             })?
             .to_owned();
-        let items = match part("items") {
-            None | Some("lines") => Items::Lines,
-            Some("json") => Items::Json,
-            Some("grep") => Items::Grep,
-            Some(other) => {
-                return Err(format!(
-                    "app {name}: items is '{other}', which is not lines, json or grep"
-                ));
-            }
-        };
-        let start = match part("start") {
-            None | Some("filter") => Mode::Filter,
-            Some("command") => Mode::Command,
-            Some(other) => {
-                return Err(format!(
-                    "app {name}: start is '{other}', which is not filter or command"
-                ));
-            }
-        };
+        let items = one_of(
+            name,
+            parts,
+            "items",
+            &[
+                ("lines", Items::Lines),
+                ("json", Items::Json),
+                ("grep", Items::Grep),
+            ],
+        )?;
+        let start = one_of(
+            name,
+            parts,
+            "start",
+            &[("filter", Mode::Filter), ("command", Mode::Command)],
+        )?;
         let debounce = match part("debounce") {
             None => Duration::ZERO,
             Some(value) => parse_duration(value).ok_or_else(|| {
                 format!("app {name}: debounce is '{value}', which is not a time such as 300ms")
             })?,
         };
-        let tree = match part("tree") {
-            None | Some("false") => false,
-            Some("true") => true,
-            Some(other) => {
-                return Err(format!(
-                    "app {name}: tree is '{other}', which is not true or false"
-                ));
-            }
-        };
+        let tree = one_of(name, parts, "tree", &[("false", false), ("true", true)])?;
         let preview = part("preview")
             .map(|value| parse_preview(value).ok_or_else(|| {
                 format!(
@@ -182,6 +192,28 @@ impl App {
             .find(|(combo, _)| combo == key)
             .map(|(_, action)| action)
     }
+}
+
+/// The part `key` of the app `name`, from its `parts`, as one of `choices`, the first if it is
+/// not given; or what is wrong.
+fn one_of<T: Copy>(
+    name: &str,
+    parts: &BTreeMap<String, String>,
+    key: &str,
+    choices: &[(&str, T)],
+) -> Result<T, String> {
+    let Some(value) = parts.get(key).map(|value| value.trim()) else {
+        return Ok(choices[0].1);
+    };
+    if let Some((_, choice)) = choices.iter().find(|(written, _)| *written == value) {
+        return Ok(*choice);
+    }
+    let words: Vec<&str> = choices.iter().map(|(written, _)| *written).collect();
+    let (last, rest) = words.split_last().expect("there are choices");
+    Err(format!(
+        "app {name}: {key} is '{value}', which is not {} or {last}",
+        rest.join(", ")
+    ))
 }
 
 /// Every app config defines, and what is wrong with those that are wrong, listed as other
@@ -238,15 +270,7 @@ fn parse_preview(value: &str) -> Option<Preview> {
 
 fn parse_action(key: &str, value: &str) -> Option<Action> {
     let (target, rest) = value.split_once(char::is_whitespace)?;
-    let target = match target {
-        "open" => Target::Open,
-        "edit" => Target::Edit,
-        "alt-edit" => Target::AltEdit,
-        "run" => Target::Run,
-        "review" => Target::Review,
-        "op" => Target::Op,
-        _ => return None,
-    };
+    let (_, target) = *TARGETS.iter().find(|(name, _)| *name == target)?;
     let rest = rest.trim();
     if target == Target::Op && !OPS.contains(&rest) {
         return None;
@@ -262,8 +286,6 @@ fn parse_action(key: &str, value: &str) -> Option<Action> {
     })
 }
 
-/// `template` with each `{name}` in it filled in with the field of that name, quoted for the
-/// shell if `quote`, or the name of a field it uses that `fields` lacks.
 /// The sources of the built-in apps that leave theirs to delta tui, by app, chosen by what is
 /// `installed`: files lists with fd, else with find, or on Windows, which has no find of that
 /// kind, with git ls-files; search searches with rg, else with git grep.
@@ -318,6 +340,8 @@ pub(crate) fn missing_field(app: &str, user: &str, name: &str) -> String {
     )
 }
 
+/// `template` with each `{name}` in it filled in with the field of that name, quoted for the
+/// shell if `quote`, or the name of a field it uses that `fields` lacks.
 pub(crate) fn fill(
     template: &str,
     fields: &HashMap<String, String>,

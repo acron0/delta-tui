@@ -278,26 +278,14 @@ impl App {
                     )
                 })
             }
-            // A list of paths from a command not found, as fd or find prints one.
+            // Paths or grep output piped in.
             Some(paged)
                 if let Some(root) = &workspace_root
-                    && crate::finder::list::is_path_list(&paged.text, root, &dir) =>
+                    && let Some(name) =
+                        crate::finder::list::app_for_piped(&paged.text, root, &dir) =>
             {
                 Some((
-                    "files",
-                    crate::finder::Given::Rows {
-                        text: paged.text.clone(),
-                        dir: dir.clone(),
-                    },
-                ))
-            }
-            // Grep output from a command not found, as one that has exited.
-            Some(paged)
-                if let Some(root) = &workspace_root
-                    && crate::finder::list::is_grep_output(&paged.text, &root.join(&dir)) =>
-            {
-                Some((
-                    "search",
+                    name,
                     crate::finder::Given::Rows {
                         text: paged.text.clone(),
                         dir: dir.clone(),
