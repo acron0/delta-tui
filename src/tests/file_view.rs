@@ -2547,3 +2547,70 @@ fn a_reply_by_one_agent_leaves_the_message_to_another_open() {
     .unwrap();
     assert_eq!(agent(&ctx), serde_json::Value::Null);
 }
+
+/// The lines `visit-command` wrote to `log`, waiting a while for them, as it runs in the
+/// background.
+fn visits_logged(log: &std::path::Path, count: usize) -> Vec<String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let lines: Vec<String> = fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        if lines.len() >= count || std::time::Instant::now() > deadline {
+            return lines;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A `visit-command` that appends its `{location}` to a log in the repository's git directory.
+fn log_visits(ctx: &mut TestContext) -> std::path::PathBuf {
+    let log = ctx.dir.join(".git").join("visits.log");
+    ctx.config().general.visit_command = Some(format!("echo {{location}} >> '{}'", log.display()));
+    log
+}
+
+/// `visit-command` runs each time the file view opens a file, given the file's absolute path, and
+/// the line the view opens at when there is one, as `{location}`: `<path>` or `<path>:<line>`.
+#[test]
+fn visit_command_runs_with_the_location_the_file_view_opens() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let log = log_visits(&mut ctx);
+    let notes = fs::canonicalize(ctx.dir.join("notes.md")).unwrap();
+
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        ["gitu", "notes.md", "--line", "2"],
+    )
+    .unwrap();
+    let mut app = ctx.init_app_with_args(ctx.dir.clone(), args);
+    ctx.update(&mut app, vec![]);
+
+    assert_eq!(
+        visits_logged(&log, 1),
+        vec![format!("{}:2", notes.display())]
+    );
+}
+
+/// A file picked in the files finder is a visit; the finder's preview of a file is not.
+#[test]
+fn visit_command_runs_for_a_file_picked_in_a_finder_but_not_for_its_preview() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let log = log_visits(&mut ctx);
+    let notes = fs::canonicalize(ctx.dir.join("notes.md")).unwrap();
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys(".notes"));
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder.preview_text().contains("hello world")
+    });
+    assert_eq!(visits_logged(&log, 1), Vec::<String>::new());
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert_eq!(visits_logged(&log, 1), vec![notes.display().to_string()]);
+}

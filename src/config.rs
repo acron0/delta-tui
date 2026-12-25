@@ -188,6 +188,12 @@ pub struct GeneralConfig {
     /// `{branch}` is filled in with the PR's branch.
     #[serde(default)]
     pub send_message_command: Option<String>,
+    /// A shell command run in the background whenever a file is opened in the file view, as
+    /// `delta tui <file>` and a finder's enter do; a finder's preview does not run it.
+    /// `{location}` is filled in, shell-quoted, with the file's absolute path, followed by
+    /// `:<line>` when the file opens at a line.
+    #[serde(default)]
+    pub visit_command: Option<String>,
     /// Named prompts for agents, offered by `@@` and bindable via `feature-key`. A value starting
     /// with `@` reads the prompt from that file path at send time.
     #[serde(default)]

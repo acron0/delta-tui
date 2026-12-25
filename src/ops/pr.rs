@@ -732,6 +732,11 @@ pub(crate) fn file_screen(
     display_path: String,
     line: Option<u32>,
 ) -> Res<crate::screen::Screen> {
+    let visit = config
+        .general
+        .visit_command
+        .clone()
+        .map(|command| (command, disk_path.clone(), root.clone()));
     let config_dir = repo
         .as_deref()
         .map(|r| r.workdir().unwrap_or(r.path()).to_path_buf())
@@ -752,7 +757,35 @@ pub(crate) fn file_screen(
     if let Some(line) = line {
         screen.select_matching(|data| new_line_of(data) == Some(line));
     }
+    if let Some((command, disk_path, dir)) = visit {
+        run_visit_command(&command, &disk_path, line, dir);
+    }
     Ok(screen)
+}
+
+/// Run `visit-command` for a visit to `disk_path` at `line`, in `dir`, without waiting for it.
+fn run_visit_command(
+    command: &str,
+    disk_path: &std::path::Path,
+    line: Option<u32>,
+    dir: std::path::PathBuf,
+) {
+    let path = std::fs::canonicalize(disk_path).unwrap_or_else(|_| disk_path.to_path_buf());
+    let location = match line {
+        Some(line) => format!("{}:{line}", path.display()),
+        None => path.display().to_string(),
+    };
+    let command = command.replace("{location}", &shell_words::quote(&location));
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&command)
+            .current_dir(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    });
 }
 
 /// Open the file view: the file at `path` whole, as in the working tree, at `line`, with

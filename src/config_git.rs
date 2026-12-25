@@ -66,10 +66,11 @@ pub(crate) const RERUN_PROGRAMS: &str = "rerun-programs";
 pub(crate) const THEME: &str = "diff-renderer-theme";
 
 /// The settings that have no value by default, so are not in gitu's defaults.
-pub(crate) const UNSET_BY_DEFAULT: [&str; 3] = [
+pub(crate) const UNSET_BY_DEFAULT: [&str; 4] = [
     "general.alt_editor",
     "general.diff_renderer.theme",
     "general.send_message_command",
+    "general.visit_command",
 ];
 
 /// The names gitu's styles would have that are delta's options.
