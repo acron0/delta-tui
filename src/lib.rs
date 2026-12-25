@@ -102,6 +102,32 @@ pub const LOG_FILE_NAME: &str = "delta-tui.log";
 pub type Res<T> = Result<T, Error>;
 
 /// Run gitu, returning the status to exit with.
+/// Run the search command `args` gives as it is, as if delta tui were not there, if it should not
+/// open a finder (see [`cli::Args::runs_itself`]), and say how it exited; else `None`. The host
+/// calls this before anything else, so that the command starts at once.
+pub fn pass_through(args: &cli::Args) -> Option<Res<i32>> {
+    let argv = args.runs_itself(io::stdin().is_terminal(), io::stdout().is_terminal())?;
+    Some(run_itself(&argv))
+}
+
+/// Run `argv` in place of delta tui: on Unix as the same process, so that its exit code, signals
+/// and terminal are its own.
+fn run_itself(argv: &[String]) -> Res<i32> {
+    let mut command = std::process::Command::new(&argv[0]);
+    command.args(&argv[1..]);
+    let couldnt = |err: io::Error| Error::Finder(format!("Couldn't run {}: {err}", argv[0]));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(couldnt(command.exec()))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status().map_err(couldnt)?;
+        Ok(status.code().unwrap_or(1))
+    }
+}
+
 pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     // Before anything that reads the TUI's settings, which refuses an old [delta-tui] section.
     if args.migrate_old_config {

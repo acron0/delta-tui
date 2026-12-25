@@ -104,7 +104,12 @@ pub fn try_parse_with(
     // Parsing builds a command, and a built command has decided whether `--help` says more than
     // `-h`, so the list is added to a copy not yet built.
     match command.clone().try_get_matches_from(&args) {
-        Ok(matches) => Args::from_arg_matches(&matches),
+        Ok(matches) => Args::from_arg_matches(&matches).map(|mut parsed| {
+            if let Some(command) = &mut parsed.command {
+                command.keep_leading_dashes(&args);
+            }
+            parsed
+        }),
         Err(error) if error.kind() == ErrorKind::DisplayHelp => Err(command
             .after_help(crate::show_config::short_help())
             .after_long_help(crate::show_config::long_help())
@@ -182,6 +187,24 @@ impl Args {
         self.command.as_ref().and_then(Commands::search_command)
     }
 
+    /// The search command given, as `delta tui rg …`, `delta tui -- <command>` and the like, to run
+    /// as it is, as if delta tui were not there, when stdin or stdout is not a terminal, so that
+    /// it reads, writes and exits as it would. So an alias such as `rg='delta tui rg'` changes
+    /// only what rg does in a terminal.
+    pub fn runs_itself(
+        &self,
+        stdin_is_terminal: bool,
+        stdout_is_terminal: bool,
+    ) -> Option<Vec<String>> {
+        let argv = match self.command.as_ref() {
+            _ if !self.search.is_empty() => self.search.clone(),
+            // A command delta tui refuses, as `git log`, is not run.
+            Some(command) if command.search_command()?.is_ok() => command.argv()?,
+            _ => return None,
+        };
+        (!stdin_is_terminal || !stdout_is_terminal).then_some(argv)
+    }
+
     /// Whether delta tui opens a finder: over a search command, or a finder app.
     pub(crate) fn opens_finder(&self) -> bool {
         self.search_command().is_some() || self.app.is_some()
@@ -189,26 +212,53 @@ impl Args {
 }
 
 impl Commands {
-    /// The command line search runs, if this is a command search runs, or what is wrong with it.
-    pub(crate) fn search_command(&self) -> Option<Result<String, String>> {
+    /// Put back the `--` that clap drops when it comes first among a search subcommand's
+    /// arguments, as in `delta tui rg -- -c`, where it says that `-c` is the pattern: `args`,
+    /// the command line parsed, ends with the subcommand's name, `--`, then its arguments.
+    fn keep_leading_dashes(&mut self, args: &[OsString]) {
+        let (Commands::Rg { args: kept }
+        | Commands::Git { args: kept }
+        | Commands::Grep { args: kept }
+        | Commands::Fd { args: kept }) = self
+        else {
+            return;
+        };
+        let dropped = args.len() > kept.len()
+            && args[args.len() - kept.len() - 1] == "--"
+            && args[args.len() - kept.len()..]
+                .iter()
+                .zip(kept.iter())
+                .all(|(arg, kept)| arg == kept.as_str());
+        if dropped {
+            kept.insert(0, "--".to_owned());
+        }
+    }
+
+    /// The command line of a search subcommand, `rg …`, `git …`, `grep …` or `fd …`.
+    fn argv(&self) -> Option<Vec<String>> {
         let (program, args) = match self {
             Commands::Rg { args } => ("rg", args),
-            Commands::Git { args } => {
-                if args.first().map(String::as_str) != Some("grep") {
-                    return Some(Err(
-                        "delta tui git runs only git grep: run delta tui git grep <pattern>"
-                            .to_owned(),
-                    ));
-                }
-                ("git", args)
-            }
+            Commands::Git { args } => ("git", args),
             Commands::Grep { args } => ("grep", args),
             Commands::Fd { args } => ("fd", args),
             _ => return None,
         };
-        Some(Ok(shell_words::join(
-            std::iter::once(program).chain(args.iter().map(String::as_str)),
-        )))
+        Some(
+            std::iter::once(program.to_owned())
+                .chain(args.iter().cloned())
+                .collect(),
+        )
+    }
+
+    /// The command line search runs, if this is a command search runs, or what is wrong with it.
+    pub(crate) fn search_command(&self) -> Option<Result<String, String>> {
+        let argv = self.argv()?;
+        if argv[0] == "git" && argv.get(1).map(String::as_str) != Some("grep") {
+            return Some(Err(
+                "delta tui git runs only git grep: run delta tui git grep <pattern>".to_owned(),
+            ));
+        }
+        Some(Ok(shell_words::join(argv)))
     }
 }
 
@@ -545,6 +595,58 @@ pub enum WalkthroughCommand {
 mod tests {
     use super::Args;
     use clap::{CommandFactory, Parser};
+
+    /// What `delta tui <args>` runs itself, as if delta tui were not there, given whether stdin
+    /// and stdout are terminals.
+    fn runs_itself(args: &[&str], stdin: bool, stdout: bool) -> Option<Vec<String>> {
+        let args = crate::cli::try_parse_with(
+            Args::command(),
+            std::iter::once("gitu").chain(args.iter().copied()),
+        )
+        .unwrap();
+        args.runs_itself(stdin, stdout)
+    }
+
+    fn argv(words: &[&str]) -> Option<Vec<String>> {
+        Some(words.iter().map(|word| (*word).to_owned()).collect())
+    }
+
+    /// A search command whose output is redirected, or whose input is piped, runs as it would
+    /// without delta tui: an alias such as `rg='delta tui rg'` changes only what is drawn in a
+    /// terminal.
+    #[test]
+    fn a_search_command_not_in_a_terminal_runs_itself() {
+        for (stdin, stdout) in [(true, false), (false, true), (false, false)] {
+            assert_eq!(
+                runs_itself(&["rg", "-n", "x"], stdin, stdout),
+                argv(&["rg", "-n", "x"])
+            );
+            assert_eq!(runs_itself(&["fd", "x"], stdin, stdout), argv(&["fd", "x"]));
+            assert_eq!(
+                runs_itself(&["grep", "-rn", "x", "."], stdin, stdout),
+                argv(&["grep", "-rn", "x", "."])
+            );
+            assert_eq!(
+                runs_itself(&["git", "grep", "x"], stdin, stdout),
+                argv(&["git", "grep", "x"])
+            );
+            assert_eq!(
+                runs_itself(&["--", "ls", "-l"], stdin, stdout),
+                argv(&["ls", "-l"])
+            );
+        }
+        assert_eq!(runs_itself(&["rg", "x"], true, true), None);
+        assert_eq!(runs_itself(&["--", "ls"], true, true), None);
+        // A `--` among the arguments, first or later, is kept.
+        assert_eq!(
+            runs_itself(&["rg", "--", "-c"], false, false),
+            argv(&["rg", "--", "-c"])
+        );
+        assert_eq!(
+            runs_itself(&["rg", "-n", "--", "-c"], false, false),
+            argv(&["rg", "-n", "--", "-c"])
+        );
+    }
 
     /// `--log` writes to `delta-tui.log`, and `--help` says so.
     #[test]
