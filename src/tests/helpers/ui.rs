@@ -123,7 +123,6 @@ impl TestContext {
         let text = crate::tests::helpers::run(&dir, cmd);
         let prefix = dir.strip_prefix(&self.dir).unwrap().to_str().unwrap();
         let paged = Paged {
-            writer: None,
             prefix: format!("{prefix}/"),
             ..self.piped(
                 text,
@@ -180,7 +179,6 @@ impl TestContext {
     fn piped(&self, text: String, git_argv: Option<Vec<String>>) -> Paged {
         let input = Capped::read(text.as_bytes(), self.config.general.max_input_bytes).unwrap();
         Paged {
-            writer: None,
             text: input.text,
             truncated: input.truncated,
             git_argv,
@@ -205,18 +203,6 @@ impl TestContext {
     pub fn init_app_with_patch_and_args(&mut self, args: Args, patch: String) -> App {
         let paged = self.piped(patch, None);
         self.init_app_inner(self.dir.clone(), args, Some(paged))
-    }
-
-    /// Start gitu with `patch` piped to it by the process `writer`, as found among its siblings,
-    /// or by none found.
-    pub fn init_app_with_patch_written_by(
-        &mut self,
-        patch: String,
-        writer: Option<&[&str]>,
-    ) -> App {
-        let mut paged = self.piped(patch, None);
-        paged.writer = writer.map(|argv| argv.iter().map(|arg| (*arg).to_owned()).collect());
-        self.init_app_inner(self.dir.clone(), Args::default(), Some(paged))
     }
 
     /// Start gitu outside a git repository (e.g. `delta tui <file>`).

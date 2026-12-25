@@ -30,19 +30,6 @@ pub(crate) fn set_theme(dir: &Path, theme: Option<&str>) -> Res<()> {
     set_theme_with(&git_in(dir), theme)
 }
 
-/// Add `program` to the programs delta tui runs again without asking, in the file of their last
-/// entry (see the module documentation).
-pub(crate) fn add_rerun_program(dir: &Path, program: &str) -> Res<()> {
-    let git = git_in(dir);
-    let existing = entries(&git, config_git::RERUN_PROGRAMS)?;
-    let (file, name) = target(&git, &existing, config_git::RERUN_PROGRAMS)?;
-    run(git()
-        .arg("config")
-        .args(&file)
-        .args(["--add", &name, program]))?;
-    Ok(())
-}
-
 fn git_in(dir: &Path) -> impl Fn() -> Command {
     move || {
         let mut git = Command::new("git");

@@ -83,12 +83,6 @@ finder_pipeline = true
 # `fzf --exact` does.
 finder_exact = false
 
-# Programs whose command delta tui runs again without asking, when it finds the command writing
-# rows piped to it, besides rg, grep, ag, ack, sift, fd, find, git grep and git ls-files, which it
-# knows only read (unless with an option that writes, such as find's -delete). Answering "always"
-# when delta tui asks adds a program here.
-rerun_programs = []
-
 # Renderer features that `renderer_features` offers, to turn on and off while
 # viewing a diff. They are passed to the renderer as DELTA_FEATURES=+<names>,
 # which delta adds to the features your own git config already sets: your

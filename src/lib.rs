@@ -1,8 +1,6 @@
 pub mod app;
 mod bindings;
 mod calling_process;
-pub mod process;
-pub use calling_process::start_finding_writer;
 mod capped_input;
 pub mod cli;
 mod cmd_log;
@@ -158,18 +156,13 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         return Ok(0);
     }
     needs_terminal(io::stdout().is_terminal())?;
-    // Before reading the input: the process on the other end of a pipe exits as
-    // soon as its output fits in the pipe, and cannot be found once it has.
-    // Reading to EOF is always too late — EOF is the writer closing the pipe.
-    // delta starts the search before anything else (`start_finding_writer`).
+    // Before anything slower, and before reading the input: the git process on
+    // the other end of a pipe exits as soon as its output fits in the pipe, and
+    // cannot be found once it has. Reading to EOF is always too late — EOF is
+    // git closing the pipe.
     let paging = pages(args, io::stdin().is_terminal());
-    let writer = paging.then(calling_process::writer).flatten();
-    let (git_argv, writer) = match writer {
-        Some(calling_process::Writer::Git(argv)) => (Some(argv), None),
-        Some(calling_process::Writer::Other(argv)) => (None, Some(argv)),
-        None => (None, None),
-    };
-    log::debug!("Paging the output of {git_argv:?}, or {writer:?}");
+    let git_argv = paging.then(calling_process::paging_for).flatten();
+    log::debug!("Paging the output of {git_argv:?}");
 
     log::debug!("Opening repo");
     let repo: Option<Repository> = match &args.file {
@@ -201,8 +194,7 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
                 config.general.max_input_bytes,
             )
         })
-        .transpose()?
-        .map(|paged| Paged { writer, ..paged });
+        .transpose()?;
 
     let mut app = app::App::create(
         repo.map(Rc::new),
@@ -347,7 +339,6 @@ fn paged(
             || GitCommand::of(argv.to_vec()).is_some()
     }) {
         return Ok(Paged {
-            writer: None,
             text: String::new(),
             truncated: false,
             git_argv,
@@ -357,7 +348,6 @@ fn paged(
 
     let input = Capped::read(input, limit).map_err(Error::ReadPipedInput)?;
     Ok(Paged {
-        writer: None,
         text: input.text,
         truncated: input.truncated,
         git_argv,

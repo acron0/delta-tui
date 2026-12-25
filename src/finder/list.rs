@@ -336,9 +336,6 @@ struct Next {
     /// back to the finder; else once it lists something or is done, with the cursor at the top,
     /// as when what is typed changes.
     returning: bool,
-    /// The command, if this run is to become the list's command only if it lists the files the
-    /// list shown has, as the command found writing rows piped in must (see [`List::adopt`]).
-    adopting: Option<String>,
 }
 
 fn nucleo() -> Nucleo<Item> {
@@ -377,13 +374,13 @@ impl List {
     }
 
     /// The rows of `text`, read as `runs` says, with no command to run again.
-    pub(crate) fn of_text(text: &str, runs: Runs, writer: Option<&str>) -> Self {
+    pub(crate) fn of_text(text: &str, runs: Runs) -> Self {
         let mut list = Self::of_command(None, runs);
-        // Grep rows are drawn by delta, told what wrote them, as a command's are.
+        // Grep rows are drawn by delta, as a command's are, told that grep wrote them.
         if list.runs.items == Items::Grep
             && let Some(grep) = &list.runs.grep
         {
-            let from = writer.unwrap_or("grep");
+            let from = "grep";
             let mut sh = Command::new("sh");
             sh.arg("-c")
                 .arg(format!(
@@ -429,7 +426,6 @@ impl List {
                 nucleo,
                 run,
                 returning: false,
-                adopting: None,
             }
         });
         if self.next.is_none() {
@@ -458,27 +454,7 @@ impl List {
             nucleo,
             run,
             returning: true,
-            adopting: None,
         });
-    }
-
-    /// Run `command`, found writing the rows piped in that the list shows, and make it the
-    /// list's command if, once done, it lists every file the first of them lead to: else it did
-    /// not write them, as when it read what was piped to it, and the list stays as it is.
-    pub(crate) fn adopt(&mut self, command: String) {
-        let nucleo = nucleo();
-        let run = start(&command, &self.runs, &nucleo);
-        self.next = Some(Next {
-            nucleo,
-            run,
-            returning: true,
-            adopting: Some(command),
-        });
-    }
-
-    /// The command the list runs, if it is not rows piped in.
-    pub(crate) fn command(&self) -> Option<&str> {
-        self.command.as_deref()
     }
 
     /// Whether a run is still adding items, or nucleo still matching them.
@@ -500,33 +476,12 @@ impl List {
                 !next.returning && next.nucleo.snapshot().item_count() > 0
             }
         });
-        if due && let Some(next) = self.next.as_mut().filter(|next| next.adopting.is_some()) {
-            // All it lists, to compare with what is shown.
-            while next.nucleo.tick(TICK_MS).running {}
-            let listed: std::collections::HashSet<&str> = {
-                let snapshot = next.nucleo.snapshot();
-                (0..snapshot.item_count())
-                    .filter_map(|i| snapshot.get_item(i).map(|item| item.data.path()))
-                    .collect()
-            };
-            let snapshot = self.nucleo.snapshot();
-            let wrote = (0..snapshot.item_count().min(GREP_ROWS as u32))
-                .filter_map(|i| snapshot.get_item(i))
-                .all(|item| listed.contains(item.data.path()));
-            if !wrote {
-                self.next = None;
-            }
-        }
         if due && let Some(next) = self.next.take() {
             let Next {
                 nucleo,
                 run,
                 returning,
-                adopting,
             } = next;
-            if adopting.is_some() {
-                self.command = adopting;
-            }
             self.failure = None;
             if returning && let Some(selected) = self.selected_item().map(Item::key) {
                 self.returning_to = Some((selected, self.cursor));

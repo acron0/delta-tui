@@ -125,10 +125,6 @@ pub struct GeneralConfig {
     /// `'`, rather than fuzzily, as `fzf --exact` does.
     #[serde(default)]
     pub finder_exact: bool,
-    /// Programs, besides those delta tui knows only read, whose command found writing the rows
-    /// piped to delta tui it runs again without asking.
-    #[serde(default)]
-    pub rerun_programs: Vec<String>,
     #[serde(default)]
     pub diff_renderer: DiffRendererConfig,
     /// How gitu runs difftastic, while the delta feature named difftastic is enabled.

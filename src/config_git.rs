@@ -58,10 +58,6 @@ pub(crate) const APPS: &str = "general.apps";
 /// The setting a feature key is in git config.
 pub(crate) const FEATURE_KEY: &str = "feature-key";
 
-/// The setting of the programs whose commands delta tui runs again without asking, in git
-/// config.
-pub(crate) const RERUN_PROGRAMS: &str = "rerun-programs";
-
 /// The setting the theme is in git config.
 pub(crate) const THEME: &str = "diff-renderer-theme";
 

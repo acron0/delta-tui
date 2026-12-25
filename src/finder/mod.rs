@@ -36,7 +36,6 @@ pub(crate) mod app;
 pub(crate) mod list;
 pub(crate) mod palette;
 mod replace;
-pub(crate) mod rerun;
 pub(crate) mod tree;
 
 use app::{Action, Argument, Target};
@@ -64,14 +63,12 @@ const LIST_SHARE: u16 = 30;
 const LIST_MIN_ROWS: u16 = 3;
 
 pub(crate) struct Finder {
-    /// Whether the items are rows piped in, with no command to run again.
+    /// Whether the items are given as text, rows piped in or a provider's list, with no command
+    /// to run again.
     pub(crate) piped: bool,
-    /// Where rows piped to delta tui came from, as the input row shows it in place of a command:
-    /// `<unknown>`, or the command found writing them in angle brackets, as it is not run.
-    pub(crate) piped_from: Option<String>,
-    /// The command found writing the rows piped in, which delta tui does not know only reads,
-    /// while it asks whether to run it again (see [`rerun`]).
-    pub(crate) asking: Option<Vec<String>>,
+    /// Whether the items are rows piped to delta tui, which the input row shows as `<stdin>` in
+    /// place of a command.
+    pub(crate) stdin: bool,
     /// The app this finder is.
     pub(crate) app: app::App,
     /// What is done with the item chosen, for a finder opened to choose one.
@@ -226,7 +223,6 @@ impl Finder {
         dir: String,
         grep: Option<list::Grep>,
         piped: Option<&str>,
-        writer: Option<&str>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let runs = list::Runs {
@@ -236,7 +232,7 @@ impl Finder {
             grep,
         };
         let (command, list) = match piped {
-            Some(text) => (String::new(), List::of_text(text, runs, writer)),
+            Some(text) => (String::new(), List::of_text(text, runs)),
             None => (
                 app.source.clone(),
                 List::of_command(filled_in(&app.source, ""), runs),
@@ -246,8 +242,7 @@ impl Finder {
             chooser: None,
             selected_background: None,
             piped: piped.is_some(),
-            piped_from: None,
-            asking: None,
+            stdin: false,
             input: TextInput::default(),
             row: row_at_query(&command, ""),
             command,
@@ -869,12 +864,8 @@ pub(crate) enum Given {
     /// A command, as typed on the command line, run in `dir`, a directory within the project's
     /// root ending in `/`, or empty for the root.
     Command { command: String, dir: String },
-    /// Text piped to delta tui, its paths from `dir`, by the command `writer` if one was found.
-    Rows {
-        text: String,
-        dir: String,
-        writer: Option<Vec<String>>,
-    },
+    /// Text piped to delta tui, its paths from `dir`.
+    Rows { text: String, dir: String },
 }
 
 /// A screen of the finder app `name` in a terminal of `size`, its source run in the project's
@@ -942,39 +933,10 @@ pub(crate) fn finder_screen(
         Some(Given::Command { dir, .. } | Given::Rows { dir, .. }) => dir.clone(),
         None => String::new(),
     };
-    let writer = match &given {
-        Some(Given::Rows {
-            writer: Some(argv), ..
-        }) => Some(shell_words::join(argv)),
-        _ => None,
-    };
-    let mut finder = Finder::new(definition, root, dir, grep, piped, writer.as_deref());
+    let mut finder = Finder::new(definition, root, dir, grep, piped);
     finder.selected_background = selected_background(app);
     finder.list.exact = app.state.config.general.finder_exact;
-    if let Some(Given::Rows { writer, .. }) = &given {
-        finder.piped_from = Some(match writer {
-            Some(argv) => format!("<{}>", shell_words::join(argv)),
-            None => "<unknown>".to_owned(),
-        });
-        if let Some(argv) = writer {
-            let allowed = |program: &str| {
-                app.state
-                    .config
-                    .general
-                    .rerun_programs
-                    .iter()
-                    .any(|allowed| allowed == program)
-            };
-            match rerun::reads_only(argv) {
-                Some(true) => finder.list.adopt(shell_words::join(argv)),
-                Some(false) => {}
-                None if rerun::program(argv).is_some_and(allowed) => {
-                    finder.list.adopt(shell_words::join(argv));
-                }
-                None => finder.asking = Some(argv.clone()),
-            }
-        }
-    }
+    finder.stdin = matches!(given, Some(Given::Rows { .. }));
     screen.finder = Some(Box::new(finder));
     Ok(screen)
 }
@@ -1132,16 +1094,6 @@ pub(crate) fn update(app: &mut App, term: &Term, settled: bool) -> Res<()> {
         finder.run_if_due();
     }
     finder.list.tick();
-    // The command found writing the rows piped in, found to have written them: the finder's
-    // command from now on.
-    if finder.piped
-        && let Some(command) = finder.list.command()
-    {
-        finder.command = command.to_owned();
-        finder.row = row_at_query(&finder.command, &finder.query);
-        finder.piped = false;
-        finder.piped_from = None;
-    }
     if finder.in_tree && finder.tree_of != finder.list.version() {
         finder.refresh_tree();
     }
@@ -1278,29 +1230,6 @@ fn edit_command(
 pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<()> {
     if key.kind != KeyEventKind::Press {
         return Ok(());
-    }
-    // Whether to run again the command found writing the rows piped in: y, always (a), or no;
-    // any other key is no, and does what it does.
-    if let Some(argv) = finder_mut(app).unwrap().asking.take()
-        && key.modifiers == KeyModifiers::NONE
-    {
-        let command = shell_words::join(&argv);
-        match key.code {
-            KeyCode::Char('y') => {
-                finder_mut(app).unwrap().list.adopt(command);
-                return Ok(());
-            }
-            KeyCode::Char('a') => {
-                let root = app.state.workspace_root()?;
-                if let Some(program) = rerun::program(&argv) {
-                    crate::config_edit::add_rerun_program(&root, program)?;
-                }
-                finder_mut(app).unwrap().list.adopt(command);
-                return Ok(());
-            }
-            KeyCode::Char('n') => return Ok(()),
-            _ => {}
-        }
     }
     let combo = vec![(key.modifiers, key.code)];
     let comes_out = app
@@ -1471,7 +1400,6 @@ pub(crate) fn choose(
         String::new(),
         None,
         Some(&rows.join("\n")),
-        None,
     );
     finder.chooser = Some(Chooser { chosen, typed });
     finder.selected_background = selected_background(app);

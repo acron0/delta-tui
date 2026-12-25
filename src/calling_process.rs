@@ -15,6 +15,7 @@ use crate::git::{BlameCommand, DEFAULT_PREFIXES};
 use std::iter;
 use std::path::Path;
 use std::process::Command;
+use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 /// The subcommands whose output gitu structures.
 const SUBCOMMANDS: [&str; 3] = ["diff", "show", "log"];
@@ -39,6 +40,10 @@ const VALUED: [&str; 6] = [
 /// How many aliases deep to look for the command an alias stands for. git
 /// itself stops only at a loop.
 const ALIAS_DEPTH: usize = 16;
+
+/// How far above gitu to look for the git process: git may spawn its pager
+/// through a shell, and that shell through another.
+const ANCESTORS: usize = 3;
 
 /// The diffstat a command asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -539,91 +544,82 @@ fn without_format<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     .collect()
 }
 
-/// The process writing what gitu pages, found as delta finds its calling
-/// process ([`crate::process`]): a git command gitu can run again, above gitu,
-/// where git puts its pager, or beside it, where a shell pipeline puts it; or a
-/// command writing what can be listed, such as rg or fd. Failing those, the
-/// process numbered just below gitu, if the same process started both, as a
-/// shell does a pipeline's commands, is taken for the writer, unrecognized.
-fn paging_for() -> Option<Writer> {
-    use crate::process::{ProcActions, ProcInfo, ProcessInterface, calling_process_cmdline};
-    calling_process_cmdline(ProcInfo::new(), written_by).or_else(|| {
-        let mut info = ProcInfo::new();
-        let me = info.my_pid();
-        let parent = ProcActions::pid(info.parent_process(me)?);
-        let sibling = info.naive_sibling_process(me)?;
-        (ProcActions::parent(sibling) == Some(parent))
-            .then(|| Writer::Other(ProcActions::cmd(sibling)))
-    })
-}
+/// The argv of the git command gitu is paging the output of, looked for in the
+/// two places it can be: above gitu, which is where git puts its pager, and
+/// beside it, which is where a shell pipeline puts it.
+///
+/// As delta finds its calling process: each ancestor is read on its own, and
+/// for a sibling the process numbered just below gitu is tried first, since a
+/// shell starting a pipeline usually numbers its commands in order. Reading
+/// every process on the machine, which takes most of the time, is the last
+/// resort.
+pub(crate) fn paging_for() -> Option<Vec<String>> {
+    let mut system = System::new();
+    let me = Pid::from_u32(std::process::id());
 
-/// Whether the process whose command line is `args` writes what gitu pages, as
-/// a git command gitu can run again, or a command known to write what can be
-/// listed. Another git command stops the search, as it does delta's.
-fn written_by(args: &[String]) -> crate::process::ProcessArgs<Writer> {
-    use crate::process::ProcessArgs;
-    if let Some(argv) = pageable_git(args.to_vec()) {
-        return ProcessArgs::Args(Writer::Git(argv));
-    }
-    let program = args
-        .first()
-        .and_then(|program| Path::new(program).file_stem())
-        .map(|stem| stem.to_string_lossy().to_lowercase());
-    match program.as_deref() {
-        Some("rg" | "grep" | "ag" | "ack" | "sift" | "fd" | "find") => {
-            ProcessArgs::Args(Writer::Other(args.to_vec()))
+    let mut descendant = me;
+    refresh(&mut system, &[me]);
+    for _ in 0..ANCESTORS {
+        let Some(ancestor) = system.process(descendant).and_then(Process::parent) else {
+            break;
+        };
+        refresh(&mut system, &[ancestor]);
+        if let Some(argv) = git_argv(&system, ancestor) {
+            return Some(argv);
         }
-        Some("git") if args.iter().any(|arg| arg == "ls-files") => {
-            ProcessArgs::Args(Writer::Other(args.to_vec()))
-        }
-        Some("git") => ProcessArgs::ArgError,
-        _ => ProcessArgs::OtherProcess,
+        descendant = ancestor;
     }
-}
 
-/// The search for the process writing what delta tui pages, started by
-/// [`start_finding_writer`].
-static FINDING: std::sync::Mutex<Option<std::thread::JoinHandle<Option<Writer>>>> =
-    std::sync::Mutex::new(None);
+    // `git diff | gitu`: the shell created both, so git is the sibling
+    // of gitu rather than its ancestor.
+    let shell = system.process(me)?.parent()?;
+    let is_sibling = |system: &System, pid: Pid| {
+        pid != me && system.process(pid).and_then(Process::parent) == Some(shell)
+    };
 
-/// Start looking for the process writing to delta tui's input, on another thread, if its input
-/// is not a terminal. A writer such as `fd` exits as soon as its output fits in the pipe, and
-/// cannot be found once it has, so the sooner this starts the likelier it is found: delta calls
-/// it before anything else, as delta itself starts looking for its calling process.
-pub fn start_finding_writer() {
-    use std::io::IsTerminal;
-    if std::io::stdin().is_terminal() {
-        return;
+    let previous = Pid::from_u32(std::process::id().checked_sub(1)?);
+    refresh(&mut system, &[previous]);
+    if is_sibling(&system, previous)
+        && let Some(argv) = git_argv(&system, previous)
+    {
+        return Some(argv);
     }
-    let handle = std::thread::Builder::new()
-        .name("find_writer".into())
-        .spawn(paging_for)
-        .ok();
-    *FINDING.lock().unwrap() = handle;
+
+    // Two of them and there is no telling which produced the input.
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, command_lines());
+    let mut siblings = system
+        .processes()
+        .keys()
+        .filter(|&&pid| is_sibling(&system, pid))
+        .filter_map(|&pid| git_argv(&system, pid));
+
+    siblings.next().filter(|_| siblings.next().is_none())
 }
 
-/// The process writing what delta tui pages: what [`start_finding_writer`] found, or, if it was
-/// not started, what is found now.
-pub(crate) fn writer() -> Option<Writer> {
-    match FINDING.lock().unwrap().take() {
-        Some(handle) => handle.join().ok().flatten(),
-        None => paging_for(),
-    }
+fn refresh(system: &mut System, pids: &[Pid]) {
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(pids), true, command_lines());
 }
 
-/// The process found writing what gitu pages.
-pub(crate) enum Writer {
-    /// A git command gitu can run again, or answer with a screen of its own.
-    Git(Vec<String>),
-    /// Any other command, by its command line.
-    Other(Vec<String>),
+fn command_lines() -> ProcessRefreshKind {
+    ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always)
 }
 
-/// `argv`, if it is a git command gitu can put again, or a plain `git
-/// status`, which gitu answers with its status screen.
+/// The argv of `pid`, if it is a command [`pageable_git`] accepts.
+fn git_argv(system: &System, pid: Pid) -> Option<Vec<String>> {
+    let argv: Vec<String> = system
+        .process(pid)?
+        .cmd()
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    pageable_git(argv)
+}
+
+/// `argv`, if it is a git command gitu can run again, `git grep` (which opens search), or a
+/// plain `git status`, which gitu answers with its status screen.
 fn pageable_git(argv: Vec<String>) -> Option<Vec<String>> {
     let argv = expanded(argv);
-    if is_status(&argv) || blame(&argv, String::new()).is_some() {
+    if is_status(&argv) || blame(&argv, String::new()).is_some() || grep(&argv, "").is_some() {
         return Some(argv);
     }
     GitCommand::of(argv).map(|git| git.argv)
@@ -696,7 +692,7 @@ fn expanded(argv: Vec<String>) -> Vec<String> {
 
 /// Where the subcommand of a git invocation is: the first word that is not one
 /// of git's own options or an option's value.
-pub(crate) fn subcommand_at(argv: &[String]) -> Option<usize> {
+fn subcommand_at(argv: &[String]) -> Option<usize> {
     let program = Path::new(argv.first()?).file_stem()?.to_str()?;
     if !program.eq_ignore_ascii_case("git") {
         return None;
@@ -744,6 +740,14 @@ mod tests {
             .chain(command.get_args())
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
+    }
+
+    /// A `git grep` delta tui pages is a git command it can run again, so that it opens search
+    /// with that command.
+    #[test]
+    fn git_grep_is_a_command_delta_tui_can_run_again() {
+        let argv: Vec<String> = ["git", "grep", "-n", "zzneedle"].map(str::to_owned).into();
+        assert_eq!(pageable_git(argv.clone()), Some(argv));
     }
 
     /// The command gitu runs, less the options forcing `a/` and `b/` prefixes.

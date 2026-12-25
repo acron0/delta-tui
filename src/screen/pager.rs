@@ -29,9 +29,6 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 pub struct Paged {
     pub text: String,
     pub git_argv: Option<Vec<String>>,
-    /// The command line of the one process found writing the input, if it is not git: `rg foo`
-    /// in `rg foo | delta tui`.
-    pub writer: Option<Vec<String>>,
     /// Where git ran the command, relative to the repository's root (see
     /// [`GitCommand::prefix`]).
     pub prefix: String,
@@ -374,7 +371,6 @@ pub(crate) fn live_in(
         None,
         params,
         Paged {
-            writer: None,
             text: String::new(),
             git_argv: Some(git_argv),
             prefix,
@@ -1096,7 +1092,6 @@ mod tests {
     /// Input as it arrives when the limit did not stop it.
     fn paged(text: &str, git_argv: Option<Vec<String>>) -> Paged {
         Paged {
-            writer: None,
             text: text.to_owned(),
             git_argv,
             prefix: String::new(),

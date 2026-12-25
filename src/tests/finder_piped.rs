@@ -37,36 +37,20 @@ fn input_row(ctx: &TestContext) -> String {
     ctx.finder().input.trim().to_owned()
 }
 
-/// Rows piped in from a process delta tui did not find show `<unknown>` where the pipeline's
-/// command goes, as there is no command to run again.
+/// Rows piped in show `<stdin>` where the pipeline's command goes, as there is no command to run
+/// again.
 #[test]
-fn rows_from_a_process_not_found_come_from_unknown() {
+fn rows_piped_in_show_stdin_in_place_of_a_command() {
     let mut ctx = setup_clone!();
     files(&ctx);
 
     for rows in ["zz-a.txt\nsub/zz-b.txt\n", "zz-a.txt:1:a contents\n"] {
-        let mut app = ctx.init_app_with_patch_written_by(rows.to_owned(), None);
+        let mut app = ctx.init_app_with_patch(rows.to_owned());
         ctx.wait_for_finder(&mut app, |finder| finder.matched() > 0);
-        assert_eq!(input_row(&ctx), "<unknown> | Δ █", "{rows}");
+        assert_eq!(input_row(&ctx), "<stdin> | Δ █", "{rows}");
         ctx.update(&mut app, keys("zz"));
-        assert_eq!(input_row(&ctx), "<unknown> | Δ zz█", "{rows}");
+        assert_eq!(input_row(&ctx), "<stdin> | Δ zz█", "{rows}");
     }
-}
-
-/// Rows piped in from a process found that delta tui does not run again show its command in
-/// angle brackets, as it is not run.
-#[test]
-fn rows_from_a_process_not_run_again_show_its_command_in_angle_brackets() {
-    let mut ctx = setup_clone!();
-    files(&ctx);
-
-    let mut app =
-        ctx.init_app_with_patch_written_by("zz-a.txt\n".to_owned(), Some(&["sort", "-u"]));
-
-    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    // Not to run it again.
-    ctx.update(&mut app, keys("n"));
-    assert_eq!(input_row(&ctx), "<sort -u> | Δ █");
 }
 
 /// A finder over rows piped in is a screen to use, not text paged: it is not taken for empty,
@@ -76,7 +60,7 @@ fn rows_from_a_process_not_run_again_show_its_command_in_angle_brackets() {
 fn a_finder_over_rows_piped_in_stays_open() {
     let mut ctx = setup_clone!();
     files(&ctx);
-    let mut app = ctx.init_app_with_patch_written_by("zz-a.txt\n".to_owned(), None);
+    let mut app = ctx.init_app_with_patch("zz-a.txt\n".to_owned());
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
 
     assert!(!app.is_empty().unwrap());
@@ -141,174 +125,6 @@ fn a_command_given_can_be_shown_as_a_tree_of_its_rows_files() {
     );
 }
 
-/// Update until the finder's list has no run going.
-fn wait_for_runs(ctx: &mut TestContext, app: &mut crate::app::App) {
-    ctx.wait_for_state(app, |_, app| {
-        app.state
-            .screens
-            .last()
-            .and_then(|screen| screen.finder.as_ref())
-            .is_some_and(|finder| !finder.list.is_busy())
-    });
-}
-
-/// `zz-a.txt` and `sub/zz-b.txt` as find lists them.
-const FOUND: &str = "./zz-a.txt\n./sub/zz-b.txt\n";
-
-/// A command found writing the rows piped in, which delta tui knows only reads, is run again,
-/// and once its rows are found to be those piped in, it is the finder's command: shown, edited
-/// and run again as any finder's is.
-#[test]
-fn a_command_known_to_only_read_found_writing_the_rows_is_run_again() {
-    let mut ctx = setup_clone!();
-    files(&ctx);
-
-    let mut app = ctx.init_app_with_patch_written_by(
-        FOUND.to_owned(),
-        Some(&["find", ".", "-name", "zz-*.txt"]),
-    );
-
-    let finder = ctx.wait_for_finder(&mut app, |finder| !finder.state().command.is_empty());
-    assert_eq!(finder.state().command, "find . -name 'zz-*.txt'");
-    assert_eq!(input_row(&ctx), "find . -name 'zz-*.txt' | Δ █");
-    assert_eq!(ctx.finder().matched(), 2);
-}
-
-/// A command found whose rows are not those piped in, as when it read what was piped to it, is
-/// not taken for their command.
-#[test]
-fn a_command_found_whose_rows_are_not_those_piped_in_is_not_their_command() {
-    let mut ctx = setup_clone!();
-    files(&ctx);
-
-    let mut app = ctx.init_app_with_patch_written_by(
-        FOUND.to_owned(),
-        Some(&["find", ".", "-name", "zz-a.txt"]),
-    );
-    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
-    wait_for_runs(&mut ctx, &mut app);
-
-    assert_eq!(input_row(&ctx), "<find . -name zz-a.txt> | Δ █");
-    assert_eq!(ctx.finder().matched(), 2);
-}
-
-/// A known program with an option that writes is not run again.
-#[test]
-fn a_command_found_with_an_option_that_writes_is_not_run_again() {
-    let mut ctx = setup_clone!();
-    files(&ctx);
-
-    let mut app = ctx.init_app_with_patch_written_by(
-        "./zz-a.txt\n".to_owned(),
-        Some(&["find", ".", "-name", "zz-a.txt", "-delete"]),
-    );
-    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    wait_for_runs(&mut ctx, &mut app);
-
-    assert!(ctx.dir.join("zz-a.txt").exists());
-    assert_eq!(input_row(&ctx), "<find . -name zz-a.txt -delete> | Δ █");
-}
-
-/// `list.txt`, listing the files, for a command delta tui does not know to cat.
-fn listed(ctx: &TestContext) {
-    fs::write(ctx.dir.join("list.txt"), "zz-a.txt\nsub/zz-b.txt\n").unwrap();
-}
-
-/// delta tui asks before running again a command it does not know only reads; y runs it.
-#[test]
-fn a_command_not_known_to_only_read_is_run_again_if_the_user_says_so() {
-    let mut ctx = setup_clone!();
-    files(&ctx);
-    listed(&ctx);
-    let mut app = ctx.init_app_with_patch_written_by(
-        "zz-a.txt\nsub/zz-b.txt\n".to_owned(),
-        Some(&["cat", "list.txt"]),
-    );
-    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
-    assert_eq!(
-        input_row(&ctx),
-        "OK to rerun command on change? `cat list.txt` [y/n/a: always run cat]"
-    );
-
-    ctx.update(&mut app, keys("y"));
-
-    let finder = ctx.wait_for_finder(&mut app, |finder| !finder.state().command.is_empty());
-    assert_eq!(finder.state().command, "cat list.txt");
-}
-
-/// n, or any other key, leaves the rows as they were piped in; any other key also does what it
-/// does.
-#[test]
-fn a_command_not_known_to_only_read_is_not_run_again_unless_the_user_says_so() {
-    let mut ctx = setup_clone!();
-    files(&ctx);
-    listed(&ctx);
-    for (answer, typed) in [("n", ""), ("b", "b")] {
-        let mut app = ctx.init_app_with_patch_written_by(
-            "zz-a.txt\nsub/zz-b.txt\n".to_owned(),
-            Some(&["cat", "list.txt"]),
-        );
-        ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
-
-        ctx.update(&mut app, keys(answer));
-        wait_for_runs(&mut ctx, &mut app);
-
-        assert_eq!(ctx.finder().state().command, "", "{answer}");
-        assert_eq!(
-            input_row(&ctx),
-            format!("<cat list.txt> | Δ {typed}█"),
-            "{answer}"
-        );
-    }
-}
-
-/// a runs the command again, and adds its program to `rerun-programs` in git config, so that
-/// delta tui does not ask again.
-#[test]
-fn always_adds_the_program_to_those_run_again_without_asking() {
-    let mut ctx = setup_clone!();
-    files(&ctx);
-    listed(&ctx);
-    // A [delta] section in the repository's config, where the setting is added.
-    run(
-        &ctx.dir,
-        &["git", "config", "delta.finder-pipeline", "true"],
-    );
-    let mut app = ctx.init_app_with_patch_written_by(
-        "zz-a.txt\nsub/zz-b.txt\n".to_owned(),
-        Some(&["cat", "list.txt"]),
-    );
-    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
-
-    ctx.update(&mut app, keys("a"));
-
-    ctx.wait_for_finder(&mut app, |finder| finder.state().command == "cat list.txt");
-    let set = std::process::Command::new("git")
-        .args(["config", "--get-all", "delta.rerun-programs"])
-        .current_dir(&ctx.dir)
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&set.stdout), "cat\n");
-}
-
-/// A program in `rerun-programs` is run again without asking.
-#[test]
-fn a_program_in_rerun_programs_is_run_again_without_asking() {
-    let mut ctx = setup_clone!();
-    files(&ctx);
-    listed(&ctx);
-    ctx.config().general.rerun_programs = vec!["cat".to_owned()];
-
-    let mut app = ctx.init_app_with_patch_written_by(
-        "zz-a.txt\nsub/zz-b.txt\n".to_owned(),
-        Some(&["cat", "list.txt"]),
-    );
-
-    let finder = ctx.wait_for_finder(&mut app, |finder| !finder.state().command.is_empty());
-    assert_eq!(finder.state().command, "cat list.txt");
-}
-
-/// Paths piped in from a directory are paths from that directory.
 #[test]
 fn paths_piped_in_in_a_directory_go_to_files_there() {
     let mut ctx = setup_clone!();

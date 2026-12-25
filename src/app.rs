@@ -288,7 +288,6 @@ impl App {
                     crate::finder::Given::Rows {
                         text: paged.text.clone(),
                         dir: dir.clone(),
-                        writer: paged.writer.clone(),
                     },
                 ))
             }
@@ -302,7 +301,6 @@ impl App {
                     crate::finder::Given::Rows {
                         text: paged.text.clone(),
                         dir: dir.clone(),
-                        writer: paged.writer.clone(),
                     },
                 ))
             }

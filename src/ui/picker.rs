@@ -355,22 +355,7 @@ fn layout_finder_input<'a>(
         layout_span(layout, (" ".into(), Style::new()));
         return;
     }
-    if let Some(argv) = &finder.asking {
-        let program = crate::finder::rerun::program(argv).unwrap_or_default();
-        let question = format!(
-            " OK to rerun command on change? `{}` [y/n/a: always run {program}]",
-            shell_words::join(argv)
-        );
-        layout_span(
-            layout,
-            (
-                fit(&question, width).into_owned().into(),
-                (&config.style.picker.prompt).into(),
-            ),
-        );
-        return;
-    }
-    if config.general.finder_pipeline && (!finder.piped || finder.piped_from.is_some()) {
+    if config.general.finder_pipeline && (!finder.piped || finder.stdin) {
         return layout_finder_pipeline(layout, finder, dim, width);
     }
     let margin = [(" ".to_owned(), Style::new())];
@@ -397,7 +382,7 @@ fn layout_gutter(layout: &mut UiTree<'_>, selected: Option<Style>, bar: bool, co
 }
 
 /// A finder's row of what is typed as a shell pipeline, with `finder-pipeline`: its command,
-/// the query filled in, or where rows piped in came from, piped to delta tui's own filter,
+/// the query filled in, or `<stdin>` for rows piped in, piped to delta tui's own filter,
 /// `<command> | Δ <filter>`, the text the input mode edits in its place and the rest `dim`, an
 /// empty query or filter shown as `''`.
 fn layout_finder_pipeline<'a>(
@@ -414,10 +399,9 @@ fn layout_finder_pipeline<'a>(
         let filter_trail = filter(&shell_words::quote(&finder.input.value));
         return layout_command(layout, &margin, finder, dim, (&filter_trail, dim), width);
     }
-    // Rows piped in have where they came from in place of a command.
-    let command = match &finder.piped_from {
-        Some(from) => from.clone(),
-        None => crate::finder::command_row(&finder.command, &finder.query).0,
+    let command = match finder.stdin {
+        true => "<stdin>".to_owned(),
+        false => crate::finder::command_row(&finder.command, &finder.query).0,
     };
     // A lead too long to leave room for what is typed is cut at its start.
     let lead = command + &filter("");
