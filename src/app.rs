@@ -246,10 +246,9 @@ impl App {
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir));
-        let is_search = args.search_command().is_some() || args.app.is_some();
         // Outside a repository, a search command or a finder app runs where it was given.
         let workspace_root = match workspace_root {
-            None if is_search => started_in.clone(),
+            None if args.opens_finder() => started_in.clone(),
             root => root,
         };
         let dir = match (&started_in, &workspace_root) {
@@ -264,8 +263,8 @@ impl App {
             }
             _ => String::new(),
         };
-        // The finder app to open over what is given, and what is given.
-        let search = match &piped {
+        // The finder app to open, and what it lists in place of its source, if anything.
+        let given = match &piped {
             // `git grep` with gitu as its pager, which knows where git ran.
             Some(paged) if let Some(git_argv) = &paged.git_argv => {
                 crate::calling_process::grep(git_argv, &paged.prefix).map(|command| {
@@ -306,9 +305,13 @@ impl App {
                     )
                 }),
         };
+        let finder = match given {
+            Some((name, given)) => Some((name, Some(given))),
+            None => args.app.as_deref().map(|name| (name, None)),
+        };
         let screens = match args.command {
-            // A search command or a finder app: the finder is put on once the app is made.
-            _ if search.is_some() || args.app.is_some() => vec![],
+            // A finder: put on once the app is made.
+            _ if finder.is_some() => vec![],
             // `git status` with gitu as its pager: the status screen, not git's text.
             _ if let Some(paged) = &piped
                 && let Some(git_argv) = &paged.git_argv
@@ -453,13 +456,9 @@ impl App {
             },
         };
 
-        if let Some((name, given)) = search {
-            let screen = crate::finder::finder_screen(&app, size, name, Some(given))
-                .map_err(Error::Finder)?;
-            app.state.screens.push(screen);
-        } else if let Some(name) = &args.app {
+        if let Some((name, given)) = finder {
             let screen =
-                crate::finder::finder_screen(&app, size, name, None).map_err(Error::Finder)?;
+                crate::finder::finder_screen(&app, size, name, given).map_err(Error::Finder)?;
             app.state.screens.push(screen);
         }
 

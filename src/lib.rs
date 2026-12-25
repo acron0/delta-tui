@@ -244,17 +244,13 @@ pub(crate) fn needs_terminal(stdout_is_terminal: bool) -> Res<()> {
 /// Whether gitu browses a patch on stdin, as git's pager, rather than opening
 /// the status view or a subcommand's screen.
 pub(crate) fn pages(args: &cli::Args, stdin_is_terminal: bool) -> bool {
-    args.command.is_none()
-        && args.file.is_none()
-        && args.search.is_empty()
-        && args.app.is_none()
-        && !stdin_is_terminal
+    args.command.is_none() && args.file.is_none() && !args.opens_finder() && !stdin_is_terminal
 }
 
 /// Whether delta tui, started with `args`, needs a git repository: all but a search command, a
 /// finder app and what is piped to it do.
 pub(crate) fn needs_repository(args: &cli::Args, paging: bool) -> bool {
-    !paging && args.search_command().is_none() && args.app.is_none()
+    !paging && !args.opens_finder()
 }
 
 /// Discover the git repository containing `file`, falling back to the current directory.

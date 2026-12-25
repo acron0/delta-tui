@@ -24,12 +24,7 @@ pub(crate) fn open(app: &mut App, term: &mut Term) -> Res<()> {
             picker::PickerItem::new(format!("{keys}{pad}{what}"), picker::PickerData::Item(keys))
         })
         .collect();
-    super::choose(
-        app,
-        term,
-        picker::PickerState::new("Keys", items, false),
-        Rc::new(press),
-    )
+    super::choose(app, term, "Keys", items, false, Rc::new(press))
 }
 
 /// Press `keys`, as config writes them, a space between the keys of a sequence.

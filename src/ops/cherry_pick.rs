@@ -4,10 +4,8 @@ use std::{process::Command, rc::Rc};
 use crate::{
     Res,
     app::{App, State},
-    git,
     item_data::ItemData,
     menu::arg::Arg,
-    picker::{PickerParams, PickerState},
     term::Term,
 };
 
@@ -60,17 +58,12 @@ impl OpTrait for CherryPick {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             // The menu has closed by the time one is chosen.
             let args = app.state.pending_menu.as_ref().unwrap().args();
-            let picker = PickerState::with_refs(PickerParams {
-                prompt: "Cherry-pick".into(),
-                refs: &git::branches_tags(&*app.state.repo()?)?,
-                exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                default: rev.clone().or_else(|| selected_rev(app)),
-                allow_custom_input: true,
-            });
-            crate::finder::choose(
+            let default = rev.clone().or_else(|| selected_rev(app));
+            super::choose_rev(
                 app,
                 term,
-                picker,
+                "Cherry-pick",
+                default,
                 Rc::new(move |app, term, rev| cherry_pick(app, term, &rev, &args)),
             )
         }))

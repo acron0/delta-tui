@@ -87,7 +87,7 @@ pub(crate) fn layout_finder_list<'a>(
     rows: usize,
 ) {
     let list = &finder.list;
-    let tree = finder.tree.as_ref().filter(|_| finder.in_tree);
+    let tree = finder.tree.as_ref();
     // The input row between two lines, apart from the preview above and the list below.
     repeat_chars(layout, width, DASHES, Style::from(&config.style.separator));
     layout.row(opts(), |layout| match finder_input_row(finder, config) {
@@ -211,7 +211,7 @@ impl InputRow {
 /// typed, none.
 fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<InputRow> {
     use crate::finder::Mode;
-    if finder.in_tree {
+    if finder.tree.is_some() {
         return None;
     }
     let dim: Style = (&config.style.picker.info).into();
@@ -226,7 +226,7 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
                     .iter()
                     .any(|slot| at + 1 == slot.start || at == slot.end)
             };
-            row.typed(&finder.row, Style::new());
+            row.typed(&finder.row(), Style::new());
             let text = row.text.clone();
             for (at, (_, style)) in row.chars[text].iter_mut().enumerate() {
                 if quote(at) {

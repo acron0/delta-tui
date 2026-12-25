@@ -10,6 +10,24 @@ use crate::{
 };
 use std::{fmt::Display, rc::Rc};
 
+/// Open a finder asking `prompt` for a revision: one of the repository's branches and tags,
+/// `default` first and the checked-out branch left out, or one typed; `chosen` is done with it.
+pub(crate) fn choose_rev(
+    app: &mut App,
+    term: &mut Term,
+    prompt: &str,
+    default: Option<Rev>,
+    chosen: crate::finder::Chosen,
+) -> Res<()> {
+    let repo = app.state.repo()?;
+    let items = crate::picker::ref_items(
+        &crate::git::branches_tags(&repo)?,
+        crate::git::head_ref(&repo)?.as_ref(),
+        default.as_ref(),
+    );
+    crate::finder::choose(app, term, prompt, items, true, chosen)
+}
+
 pub(crate) mod apply;
 pub(crate) mod blame;
 pub(crate) mod branch;

@@ -132,21 +132,64 @@ impl Grid {
     }
 }
 
-pub(crate) struct PickerParams<'a> {
-    pub(crate) prompt: Cow<'static, str>,
-    pub(crate) refs: &'a [Ref],
-    pub(crate) exclude_ref: Option<Ref>,
-    pub(crate) default: Option<Rev>,
-    pub(crate) allow_custom_input: bool,
+/// The local branches among `refs` by shorthand name, `default` first, without `exclude`.
+pub(crate) fn branch_items(
+    refs: &[Ref],
+    exclude: Option<&Ref>,
+    default: Option<&Rev>,
+) -> Vec<PickerItem> {
+    let default_name = default.map(|r| r.shorthand().to_string());
+    let exclude_name = exclude.map(|r| r.shorthand().to_string());
+    default_name
+        .iter()
+        .map(|name| PickerItem::new(name.clone(), PickerData::Item(name.clone())))
+        .chain(
+            refs.iter()
+                .filter(|r| matches!(r, Ref::Head(_)))
+                .filter(|r| exclude_name.as_deref().is_none_or(|e| e != r.shorthand()))
+                .filter(|r| default_name.as_deref().is_none_or(|d| d != r.shorthand()))
+                .map(|r| {
+                    let name = r.shorthand().to_string();
+                    PickerItem::new(name.clone(), PickerData::Item(name))
+                }),
+        )
+        .collect()
+}
+
+/// `refs`, tags shown with `tag: `, `default` first, without `exclude`.
+pub(crate) fn ref_items(
+    refs: &[Ref],
+    exclude: Option<&Ref>,
+    default: Option<&Rev>,
+) -> Vec<PickerItem> {
+    let ref_to_item = |r: &Ref| {
+        let (display, refname) = match r {
+            Ref::Tag(name) => (format!("tag: {}", name), r.to_full_refname()),
+            _ => (r.shorthand().to_string(), r.shorthand().to_string()),
+        };
+        PickerItem::new(display, PickerData::Item(refname))
+    };
+    let default_item = default.map(|default| match default {
+        Rev::Ref(r) => ref_to_item(r),
+        Rev::Commit(c) => PickerItem::new(c.clone(), PickerData::Item(c.clone())),
+    });
+    default_item
+        .into_iter()
+        .chain(
+            refs.iter()
+                .filter(|r| {
+                    exclude.is_none_or(|e| e != *r)
+                        && default.is_none_or(|d| match d {
+                            Rev::Ref(d) => d != *r,
+                            _ => true,
+                        })
+                })
+                .map(ref_to_item),
+        )
+        .collect()
 }
 
 impl PickerState {
-    /// What the picker asks, its items, and whether what is typed may be chosen though it
-    /// matches none: what a finder needs to ask the same.
-    pub(crate) fn into_choices(self) -> (Cow<'static, str>, Vec<PickerItem>, bool) {
-        (self.prompt_text, self.items, self.allow_custom_input)
-    }
-
     /// Create a new picker with items
     pub fn new(
         prompt: impl Into<Cow<'static, str>>,
@@ -293,71 +336,6 @@ impl PickerState {
 
     pub(crate) fn set_key(&mut self, key: char) {
         self.status = PickerStatus::KeySet(key);
-    }
-
-    /// Create a picker showing only local branches by shorthand name.
-    /// The default branch (if any) is listed first. The exclude_ref is omitted.
-    pub(crate) fn with_branches(params: PickerParams) -> Self {
-        let default_name = params.default.as_ref().map(|r| r.shorthand().to_string());
-        let exclude_name = params
-            .exclude_ref
-            .as_ref()
-            .map(|r| r.shorthand().to_string());
-
-        let items = default_name
-            .iter()
-            .map(|name| PickerItem::new(name.clone(), PickerData::Item(name.clone())))
-            .chain(
-                params
-                    .refs
-                    .iter()
-                    .filter(|r| matches!(r, Ref::Head(_)))
-                    .filter(|r| exclude_name.as_deref().is_none_or(|e| e != r.shorthand()))
-                    .filter(|r| default_name.as_deref().is_none_or(|d| d != r.shorthand()))
-                    .map(|r| {
-                        let name = r.shorthand().to_string();
-                        PickerItem::new(name.clone(), PickerData::Item(name))
-                    }),
-            )
-            .collect();
-
-        Self::new(params.prompt, items, params.allow_custom_input)
-    }
-
-    /// Create a picker from refs. Tags are prefixed with "tag: " in display.
-    /// The default ref (if any) is listed first. The exclude_ref is omitted.
-    pub(crate) fn with_refs(params: PickerParams) -> Self {
-        let ref_to_item = |r: &Ref| {
-            let (display, refname) = match r {
-                Ref::Tag(name) => (format!("tag: {}", name), r.to_full_refname()),
-                _ => (r.shorthand().to_string(), r.shorthand().to_string()),
-            };
-            PickerItem::new(display, PickerData::Item(refname))
-        };
-
-        let default_item = params.default.as_ref().map(|default| match default {
-            Rev::Ref(r) => ref_to_item(r),
-            Rev::Commit(c) => PickerItem::new(c.clone(), PickerData::Item(c.clone())),
-        });
-
-        let items = default_item
-            .into_iter()
-            .chain(
-                params
-                    .refs
-                    .iter()
-                    .filter(|r| {
-                        params.exclude_ref.as_ref().is_none_or(|e| e != *r)
-                            && params.default.as_ref().is_none_or(|d| match d {
-                                Rev::Ref(d) => d != *r,
-                                _ => true,
-                            })
-                    })
-                    .map(ref_to_item),
-            )
-            .collect();
-
-        Self::new(params.prompt, items, params.allow_custom_input)
     }
 
     /// Get current input pattern
@@ -1385,7 +1363,7 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_basic_sorting() {
+    fn test_ref_items_basic_sorting() {
         // Test that items are sorted as: default -> branches -> tags -> remotes
         let refs = &[
             Ref::Tag("v1.0.0".to_string()),
@@ -1395,13 +1373,7 @@ mod tests {
             Ref::Tag("v2.0.0".to_string()),
         ];
 
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: None,
-            allow_custom_input: false,
-        });
+        let state = PickerState::new("Select", ref_items(refs, None, None), false);
 
         let items: Vec<_> = state
             .filtered_items()
@@ -1422,14 +1394,8 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_empty_list() {
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs: &[],
-            exclude_ref: None,
-            default: None,
-            allow_custom_input: false,
-        });
+    fn test_ref_items_empty_list() {
+        let state = PickerState::new("Select", ref_items(&[], None, None), false);
 
         assert_eq!(state.total_items(), 0);
         assert_eq!(state.filtered_count(), 0);
@@ -1437,7 +1403,7 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_with_default() {
+    fn test_ref_items_with_default() {
         // Test that default ref is shown first
         let refs = &[
             Ref::Head("feature".to_string()),
@@ -1446,13 +1412,7 @@ mod tests {
         ];
 
         let default = Some(Rev::Ref(Ref::Head("main".to_string())));
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default,
-            allow_custom_input: false,
-        });
+        let state = PickerState::new("Select", ref_items(refs, None, default.as_ref()), false);
 
         let items: Vec<_> = state
             .filtered_items()
@@ -1464,7 +1424,7 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_exclude_ref() {
+    fn test_ref_items_exclude_ref() {
         // Test that excluded ref is not shown
         let refs = &[
             Ref::Head("feature".to_string()),
@@ -1472,13 +1432,11 @@ mod tests {
             Ref::Tag("v1.0.0".to_string()),
         ];
 
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: Some(Ref::Head("main".to_string())),
-            default: None,
-            allow_custom_input: false,
-        });
+        let state = PickerState::new(
+            "Select",
+            ref_items(refs, Some(&Ref::Head("main".to_string())), None),
+            false,
+        );
 
         let items: Vec<_> = state
             .filtered_items()
@@ -1490,7 +1448,7 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_duplicate_names() {
+    fn test_ref_items_duplicate_names() {
         // Tag and branch with same name are disambiguated by "tag: " prefix
         let refs = &[
             Ref::Head("v1.0.0".to_string()),
@@ -1498,13 +1456,7 @@ mod tests {
             Ref::Head("main".to_string()),
         ];
 
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: None,
-            allow_custom_input: false,
-        });
+        let state = PickerState::new("Select", ref_items(refs, None, None), false);
 
         let items: Vec<_> = state
             .filtered_items()
@@ -1515,7 +1467,7 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_duplicate_with_default() {
+    fn test_ref_items_duplicate_with_default() {
         // Tag default shown with "tag: " prefix
         let refs = &[
             Ref::Head("v1.0.0".to_string()),
@@ -1523,13 +1475,11 @@ mod tests {
             Ref::Head("main".to_string()),
         ];
 
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: Some(Rev::Ref(Ref::Tag("v1.0.0".to_string()))),
-            allow_custom_input: false,
-        });
+        let state = PickerState::new(
+            "Select",
+            ref_items(refs, None, Some(&Rev::Ref(Ref::Tag("v1.0.0".to_string())))),
+            false,
+        );
 
         let items: Vec<_> = state
             .filtered_items()
@@ -1540,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_exclude_and_default_same() {
+    fn test_ref_items_exclude_and_default_same() {
         // Test when exclude and default are the same
         // The implementation adds default first, then filters exclude from remaining items
         // So if default == exclude, default is still added, then exclude filters it from the rest
@@ -1549,13 +1499,15 @@ mod tests {
             Ref::Head("main".to_string()),
         ];
 
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: Some(Ref::Head("main".to_string())),
-            default: Some(Rev::Ref(Ref::Head("main".to_string()))),
-            allow_custom_input: false,
-        });
+        let state = PickerState::new(
+            "Select",
+            ref_items(
+                refs,
+                Some(&Ref::Head("main".to_string())),
+                Some(&Rev::Ref(Ref::Head("main".to_string()))),
+            ),
+            false,
+        );
 
         let items: Vec<_> = state
             .filtered_items()
@@ -1568,19 +1520,13 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_with_custom_input() {
+    fn test_ref_items_with_custom_input() {
         let refs = &[
             Ref::Head("main".to_string()),
             Ref::Tag("v1.0.0".to_string()),
         ];
 
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: None,
-            allow_custom_input: true,
-        });
+        let state = PickerState::new("Select", ref_items(refs, None, None), true);
 
         // Custom input should be allowed
         assert!(state.allow_custom_input);
@@ -1590,20 +1536,18 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_exclude_tag_sibling() {
+    fn test_ref_items_exclude_tag_sibling() {
         // If branch is excluded, remaining tag still shows "tag: " prefix
         let refs = &[
             Ref::Head("v1.0.0".to_string()),
             Ref::Tag("v1.0.0".to_string()),
         ];
 
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: Some(Ref::Head("v1.0.0".to_string())),
-            default: None,
-            allow_custom_input: false,
-        });
+        let state = PickerState::new(
+            "Select",
+            ref_items(refs, Some(&Ref::Head("v1.0.0".to_string())), None),
+            false,
+        );
 
         let items: Vec<_> = state
             .filtered_items()
@@ -1614,20 +1558,22 @@ mod tests {
     }
 
     #[test]
-    fn test_with_refs_remote_tracking_default() {
+    fn test_ref_items_remote_tracking_default() {
         let refs = &[
             Ref::Head("main".to_string()),
             Ref::Remote("origin/main".to_string()),
             Ref::Remote("origin/feature".to_string()),
         ];
 
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: Some(Rev::Ref(Ref::Remote("origin/main".to_string()))),
-            allow_custom_input: false,
-        });
+        let state = PickerState::new(
+            "Select",
+            ref_items(
+                refs,
+                None,
+                Some(&Rev::Ref(Ref::Remote("origin/main".to_string()))),
+            ),
+            false,
+        );
 
         let items: Vec<_> = state
             .filtered_items()

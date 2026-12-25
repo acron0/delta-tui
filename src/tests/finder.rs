@@ -1211,7 +1211,7 @@ fn keys_typed_within_the_debounce_run_the_command_once() {
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
     let mut app = in_command_mode(&mut ctx, &held, "x");
     wait_for_runs(&mut ctx, &mut app, &held, 1);
-    finder_of(&mut app).debounce = Duration::from_secs(1);
+    finder_of(&mut app).app.debounce = Duration::from_secs(1);
 
     ctx.update(&mut app, keys("a"));
     // Long enough for a run started by `a` to have recorded itself, and well within the

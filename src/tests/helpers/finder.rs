@@ -38,7 +38,7 @@ impl FinderState {
     /// What the finder on top of `app`'s screen stack holds, if a finder is there.
     pub fn of(app: &crate::app::App) -> Option<Self> {
         let finder = app.state.screens.last()?.finder.as_deref()?;
-        let tree = finder.tree.as_ref().filter(|_| finder.in_tree);
+        let tree = finder.tree.as_ref();
         Some(Self {
             name: finder.name().to_owned(),
             mode: finder.mode.name(),

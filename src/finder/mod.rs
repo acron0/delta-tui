@@ -81,9 +81,10 @@ pub(crate) struct Finder {
     pub(crate) command: String,
     /// What fills `{query}` in the command.
     pub(crate) query: String,
-    /// The command with the query in place, as the command mode shows and edits it (see
-    /// [`command_row`]).
-    pub(crate) row: TextInput,
+    /// Where the text cursor is, in chars, in the command row (see [`command_row`]).
+    row_cursor: usize,
+    /// What the last kill in the command row took, for ctrl+y to put back.
+    row_killed: String,
     pub(crate) mode: Mode,
     /// When the command, filled in, is to run again, after the query or the command changed.
     run_due: Option<Instant>,
@@ -92,14 +93,10 @@ pub(crate) struct Finder {
     root: PathBuf,
     history: Option<History>,
     preview: Preview,
-    /// The tree presentation, kept with its filter while the list is shown.
+    /// The tree, if it is shown rather than the list.
     pub(crate) tree: Option<Tree>,
-    /// Whether the tree is shown rather than the list.
-    pub(crate) in_tree: bool,
     /// The list's version the tree was last made from.
     tree_of: (u64, usize),
-    /// How long typing in the query or the command must stop before the command runs again.
-    pub(crate) debounce: Duration,
 }
 
 /// What the row of what is typed edits.
@@ -112,10 +109,29 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
+    #[cfg(test)]
     pub(crate) fn name(self) -> &'static str {
         match self {
             Mode::Command => "command",
             Mode::Filter => "filter",
+        }
+    }
+}
+
+/// A text typed in a finder that is remembered, each in its own history.
+#[derive(Clone, Copy, PartialEq)]
+enum Remembered {
+    Query,
+    Command,
+    Filter,
+}
+
+impl Remembered {
+    fn name(self) -> &'static str {
+        match self {
+            Remembered::Query => "query",
+            Remembered::Command => "command",
+            Remembered::Filter => "filter",
         }
     }
 }
@@ -136,7 +152,7 @@ fn stamp(path: &Path) -> Stamp {
 }
 
 /// What the selected item's preview is to show.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 enum Wanted {
     /// The file at `path`, at `line`.
     File { path: String, line: Option<u32> },
@@ -146,18 +162,11 @@ enum Wanted {
     Error(String),
 }
 
-impl Wanted {
-    /// What the preview is cached by.
-    fn key(&self) -> String {
-        format!("{self:?}")
-    }
-}
-
 struct Preview {
     shown: Option<Shown>,
     pending: Option<Pending>,
     /// Each preview as last rendered, by what it shows.
-    cache: HashMap<String, Made>,
+    cache: HashMap<Wanted, Made>,
     generation: u64,
     sender: mpsc::Sender<Arrived>,
     receiver: mpsc::Receiver<Arrived>,
@@ -167,6 +176,8 @@ struct Shown {
     wanted: Wanted,
     stamp: Stamp,
     view: View,
+    /// Whether it is to be made again, though shown until the new one arrives.
+    stale: bool,
 }
 
 pub(crate) enum View {
@@ -194,23 +205,39 @@ impl Drop for Pending {
     }
 }
 
-/// What a preview renders to.
-enum Content {
+/// What a preview renders to, on another thread.
+enum Rendered {
     File(RenderedFile),
     Rows(Vec<RenderedRow>),
+}
+
+/// A rendered preview as the cache keeps it, shared by each view made from it.
+#[derive(Clone)]
+enum Content {
+    File(Rc<RenderedFile>),
+    Rows(Rc<[RenderedRow]>),
+}
+
+impl From<Rendered> for Content {
+    fn from(rendered: Rendered) -> Self {
+        match rendered {
+            Rendered::File(file) => Content::File(Rc::new(file)),
+            Rendered::Rows(rows) => Content::Rows(rows.into()),
+        }
+    }
 }
 
 #[derive(Clone)]
 struct Made {
     stamp: Stamp,
-    content: Result<Rc<Content>, String>,
+    content: Result<Content, String>,
 }
 
 /// A preview rendered on another thread.
 struct Arrived {
     generation: u64,
     stamp: Stamp,
-    content: Result<Content, String>,
+    content: Result<Rendered, String>,
 }
 
 impl Finder {
@@ -243,7 +270,8 @@ impl Finder {
             piped: piped.is_some(),
             stdin: false,
             input: TextInput::default(),
-            row: row_at_query(&command, ""),
+            row_cursor: query_end(&command, ""),
+            row_killed: String::new(),
             command,
             query: String::new(),
             mode: app.start,
@@ -252,9 +280,7 @@ impl Finder {
             root,
             history: None,
             tree: None,
-            in_tree: false,
             tree_of: (0, 0),
-            debounce: app.debounce,
             app,
             preview: Preview {
                 shown: None,
@@ -271,41 +297,37 @@ impl Finder {
         &self.app.name
     }
 
-    /// The history alt+up steps through in the input mode the finder is in: in the command, that
-    /// of the query if the command has one, else that of the command.
-    fn history_kind(&self) -> HistoryKind {
-        let name = match self.mode {
-            Mode::Command if self.command.contains(QUERY) => "query",
-            mode => mode.name(),
-        };
-        HistoryKind::Finder(self.app.name.clone(), name)
+    /// The text alt+up steps through the history of in the input mode the finder is in: in the
+    /// command, the query if the command has one, else the command.
+    fn remembered(&self) -> Remembered {
+        match self.mode {
+            Mode::Filter => Remembered::Filter,
+            Mode::Command if self.command.contains(QUERY) => Remembered::Query,
+            Mode::Command => Remembered::Command,
+        }
     }
 
-    /// The text the history of the input mode steps through.
-    fn history_text(&self) -> &str {
-        match self.mode {
-            Mode::Filter => &self.input.value,
-            Mode::Command if self.command.contains(QUERY) => &self.query,
-            Mode::Command => &self.command,
+    fn remembered_text(&self, which: Remembered) -> &str {
+        match which {
+            Remembered::Query => &self.query,
+            Remembered::Command => &self.command,
+            Remembered::Filter => &self.input.value,
         }
+    }
+
+    fn history_kind(&self, which: Remembered) -> HistoryKind {
+        HistoryKind::Finder(self.app.name.clone(), which.name())
     }
 
     /// What to remember of what was typed: the query, the command if it was edited, and the
     /// filter, each in its own history.
     fn typed_to_remember(&self) -> Vec<(HistoryKind, String)> {
-        let mut typed = vec![("query", &self.query), ("filter", &self.input.value)];
-        if self.command != self.app.source {
-            typed.push(("command", &self.command));
-        }
-        typed
+        [Remembered::Query, Remembered::Command, Remembered::Filter]
             .into_iter()
+            .filter(|&which| which != Remembered::Command || self.command != self.app.source)
+            .map(|which| (self.history_kind(which), self.remembered_text(which)))
             .filter(|(_, text)| !text.is_empty())
-            .map(|(name, text)| {
-                (
-                    HistoryKind::Finder(self.app.name.clone(), name),
-                    text.clone(),
-                )
-            })
+            .map(|(kind, text)| (kind, text.to_owned()))
             .collect()
     }
 
@@ -313,7 +335,7 @@ impl Finder {
     /// no line, and nothing for a directory.
     fn selected_fields(&self) -> Option<HashMap<String, String>> {
         match &self.tree {
-            Some(tree) if self.in_tree => tree
+            Some(tree) => tree
                 .selected_path()
                 .filter(|path| !path.ends_with('/'))
                 .map(|path| {
@@ -324,22 +346,16 @@ impl Finder {
                     ]
                     .into()
                 }),
-            _ => self.list.selected_item().map(|item| item.fields.clone()),
+            None => self.list.selected_item().map(|item| item.fields.clone()),
         }
     }
 
     /// Switch between the list and the tree, changing how the files are gone through but not
     /// which is selected.
     fn toggle_tree(&mut self) {
-        if self.in_tree {
+        if let Some(tree) = self.tree.take() {
             // Back in the list, on the file the tree's cursor is on.
-            self.in_tree = false;
-            if let Some(path) = self
-                .tree
-                .as_ref()
-                .and_then(Tree::selected_path)
-                .filter(|path| !path.ends_with('/'))
-            {
+            if let Some(path) = tree.selected_path().filter(|path| !path.ends_with('/')) {
                 self.list.select(&path);
             }
             return;
@@ -353,7 +369,6 @@ impl Finder {
         // Not moving anywhere: the tree unfolded down to the selected file, on it.
         self.tree = Some(Tree::at(&path, self.list.paths()));
         self.tree_of = self.list.version();
-        self.in_tree = true;
     }
 
     /// Make the tree's entries again from the list.
@@ -364,35 +379,20 @@ impl Finder {
         }
     }
 
-    /// The tree on screen, if it is.
-    fn shown_tree(&mut self) -> Option<&mut Tree> {
-        self.tree.as_mut().filter(|_| self.in_tree)
-    }
-
     /// Filter the list by what is typed.
     fn filter(&mut self) {
         self.list.set_filter(self.input.value.as_str());
     }
 
-    /// The modes the finder offers, in the order ctrl+s moves through them: rows piped in have
-    /// no command.
-    fn modes(&self) -> Vec<Mode> {
-        if self.piped {
-            return vec![Mode::Filter];
-        }
-        vec![Mode::Command, Mode::Filter]
-    }
-
-    fn next_mode(&mut self) {
-        let modes = self.modes();
-        let at = modes.iter().position(|&mode| mode == self.mode);
-        self.go_to_mode(modes[at.map_or(0, |at| (at + 1) % modes.len())]);
-    }
-
-    fn previous_mode(&mut self) {
-        let modes = self.modes();
-        let at = modes.iter().position(|&mode| mode == self.mode);
-        self.go_to_mode(modes[at.map_or(0, |at| (at + modes.len() - 1) % modes.len())]);
+    /// Switch to the other input mode, as tab and shift+tab do: rows piped in have only the
+    /// filter.
+    fn switch_mode(&mut self) {
+        let mode = match self.mode {
+            _ if self.piped => Mode::Filter,
+            Mode::Command => Mode::Filter,
+            Mode::Filter => Mode::Command,
+        };
+        self.go_to_mode(mode);
     }
 
     /// Go to the input mode `mode`: in the command, with the text cursor at the end of the query.
@@ -400,16 +400,25 @@ impl Finder {
         self.mode = mode;
         self.history = None;
         if mode == Mode::Command {
-            self.row = row_at_query(&self.command, &self.query);
+            self.row_cursor = query_end(&self.command, &self.query);
         }
+    }
+
+    /// The command row as a text input, with its text cursor and what its last kill took.
+    pub(crate) fn row(&self) -> TextInput {
+        let mut row = TextInput::default();
+        row.value = command_row(&self.command, &self.query).0;
+        row.move_to(self.row_cursor);
+        row.killed = self.row_killed.clone();
+        row
     }
 
     /// What is typed in the mode the finder is in: in the command, the command row.
     #[cfg(test)]
-    pub(crate) fn typed(&self) -> &TextInput {
+    pub(crate) fn typed(&self) -> TextInput {
         match self.mode {
-            Mode::Command => &self.row,
-            Mode::Filter => &self.input,
+            Mode::Command => self.row(),
+            Mode::Filter => self.input.clone(),
         }
     }
 
@@ -426,7 +435,7 @@ impl Finder {
     /// filter again.
     fn edit(&mut self, apply: impl Fn(&mut TextInput)) {
         let changed = match self.mode {
-            Mode::Command => edit_command(&mut self.command, &mut self.query, &mut self.row, apply),
+            Mode::Command => self.edit_command(apply),
             Mode::Filter => {
                 let before = self.input.value.clone();
                 apply(&mut self.input);
@@ -438,13 +447,52 @@ impl Finder {
         }
     }
 
+    /// Edit the command row as `apply` edits a text input, within the segment the text cursor is
+    /// in: the query, or the part of the command around it, so that an edit never takes a
+    /// query's quotes. A key that changes nothing there, such as one moving the text cursor,
+    /// moves the cursor as it would across the whole row, and does nothing if it would edit
+    /// across the segment's edge. Says whether the command or the query changed.
+    fn edit_command(&mut self, apply: impl Fn(&mut TextInput)) -> bool {
+        let row = self.row();
+        let at = row.position();
+        let (segment, start) = segment_at(&self.command, &self.query, at);
+        let mut parts: Vec<String> = self.command.split(QUERY).map(str::to_owned).collect();
+        let text = match segment {
+            Segment::Query(_) => &mut self.query,
+            Segment::Part(n) => &mut parts[n],
+        };
+        let mut input = TextInput::default();
+        input.value = text.clone();
+        input.move_to(at - start);
+        input.killed = std::mem::take(&mut self.row_killed);
+        apply(&mut input);
+        self.row_killed = std::mem::take(&mut input.killed);
+        if input.value != *text {
+            *text = input.value.clone();
+            self.command = parts.join(QUERY);
+            // A query edited in a later slot moves that slot along with the slots before it.
+            let start = match segment {
+                Segment::Query(n) => command_row(&self.command, &self.query).1[n].start,
+                Segment::Part(_) => start,
+            };
+            self.row_cursor = start + input.position();
+            return true;
+        }
+        let mut moved = row.clone();
+        apply(&mut moved);
+        if moved.value == row.value {
+            self.row_cursor = moved.position();
+        }
+        false
+    }
+
     /// What was typed changed: filter the list, or run the command again once the debounce
     /// is over.
     fn typed_changed(&mut self) {
         match self.mode {
             Mode::Filter => self.filter(),
             Mode::Command => {
-                self.run_due = Some(Instant::now() + self.debounce);
+                self.run_due = Some(Instant::now() + self.app.debounce);
             }
         }
     }
@@ -463,12 +511,11 @@ impl Finder {
     pub(crate) fn came_back(&mut self) {
         self.list.rerun();
         if let Some(wanted @ Wanted::Command { .. }) = self.wanted() {
-            self.preview.cache.remove(&wanted.key());
+            self.preview.cache.remove(&wanted);
             if let Some(shown) = &mut self.preview.shown
                 && shown.wanted == wanted
             {
-                // Shown as it is until the new one arrives.
-                shown.wanted = Wanted::Error(String::new());
+                shown.stale = true;
             }
         }
     }
@@ -566,6 +613,7 @@ impl Finder {
             wanted: wanted.clone(),
             stamp: now,
             view,
+            stale: false,
         };
         if let Wanted::Error(message) = &wanted {
             self.preview.shown = Some(shown(View::Error(message.clone())));
@@ -575,15 +623,11 @@ impl Finder {
         if preview
             .shown
             .as_ref()
-            .is_some_and(|shown| shown.wanted == wanted && shown.stamp == now)
+            .is_some_and(|shown| shown.wanted == wanted && shown.stamp == now && !shown.stale)
         {
             return;
         }
-        if let Some(made) = preview
-            .cache
-            .get(&wanted.key())
-            .filter(|made| made.stamp == now)
-        {
+        if let Some(made) = preview.cache.get(&wanted).filter(|made| made.stamp == now) {
             let view = view(made.content.clone(), &wanted, repo, params);
             preview.shown = Some(shown(view));
             return;
@@ -595,7 +639,19 @@ impl Finder {
         {
             return;
         }
+        self.render(wanted, now, repo, params);
+    }
 
+    /// Render the preview `wanted`, of a file as it was at `now`, on another thread, in place of
+    /// any being rendered.
+    fn render(
+        &mut self,
+        wanted: Wanted,
+        now: Stamp,
+        repo: Option<&Rc<git2::Repository>>,
+        params: &RenderParams,
+    ) {
+        let preview = &mut self.preview;
         preview.generation += 1;
         let generation = preview.generation;
         let killer = Killer::default();
@@ -623,7 +679,7 @@ impl Finder {
                 std::thread::spawn(move || {
                     let stamp = stamp(&disk_path);
                     let content = pager::render_file(renderer, &disk_path, &path, lines, &killer)
-                        .map(Content::File);
+                        .map(Rendered::File);
                     // The finder may have closed.
                     let _ = sender.send(Arrived {
                         generation,
@@ -649,7 +705,7 @@ impl Finder {
                     });
                 });
             }
-            Wanted::Error(_) => unreachable!("shown above without rendering"),
+            Wanted::Error(_) => unreachable!("an error is shown without rendering"),
         }
     }
 
@@ -668,14 +724,15 @@ impl Finder {
             };
             let made = Made {
                 stamp: arrived.stamp,
-                content: arrived.content.map(Rc::new),
+                content: arrived.content.map(Content::from),
             };
-            preview.cache.insert(pending.wanted.key(), made.clone());
+            preview.cache.insert(pending.wanted.clone(), made.clone());
             if wanted.as_ref() == Some(&pending.wanted) {
                 preview.shown = Some(Shown {
                     wanted: pending.wanted.clone(),
                     stamp: made.stamp,
                     view: view(made.content, &pending.wanted, repo, params),
+                    stale: false,
                 });
                 shown = true;
             }
@@ -683,11 +740,13 @@ impl Finder {
         shown
     }
 
-    fn history_previous(&mut self, entries: impl FnOnce() -> Vec<String>) {
-        let typed = self.history_text().to_owned();
+    /// Show the entry before the one shown of `entries`, the history of what is typed in the
+    /// input mode, starting from what is typed.
+    fn history_previous(&mut self, entries: Vec<String>) {
+        let typed = self.remembered_text(self.remembered()).to_owned();
         let history = self.history.get_or_insert_with(|| {
             // Each once, where it was last.
-            let mut entries: Vec<String> = entries()
+            let mut entries: Vec<String> = entries
                 .into_iter()
                 .rev()
                 .filter(|entry| entry != &typed)
@@ -724,20 +783,15 @@ impl Finder {
             .get(history.position)
             .unwrap_or(&history.draft)
             .clone();
-        match self.mode {
-            Mode::Filter => {
+        match self.remembered() {
+            Remembered::Filter => {
                 self.input.value = value;
                 self.input.move_to(usize::MAX);
             }
-            Mode::Command => {
-                if self.command.contains(QUERY) {
-                    self.query = value;
-                } else {
-                    self.command = value;
-                }
-                self.row = row_at_query(&self.command, &self.query);
-            }
+            Remembered::Query => self.query = value,
+            Remembered::Command => self.command = value,
         }
+        self.row_cursor = query_end(&self.command, &self.query);
         self.typed_changed();
     }
 }
@@ -749,7 +803,7 @@ fn run_preview(
     root: &Path,
     markdown: Option<(crate::config::MarkdownRenderer, usize, Vec<String>)>,
     killer: &Killer,
-) -> Result<Content, String> {
+) -> Result<Rendered, String> {
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(command).current_dir(root);
     let output = crate::diff_renderer::run_command(cmd, None, killer)
@@ -771,11 +825,11 @@ fn run_preview(
         .iter()
         .map(crate::items::rendered_spans)
         .collect();
-    Ok(Content::Rows(rows))
+    Ok(Rendered::Rows(rows))
 }
 
 fn view(
-    content: Result<Rc<Content>, String>,
+    content: Result<Content, String>,
     wanted: &Wanted,
     repo: Option<&Rc<git2::Repository>>,
     params: &RenderParams,
@@ -784,21 +838,17 @@ fn view(
         Ok(content) => content,
         Err(message) => return View::Error(message),
     };
-    match &*content {
+    match content {
         Content::Rows(rows) => View::Rows {
-            rows: rows.clone(),
+            rows: rows.to_vec(),
             top: 0,
         },
         Content::File(file) => {
-            let file = RenderedFile {
-                patch: file.patch.clone(),
-                rendered: file.rendered.clone(),
-            };
             let screen = pager::rendered(
                 std::sync::Arc::clone(&params.config),
                 repo.cloned(),
                 params.clone(),
-                Rc::new(file),
+                file,
             );
             match screen {
                 Ok(mut screen) => {
@@ -904,40 +954,39 @@ pub(crate) fn finder_screen(
             })
         }
     };
-    // A provider's list is made here, and has no command.
-    let provided = match app::provider_of(&definition.source) {
-        Some(provider) => Some(provided(app, provider, &root)?),
-        None => None,
-    };
-    if let Some(Given::Command { command, .. }) = &given {
-        definition.source = command.clone();
-        definition.start = Mode::Filter;
-    } else if let Some(Given::Rows { .. }) = &given {
-        definition.start = Mode::Filter;
-    }
-    // What is given may be paths or matches, whatever the app: either is shown as a tree of the
-    // files its rows lead to.
+    // What is given starts in the filter, and may be paths or matches, whatever the app: either
+    // is shown as a tree of the files its rows lead to.
     if given.is_some() {
+        definition.start = Mode::Filter;
         definition.tree = true;
     }
+    let (dir, piped, stdin) = match given {
+        // A provider's list is made here, and has no command.
+        None => match app::provider_of(&definition.source) {
+            Some(provider) => (String::new(), Some(provided(app, provider, &root)?), false),
+            None => (String::new(), None, false),
+        },
+        Some(Given::Command { command, dir }) => {
+            definition.source = command;
+            (dir, None, false)
+        }
+        Some(Given::Rows { text, dir }) => (dir, Some(text), true),
+    };
+    let mut finder = Finder::new(definition, root, dir, reading, piped.as_deref());
+    finder.stdin = stdin;
+    screen_of(app, size, finder).map_err(|e| e.to_string())
+}
+
+/// A screen in a terminal of `size` that is `finder`, its selected row and its filter as the
+/// config says.
+fn screen_of(app: &App, size: (u16, u16), mut finder: Finder) -> Res<Screen> {
+    finder.selected_background = selected_background(app);
+    finder.list.exact = app.state.config.general.finder_exact;
     let mut screen = Screen::new(
         std::sync::Arc::clone(&app.state.config),
         app.render_params(size),
         Box::new(|_| Ok(vec![])),
-    )
-    .map_err(|e| e.to_string())?;
-    let piped = match &given {
-        Some(Given::Rows { text, .. }) => Some(text.as_str()),
-        _ => provided.as_deref(),
-    };
-    let dir = match &given {
-        Some(Given::Command { dir, .. } | Given::Rows { dir, .. }) => dir.clone(),
-        None => String::new(),
-    };
-    let mut finder = Finder::new(definition, root, dir, reading, piped);
-    finder.selected_background = selected_background(app);
-    finder.list.exact = app.state.config.general.finder_exact;
-    finder.stdin = matches!(given, Some(Given::Rows { .. }));
+    )?;
     screen.finder = Some(Box::new(finder));
     Ok(screen)
 }
@@ -1057,7 +1106,7 @@ pub(crate) fn handle_mouse(
             _ => {}
         }
     } else if mouse.row >= preview_rows + below + 3 {
-        match finder.shown_tree() {
+        match finder.tree.as_mut() {
             Some(tree) if down => tree.next(),
             Some(tree) => tree.previous(),
             None if down => finder.list.next(),
@@ -1095,7 +1144,7 @@ pub(crate) fn update(app: &mut App, term: &Term, settled: bool) -> Res<()> {
         finder.run_if_due();
     }
     finder.list.tick();
-    if finder.in_tree && finder.tree_of != finder.list.version() {
+    if finder.tree.is_some() && finder.tree_of != finder.list.version() {
         finder.refresh_tree();
     }
     let arrived = finder.take_arrived(repo.as_ref(), &params);
@@ -1137,93 +1186,36 @@ pub(crate) fn command_row(command: &str, query: &str) -> (String, Vec<std::ops::
     (text, slots)
 }
 
-/// The command row, with the text cursor at the end of the query, or of the command without one.
-fn row_at_query(command: &str, query: &str) -> TextInput {
+/// Where the text cursor is at the end of the query in the command row, or at the end of the
+/// command without one.
+fn query_end(command: &str, query: &str) -> usize {
     let (text, slots) = command_row(command, query);
-    let mut row = TextInput::default();
-    row.value = text;
-    row.move_to(slots.first().map_or(usize::MAX, |slot| slot.end));
-    row
+    slots.first().map_or(text.chars().count(), |slot| slot.end)
 }
 
-/// Edit the command row `row` as `apply` edits a text input, and with it `command` and
-/// `query`: within a query's quotes the query, elsewhere the part of the command between
-/// slots. An edit that would take a quote, or reach from one part into another, does nothing,
-/// so the query is always there. Moving the text cursor goes across the whole row. Says whether
-/// the command or the query changed.
-fn edit_command(
-    command: &mut String,
-    query: &mut String,
-    row: &mut TextInput,
-    apply: impl Fn(&mut TextInput),
-) -> bool {
-    let at = row.position();
+/// A part of the command row that an edit changes: the query within the quotes of the `n`th
+/// slot, or the `n`th part of the command between slots.
+#[derive(Clone, Copy)]
+enum Segment {
+    Query(usize),
+    Part(usize),
+}
+
+/// The segment of the command row the text cursor at `at` is in, and the char it starts at. The
+/// cursor on a slot's opening quote is at the end of the part before it.
+fn segment_at(command: &str, query: &str, at: usize) -> (Segment, usize) {
     let (_, slots) = command_row(command, query);
-    if let Some(n) = slots
-        .iter()
-        .position(|slot| slot.start <= at && at <= slot.end)
-    {
-        let mut input = TextInput::default();
-        input.value = query.clone();
-        input.killed = std::mem::take(&mut row.killed);
-        input.move_to(at - slots[n].start);
-        apply(&mut input);
-        row.killed = std::mem::take(&mut input.killed);
-        if input.value != *query {
-            let offset = input.position();
-            *query = input.value;
-            let (text, slots) = command_row(command, query);
-            row.value = text;
-            row.move_to(slots[n].start + offset);
-            return true;
+    let mut start = 0;
+    for (n, slot) in slots.iter().enumerate() {
+        if at < slot.start {
+            return (Segment::Part(n), start);
         }
-    }
-    let before = row.value.clone();
-    apply(row);
-    if row.value == before {
-        return false;
-    }
-    // What changed: the chars `start..end` of the row before, made `inserted`, found by what is
-    // the same at each end, where the change is taken to be at the cursor.
-    let old: Vec<char> = before.chars().collect();
-    let new: Vec<char> = row.value.chars().collect();
-    let start = old
-        .iter()
-        .zip(&new)
-        .take_while(|(a, b)| a == b)
-        .count()
-        .min(at.min(row.position()));
-    let same_at_end = old[start..]
-        .iter()
-        .rev()
-        .zip(new[start..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let end = old.len() - same_at_end;
-    let inserted = &new[start..new.len() - same_at_end];
-    let mut parts: Vec<String> = command.split(QUERY).map(str::to_owned).collect();
-    let slot_width = query.chars().count() + 2;
-    let mut part_start = 0;
-    for part in &mut parts {
-        let part_end = part_start + part.chars().count();
-        if part_start <= start && end <= part_end {
-            let mut chars: Vec<char> = part.chars().collect();
-            chars.splice(
-                start - part_start..end - part_start,
-                inserted.iter().copied(),
-            );
-            *part = chars.into_iter().collect();
-            *command = parts.join(QUERY);
-            let position = row.position();
-            row.value = command_row(command, query).0;
-            row.move_to(position);
-            return true;
+        if at <= slot.end {
+            return (Segment::Query(n), slot.start);
         }
-        part_start = part_end + slot_width;
+        start = slot.end + 1;
     }
-    row.value = before;
-    row.move_to(at);
-    false
+    (Segment::Part(slots.len()), start)
 }
 
 /// What a key does in a finder: moving, switching mode or presentation, coming out, and what
@@ -1265,7 +1257,7 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
     // In the list, left and right move the text cursor, by a word with alt or ctrl. With text
     // typed right only moves it, so that holding right to reach the end opens nothing; with
     // nothing typed right goes into the selected item. left never closes the finder.
-    if matches!(key.code, KeyCode::Left | KeyCode::Right) && !finder.in_tree {
+    if matches!(key.code, KeyCode::Left | KeyCode::Right) && finder.tree.is_none() {
         let goes = key.modifiers == KeyModifiers::NONE
             && key.code == KeyCode::Right
             && finder.nothing_typed();
@@ -1278,11 +1270,9 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
     let action = finder.app.action(&combo).cloned();
     if toggle {
         finder.toggle_tree();
-    } else if switch && !finder.in_tree {
-        finder.next_mode();
-    } else if switch_back && !finder.in_tree {
-        finder.previous_mode();
-    } else if let Some(tree) = finder.shown_tree() {
+    } else if (switch || switch_back) && finder.tree.is_none() {
+        finder.switch_mode();
+    } else if let Some(tree) = finder.tree.as_mut() {
         // Nothing is typed in the tree: right and left unfold and fold, and keys act on files.
         let on_dir = tree.selected().is_some_and(tree::Row::is_dir);
         if next {
@@ -1317,9 +1307,9 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
     } else if let Some(action) = action {
         act(app, term, action)?;
     } else if (key.code, key.modifiers) == (KeyCode::Up, KeyModifiers::ALT) {
-        let kind = finder.history_kind();
+        let kind = finder.history_kind(finder.remembered());
         let entries = app.state.prompt.history(&kind)?;
-        finder_mut(app).unwrap().history_previous(|| entries);
+        finder_mut(app).unwrap().history_previous(entries);
     } else if (key.code, key.modifiers) == (KeyCode::Down, KeyModifiers::ALT) {
         finder.history_next();
     } else if !matches!(key.code, KeyCode::Left | KeyCode::Right) {
@@ -1363,15 +1353,16 @@ struct Chooser {
     typed: bool,
 }
 
-/// Open a finder over the screen in view to choose one of what `picker` lists, which closes once
-/// one is chosen with enter and does `chosen` with it.
+/// Open a finder over the screen in view, asking `prompt`, to choose one of `items`, or what is
+/// typed if `typed`; it closes once one is chosen with enter and does `chosen` with it.
 pub(crate) fn choose(
     app: &mut App,
     term: &mut Term,
-    picker: crate::picker::PickerState,
+    prompt: &str,
+    items: Vec<crate::picker::PickerItem>,
+    typed: bool,
     chosen: Chosen,
 ) -> Res<()> {
-    let (prompt, items, typed) = picker.into_choices();
     let rows: Vec<String> = items
         .iter()
         .map(|item| {
@@ -1379,7 +1370,7 @@ pub(crate) fn choose(
         })
         .collect();
     let definition = app::App {
-        name: prompt.into_owned(),
+        name: prompt.to_owned(),
         source: String::new(),
         items: app::Items::Json,
         start: Mode::Filter,
@@ -1390,11 +1381,6 @@ pub(crate) fn choose(
     };
     let root = app.state.workspace_root().unwrap_or_default();
     let size = term.size().map_err(crate::error::Error::Term)?;
-    let mut screen = Screen::new(
-        std::sync::Arc::clone(&app.state.config),
-        app.render_params(size),
-        Box::new(|_| Ok(vec![])),
-    )?;
     let mut finder = Finder::new(
         definition,
         root,
@@ -1403,9 +1389,7 @@ pub(crate) fn choose(
         Some(&rows.join("\n")),
     );
     finder.chooser = Some(Chooser { chosen, typed });
-    finder.selected_background = selected_background(app);
-    finder.list.exact = app.state.config.general.finder_exact;
-    screen.finder = Some(Box::new(finder));
+    let screen = screen_of(app, size, finder)?;
     app.state.screens.push(screen);
     Ok(())
 }
@@ -1451,7 +1435,7 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
         // A path typed in the filter of paths that matches nothing is a new file to make, by a
         // key that edits.
         None if finder.app.tree
-            && !finder.in_tree
+            && finder.tree.is_none()
             && finder.mode == Mode::Filter
             && action.target == Target::Edit
             && !typed.is_empty() =>
@@ -1587,7 +1571,7 @@ fn create(path: &Path) -> std::io::Result<()> {
 pub(crate) fn paste(app: &mut App, text: &str) {
     if let Some(finder) = finder_mut(app) {
         // Nothing is typed in the tree.
-        if !finder.in_tree {
+        if finder.tree.is_none() {
             finder.edit(|input| input.insert_str(text));
         }
     }

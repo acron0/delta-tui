@@ -86,7 +86,7 @@ impl OpTrait for CommandPalette {
 pub(crate) struct SearchRgi;
 impl OpTrait for SearchRgi {
     fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(run_search_repo))
+        Some(Rc::new(run_rgi))
     }
 
     fn display(&self, _state: &State) -> String {
@@ -94,7 +94,7 @@ impl OpTrait for SearchRgi {
     }
 }
 
-fn run_search_repo(app: &mut App, term: &mut Term) -> Res<()> {
+fn run_rgi(app: &mut App, term: &mut Term) -> Res<()> {
     let rg_cmd = app.state.config.general.diff_renderer.rg_command.clone();
     let Some((exe, args)) = rg_cmd.split_first() else {
         return Err(Error::NoRgCommand);

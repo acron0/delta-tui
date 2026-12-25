@@ -917,6 +917,34 @@ fn in_the_command_typing_between_the_querys_quotes_edits_the_query() {
     assert_eq!(input_row(&ctx), "echo zz y''x | Δ ''");
 }
 
+/// A kill in the command takes text only from the part of the row the cursor is in, the
+/// query or the part of the command around it, up to that part's edge, so that the query's
+/// quotes stay.
+#[test]
+fn in_the_command_a_kill_stops_at_the_edge_of_the_part_the_cursor_is_in() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_app(
+        &mut ctx,
+        &[("source", "echo zz {query}"), ("start", "command")],
+    );
+    ctx.update(&mut app, keys(&KEY.to_string()));
+    let state = |ctx: &TestContext| {
+        let state = ctx.finder().state().clone();
+        (state.command, state.query)
+    };
+    ctx.update(&mut app, keys("foo<right>xy"));
+    assert_eq!(state(&ctx), ("echo zz {query}xy".into(), "foo".into()));
+
+    // After the closing quote, ctrl+w takes the command's text back to the quote.
+    ctx.update(&mut app, keys("<ctrl+w>"));
+    assert_eq!(state(&ctx), ("echo zz {query}".into(), "foo".into()));
+
+    // On the opening quote, ctrl+u takes the command's text before it.
+    ctx.update(&mut app, keys("<left><left><left><left><left><ctrl+u>"));
+    assert_eq!(state(&ctx), ("{query}".into(), "foo".into()));
+    assert_eq!(input_row(&ctx), "'foo' | Δ ''");
+}
+
 /// `start = query`, of an input mode the finder no longer has, is refused with what to set.
 #[test]
 fn an_app_starting_in_the_query_is_refused() {

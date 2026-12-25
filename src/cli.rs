@@ -181,6 +181,11 @@ impl Args {
         }
         self.command.as_ref().and_then(Commands::search_command)
     }
+
+    /// Whether delta tui opens a finder: over a search command, or a finder app.
+    pub(crate) fn opens_finder(&self) -> bool {
+        self.search_command().is_some() || self.app.is_some()
+    }
 }
 
 impl Commands {

@@ -124,23 +124,18 @@ fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Sett
     for (key, value) in dict {
         path.push(key.clone());
         let tables = [
-            (COMMANDS, "command"),
-            (VIEWS, "view"),
-            (AGENT_PROMPTS, "agent-prompt"),
-            (IMAGE_COMMANDS, "image-command"),
-            (FEATURE_KEYS, FEATURE_KEY),
+            (COMMANDS, "command", Kind::Table),
+            (VIEWS, "view", Kind::Table),
+            (AGENT_PROMPTS, "agent-prompt", Kind::Table),
+            (IMAGE_COMMANDS, "image-command", Kind::Table),
+            (FEATURE_KEYS, FEATURE_KEY, Kind::Table),
+            (APPS, "app", Kind::Apps),
         ];
-        if path.join(".") == APPS {
-            settings.push(Setting {
-                name: "app".to_owned(),
-                path: path.clone(),
-                kind: Kind::Apps,
-            });
-        } else if let Some((_, name)) = tables.iter().find(|(at, _)| *at == path.join(".")) {
+        if let Some((_, name, kind)) = tables.iter().find(|(at, ..)| *at == path.join(".")) {
             settings.push(Setting {
                 name: (*name).to_owned(),
                 path: path.clone(),
-                kind: Kind::Table,
+                kind: *kind,
             });
         } else if let Value::Dict(_, dict) = value {
             general_settings(dict, path, settings);

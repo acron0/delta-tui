@@ -2,10 +2,8 @@ use super::{Action, OpTrait};
 use crate::{
     Res,
     app::{App, State},
-    git,
     item_data::{ItemData, Ref},
     menu::arg::Arg,
-    picker::{PickerParams, PickerState},
     rebase_todo::RebaseTodo,
     screen,
     term::Term,
@@ -77,17 +75,11 @@ impl OpTrait for RebaseElsewhere {
 
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let args = app.state.pending_menu.as_ref().unwrap().args();
-            let picker = PickerState::with_refs(PickerParams {
-                prompt: "Rebase onto".into(),
-                refs: &git::branches_tags(&*app.state.repo()?)?,
-                exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                default: default_ref.clone().map(crate::item_data::Rev::Ref),
-                allow_custom_input: true,
-            });
-            crate::finder::choose(
+            super::choose_rev(
                 app,
                 term,
-                picker,
+                "Rebase onto",
+                default_ref.clone().map(crate::item_data::Rev::Ref),
                 Rc::new(move |app, term, rev| rebase_elsewhere(app, term, &rev, &args)),
             )
         }))

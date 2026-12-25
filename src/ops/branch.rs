@@ -7,9 +7,8 @@ use crate::{
         self, does_branch_exist, get_current_branch, get_current_branch_name, is_branch_merged,
         remote::get_branch_upstream,
     },
-    item_data::{ItemData, Ref},
+    item_data::{ItemData, Ref, Rev},
     menu::arg::Arg,
-    picker::{PickerParams, PickerState},
     term::Term,
 };
 use std::{process::Command, rc::Rc};
@@ -22,17 +21,12 @@ pub(crate) struct Checkout;
 impl OpTrait for Checkout {
     fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let picker = PickerState::with_refs(PickerParams {
-                prompt: "Checkout".into(),
-                refs: &git::branches_tags(&*app.state.repo()?)?,
-                exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                default: app.selected_rev(),
-                allow_custom_input: true,
-            });
-            crate::finder::choose(
+            let default = app.selected_rev();
+            super::choose_rev(
                 app,
                 term,
-                picker,
+                "Checkout",
+                default,
                 Rc::new(|app, term, rev| checkout(app, term, &rev)),
             )
         }))
@@ -125,17 +119,13 @@ impl OpTrait for Delete {
         let default = target.rev();
 
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let picker = PickerState::with_branches(PickerParams {
-                prompt: "Delete".into(),
-                refs: &git::branches(&*app.state.repo()?, None)?,
-                exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                default: default.clone(),
-                allow_custom_input: false,
-            });
-            crate::finder::choose(
+            let head = git::head_ref(&*app.state.repo()?)?;
+            choose_branch(
                 app,
                 term,
-                picker,
+                "Delete",
+                default.clone(),
+                head,
                 Rc::new(|app, term, branch_name| delete(app, term, &branch_name)),
             )
         }))
@@ -144,6 +134,24 @@ impl OpTrait for Delete {
     fn display(&self, _state: &State) -> String {
         "Delete branch".into()
     }
+}
+
+/// Open a finder asking `prompt` for one of the repository's local branches, `default` first and
+/// `exclude` left out; `chosen` is done with it.
+fn choose_branch(
+    app: &mut App,
+    term: &mut Term,
+    prompt: &str,
+    default: Option<Rev>,
+    exclude: Option<Ref>,
+    chosen: crate::finder::Chosen,
+) -> Res<()> {
+    let items = crate::picker::branch_items(
+        &git::branches(&*app.state.repo()?, None)?,
+        exclude.as_ref(),
+        default.as_ref(),
+    );
+    crate::finder::choose(app, term, prompt, items, false, chosen)
 }
 
 pub fn delete(app: &mut App, term: &mut Term, branch_name: &str) -> Res<()> {
@@ -176,17 +184,12 @@ impl OpTrait for Rename {
         let default = target.rev();
 
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let picker = PickerState::with_branches(PickerParams {
-                prompt: "Rename branch".into(),
-                refs: &git::branches(&*app.state.repo()?, None)?,
-                exclude_ref: None,
-                default: default.clone(),
-                allow_custom_input: false,
-            });
-            crate::finder::choose(
+            choose_branch(
                 app,
                 term,
-                picker,
+                "Rename branch",
+                default.clone(),
+                None,
                 Rc::new(|app, term, old_name| {
                     let new_name = app.prompt(
                         term,

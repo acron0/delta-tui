@@ -9,7 +9,7 @@ use crate::{
     error::Error,
     git::diff::Diff,
     item_data::ItemData,
-    picker::{PickerData, PickerItem, PickerState},
+    picker::{PickerData, PickerItem},
     pr::{
         self, CommentEditor, EditorTarget, OpenThreads, PrBackend, Side, ViewedState,
         github::{GitHubPr, PrState as GitHubPrState},
@@ -1622,7 +1622,9 @@ fn pick_and_send_prompt(app: &mut App, term: &mut Term) -> Res<()> {
     crate::finder::choose(
         app,
         term,
-        PickerState::new("Agent prompt", items, false),
+        "Agent prompt",
+        items,
+        false,
         Rc::new(|app, term, name| send_named_prompt(app, term, &name)),
     )
 }
@@ -2475,12 +2477,15 @@ pub(crate) fn reattach_commit_thread(thread_id: String) -> Action {
         crate::finder::choose(
             app,
             term,
-            PickerState::new("Reattach thread to commit", commits, false),
+            "Reattach thread to commit",
+            commits,
+            false,
             Rc::new(move |app, _term, chosen| {
-                let ws = threads
-                    .backend
-                    .as_workspace()
-                    .expect("a workspace's, as checked when the finder opened");
+                let Some(ws) = threads.backend.as_workspace() else {
+                    return Err(Error::Threads(
+                        "Only commit threads can be reattached".to_owned(),
+                    ));
+                };
                 let repo = app.state.repo()?;
                 let msg = ws.reattach_commit_thread(&thread_id, &repo, &chosen)?;
                 threads.reread_threads()?;

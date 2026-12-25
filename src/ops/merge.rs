@@ -1,12 +1,9 @@
 use super::{Action, OpTrait};
-use crate::git;
-use crate::picker::PickerParams;
 use crate::{
     Res,
     app::{App, State},
     item_data::ItemData,
     menu::arg::Arg,
-    picker::PickerState,
     term::Term,
 };
 
@@ -67,17 +64,11 @@ impl OpTrait for Merge {
         let rev = target.rev();
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let args = app.state.pending_menu.as_ref().unwrap().args();
-            let picker = PickerState::with_refs(PickerParams {
-                prompt: "Merge".into(),
-                refs: &git::branches_tags(&*app.state.repo()?)?,
-                exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                default: rev.clone(),
-                allow_custom_input: true,
-            });
-            crate::finder::choose(
+            super::choose_rev(
                 app,
                 term,
-                picker,
+                "Merge",
+                rev.clone(),
                 Rc::new(move |app, term, rev| merge(app, term, &rev, &args)),
             )
         }))
