@@ -436,19 +436,11 @@ pub(crate) fn file_renderer_command(
     }
     cmd.arg("--file-name")
         .arg(display_path)
-        .arg(disk_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .arg(disk_path);
     Some(cmd)
 }
 
-/// What a file renderer from [`file_renderer_command`] prints, or what went wrong.
-pub(crate) fn run_file_renderer(cmd: Command) -> Result<String, String> {
-    run_renderer(cmd, None, &Killer::default())
-}
-
-/// A renderer process run on another thread, which this thread can kill.
+/// A process run by [`run_command`], which another thread can kill.
 #[derive(Clone, Default)]
 pub(crate) struct Killer(Arc<Mutex<Run>>);
 
@@ -492,81 +484,6 @@ impl Killer {
             _ => None,
         }
     }
-}
-
-/// What the renderer `cmd` prints, given `input` on its stdin if any, or what went wrong. It
-/// can be killed with `killer`.
-pub(crate) fn run_renderer(
-    mut cmd: Command,
-    input: Option<String>,
-    killer: &Killer,
-) -> Result<String, String> {
-    use std::io::Read;
-    let program = cmd.get_program().to_string_lossy().into_owned();
-    let failed = |err: std::io::Error| format!("failed to run {program}: {err}");
-    let killed = || format!("{program} was stopped");
-    let mut child = cmd
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(failed)?;
-    let stdin = child.stdin.take();
-    let mut stdout = child.stdout.take().expect("stdout was piped");
-    let mut stderr = child.stderr.take().expect("stderr was piped");
-    if !killer.hold(child) {
-        return Err(killed());
-    }
-
-    // The input is written, and errors read, on threads of their own, so that a renderer whose
-    // pipes fill does not wait on us while we wait on it.
-    let writer = stdin
-        .zip(input)
-        .map(|(mut stdin, input)| std::thread::spawn(move || stdin.write_all(input.as_bytes())));
-    let errors = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stderr.read_to_string(&mut text);
-        text
-    });
-    let mut out = vec![];
-    let read = stdout.read_to_end(&mut out);
-    let errors = errors.join().unwrap_or_default();
-    if let Some(writer) = writer {
-        let _ = writer.join();
-    }
-
-    let Some(mut child) = killer.release() else {
-        return Err(killed());
-    };
-    let status = child.wait().map_err(failed)?;
-    read.map_err(failed)?;
-    if !status.success() {
-        let msg = errors.trim();
-        return Err(if msg.is_empty() {
-            format!("{program} exited with {status}")
-        } else {
-            msg.to_owned()
-        });
-    }
-    Ok(String::from_utf8_lossy(&out).into_owned())
-}
-
-/// Render a whole file directly through `cat_command` (e.g. `delta --paging=never cat --color=always`) with
-/// OSC 1717 V1 metadata, avoiding a synthetic diff.
-pub(crate) fn render_file_with_cat(
-    command: &[String],
-    params: &crate::items::RenderParams,
-    dir: Option<&Path>,
-    display_path: &str,
-    disk_path: &Path,
-) -> Result<String, String> {
-    let cmd = file_renderer_command(command, params, dir, display_path, disk_path, None, None)
-        .ok_or_else(|| "cat_command is empty".to_owned())?;
-    run_file_renderer(cmd)
 }
 
 /// Whether `path` has a markdown file extension.
@@ -685,7 +602,7 @@ impl RendererSpec {
         if let Some(dir) = &self.dir {
             command.current_dir(dir);
         }
-        run_command(program, command, Some(input))
+        run_renderer(command, Some(input), &Killer::default()).map(Some)
     }
 }
 
@@ -697,60 +614,118 @@ pub(crate) fn run_with_env(
     dir: Option<&Path>,
     env: &[(&str, String)],
 ) -> Result<Option<String>, String> {
-    let Some(program) = command.first() else {
-        return Ok(None);
-    };
     let Some(mut command) = renderer_command(command, params, dir) else {
         return Ok(None);
     };
     command.envs(env.iter().map(|(name, value)| (name, value)));
-    run_command(program, command, input)
+    run_renderer(command, input, &Killer::default()).map(Some)
 }
 
-fn run_command(
-    program: &str,
+/// What the renderer `command` prints, given `input` on its stdin if any, or what to tell the
+/// user if it fails. It can be killed with `killer`.
+pub(crate) fn run_renderer(
+    command: Command,
+    input: Option<&str>,
+    killer: &Killer,
+) -> Result<String, String> {
+    let program = command.get_program().to_owned();
+    run_command(command, input, killer).map_err(|failure| {
+        let message = failure.of_renderer(&program);
+        log::warn!("{message}");
+        message
+    })
+}
+
+/// Why [`run_command`] has no output to give.
+pub(crate) enum Failure {
+    NotStarted(std::io::Error),
+    /// It exited unsuccessfully, having said `said` on stderr.
+    Exited {
+        said: String,
+        status: std::process::ExitStatus,
+    },
+    /// Its output could not be read, or it could not be waited for.
+    Broken(std::io::Error),
+    Killed,
+}
+
+impl Failure {
+    /// What to tell the user when the renderer `program` failed so.
+    pub(crate) fn of_renderer(&self, program: &OsStr) -> String {
+        match self {
+            Failure::NotStarted(error) => not_started_message(program, error),
+            Failure::Exited { said, status } => failure_message(program, said, status),
+            Failure::Broken(error) => failure_message(program, "", error),
+            Failure::Killed => format!("{} was stopped", name_of(program)),
+        }
+    }
+
+    /// What to tell the user when the shell command `command` they configured failed so.
+    pub(crate) fn of_command(&self, command: &str) -> String {
+        match self {
+            Failure::NotStarted(error) => format!("{command} could not be started: {error}"),
+            Failure::Exited { said, status } => match said.trim() {
+                "" => format!("{command} exited with {status}"),
+                said => format!("{command}: {said}"),
+            },
+            Failure::Broken(error) => format!("{command}: {error}"),
+            Failure::Killed => format!("{command} was stopped"),
+        }
+    }
+}
+
+/// What `command` prints to stdout, given `input` on its stdin if any. It can be killed with
+/// `killer`.
+pub(crate) fn run_command(
     mut command: Command,
     input: Option<&str>,
-) -> Result<Option<String>, String> {
-    command
+    killer: &Killer,
+) -> Result<String, Failure> {
+    use std::io::Read;
+    let mut child = command
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = command
+        .stderr(Stdio::piped())
         .spawn()
-        .inspect_err(|e| log::warn!("renderer '{program}' failed to spawn: {e}"))
-        .map_err(|e| not_started_message(program.as_ref(), &e))?;
+        .map_err(Failure::NotStarted)?;
+    let stdin = child.stdin.take();
+    let mut stdout = child.stdout.take().expect("stdout was piped");
+    let mut stderr = child.stderr.take().expect("stderr was piped");
+    if !killer.hold(child) {
+        return Err(Failure::Killed);
+    }
 
-    // Write stdin on a separate thread so a full stdout pipe can't deadlock us.
-    let writer = input.map(|input| {
-        let mut stdin = child.stdin.take().expect("stdin was piped");
+    // The input is written, and stderr read, on threads of their own, so that a process whose
+    // pipes fill does not wait on us while we wait on it.
+    let writer = stdin.zip(input).map(|(mut stdin, input)| {
         let input = input.to_owned();
         thread::spawn(move || stdin.write_all(input.as_bytes()))
     });
-
-    let output = child.wait_with_output();
+    let said = thread::spawn(move || {
+        let mut text = vec![];
+        let _ = stderr.read_to_end(&mut text);
+        String::from_utf8_lossy(&text).into_owned()
+    });
+    let mut out = vec![];
+    let read = stdout.read_to_end(&mut out);
+    let said = said.join().unwrap_or_default();
     if let Some(writer) = writer {
         let _ = writer.join();
     }
-    let Ok(output) = output else {
-        return Ok(None);
+
+    let Some(mut child) = killer.release() else {
+        return Err(Failure::Killed);
     };
-
-    if !output.status.success() {
-        log::warn!("renderer '{program}' exited with {}", output.status);
-        return Err(failure_message(
-            program.as_ref(),
-            &String::from_utf8_lossy(&output.stderr),
-            output.status,
-        ));
+    let status = child.wait().map_err(Failure::Broken)?;
+    read.map_err(Failure::Broken)?;
+    if !status.success() {
+        return Err(Failure::Exited { said, status });
     }
-
-    Ok(Some(String::from_utf8_lossy(&output.stdout).into_owned()))
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// The renderer `program`'s name, as messages to the user call it.

@@ -618,7 +618,7 @@ impl Finder {
                     params,
                     &disk_path,
                     &path,
-                    lines,
+                    Some(lines),
                     line,
                 );
                 std::thread::spawn(move || {
@@ -753,7 +753,8 @@ fn run_preview(
 ) -> Result<Content, String> {
     let mut cmd = Command::new("sh");
     cmd.arg("-c").arg(command).current_dir(root);
-    let output = crate::diff_renderer::run_renderer(cmd, None, killer)?;
+    let output = crate::diff_renderer::run_command(cmd, None, killer)
+        .map_err(|failure| failure.of_command(command))?;
     let output = match markdown {
         None => output,
         Some((renderer, width, features)) => renderer

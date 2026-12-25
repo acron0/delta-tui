@@ -501,6 +501,27 @@ fn the_preview_renders_a_file_as_the_file_view_does_without_a_cat_command() {
     wait_for_preview(&mut ctx, &mut app, "one contents");
 }
 
+/// A `cat-command` that fails is reported in the preview in the words the file view uses.
+#[test]
+fn a_failing_cat_command_is_reported_alike_in_the_preview_and_the_file_view() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let failing = "echo 'cat broke' >&2; exit 1";
+    let mut app = init(&mut ctx, vec!["sh".into(), "-c".into(), failing.into()]);
+    let message = "sh could not draw this view: cat broke. Check your sh config.";
+
+    ctx.update(&mut app, keys(".zz-one"));
+    wait_for_preview(&mut ctx, &mut app, message);
+
+    ctx.update(&mut app, keys("<enter>"));
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert!(
+        ctx.redact_buffer().contains(message),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
 /// A preview the cursor has moved past is not rendered to the end: a key held down would
 /// otherwise start a renderer for every item it passes.
 #[test]

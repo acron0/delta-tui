@@ -125,7 +125,7 @@ pub(crate) struct RenderedFile {
 
 /// The first `lines` of the file at `disk_path`, rendered as the file view renders it, for a
 /// finder's preview. It runs on another thread, so it takes only what can be sent there: the
-/// renderer command the main thread built for it ([`file_renderer`]), or the markdown renderer.
+/// [`file_renderer`] the main thread chose for it.
 pub(crate) fn render_file(
     renderer: FileRenderer,
     disk_path: &std::path::Path,
@@ -140,53 +140,69 @@ pub(crate) fn render_file(
         .map(|line| format!("{line}\n"))
         .collect();
     let patch = whole_file_patch(display_path, &raw);
-    let rendered = match renderer {
-        FileRenderer::Markdown {
-            renderer,
-            width,
-            features,
-        } => renderer
-            .render(
-                &raw,
-                width,
-                display_path,
-                crate::config::MarkdownSubject::File,
-                &features,
-            )
-            .unwrap_or_else(|| Err("the markdown renderer is not set".to_owned())),
-        FileRenderer::Command(command) => crate::diff_renderer::run_renderer(command, None, killer),
-        FileRenderer::Patch(command) => {
-            crate::diff_renderer::run_renderer(command, Some(patch.clone()), killer)
-        }
-        FileRenderer::None => Err("no renderer for files is set".to_owned()),
-    };
+    let rendered = renderer.render(&raw, &patch, display_path, killer);
     Ok(RenderedFile { patch, rendered })
 }
 
-/// What renders a file whole, built on the main thread to be run on another.
+/// What renders a file whole: chosen, and its command built, on the main thread, to be run there
+/// or on another.
 pub(crate) enum FileRenderer {
     Markdown {
         renderer: crate::config::MarkdownRenderer,
         width: usize,
         features: Vec<String>,
     },
-    /// `cat-command`, asked for the file's first lines.
-    Command(std::process::Command),
-    /// The diff renderer, given the file as a patch, as the file view renders a file without a
     /// `cat-command`.
+    Command(std::process::Command),
+    /// The diff renderer, given the file as a patch.
     Patch(std::process::Command),
     None,
 }
 
-/// What renders the file `display_path` at `disk_path` whole, as the file view does, asking for
-/// its first `lines`.
+impl FileRenderer {
+    /// What renders `raw`, the text of the file `display_path`, whose patch is `patch`.
+    fn render(
+        self,
+        raw: &str,
+        patch: &str,
+        display_path: &str,
+        killer: &crate::diff_renderer::Killer,
+    ) -> Result<String, String> {
+        match self {
+            FileRenderer::Markdown {
+                renderer,
+                width,
+                features,
+            } => renderer
+                .render(
+                    raw,
+                    width,
+                    display_path,
+                    crate::config::MarkdownSubject::File,
+                    &features,
+                )
+                .unwrap_or_else(|| Err("the markdown renderer is not set".to_owned())),
+            FileRenderer::Command(command) => {
+                crate::diff_renderer::run_renderer(command, None, killer)
+            }
+            FileRenderer::Patch(command) => {
+                crate::diff_renderer::run_renderer(command, Some(patch), killer)
+            }
+            FileRenderer::None => Err("no renderer for files is set".to_owned()),
+        }
+    }
+}
+
+/// What renders the file `display_path` at `disk_path` whole, as the file view and a finder's
+/// preview do, asking for only its first `lines` if given, and with the line `highlight`
+/// highlighted.
 pub(crate) fn file_renderer(
     config: &Config,
     repo: Option<&Repository>,
     params: &RenderParams,
     disk_path: &std::path::Path,
     display_path: &str,
-    lines: usize,
+    lines: Option<usize>,
     highlight: Option<u32>,
 ) -> FileRenderer {
     // A line to highlight is in the file's source, so markdown is shown as source then.
@@ -209,7 +225,7 @@ pub(crate) fn file_renderer(
         dir,
         display_path,
         disk_path,
-        Some(lines),
+        lines,
         highlight,
     ) {
         return FileRenderer::Command(command);
@@ -596,60 +612,39 @@ impl Source {
                 disk_path,
                 display_path,
             } => {
-                let mut shape = Shape::Diff {
-                    diff_type: DiffType::TreeToTree,
-                    named_commit: false,
-                    show_commit: None,
-                    stat: Stat::No,
-                    truncated: false,
-                    whole_file: true,
-                    images_in: None,
-                    log: false,
-                };
                 let raw = whole_file_content(disk_path, display_path)?;
                 let patch = whole_file_patch(display_path, &raw);
-                if crate::diff_renderer::is_markdown_path(display_path)
-                    && !params.features.iter().any(|f| f == "-render-markdown")
-                    && let Some(rendered) = config.general.markdown_renderer.render(
-                        &raw,
-                        params.width(),
-                        display_path,
-                        crate::config::MarkdownSubject::File,
-                        &params.features,
-                    )
-                {
-                    if config.general.inline_images == crate::config::InlineImages::Sixel
-                        && let Shape::Diff { images_in, .. } = &mut shape
-                    {
-                        *images_in = disk_path.parent().map(std::path::Path::to_owned);
+                let renderer =
+                    file_renderer(config, repo, params, disk_path, display_path, None, None);
+                match renderer {
+                    // The diff renderer streams the patch, as it does a diff's.
+                    FileRenderer::Patch(_) | FileRenderer::None => {
+                        (Input::Text(patch), whole_file_shape(None), None)
                     }
-                    return Ok((Stream::from_rendered(patch, rendered), shape));
+                    renderer => {
+                        let images_in = match renderer {
+                            FileRenderer::Markdown { .. }
+                                if config.general.inline_images
+                                    == crate::config::InlineImages::Sixel =>
+                            {
+                                disk_path.parent().map(std::path::Path::to_owned)
+                            }
+                            _ => None,
+                        };
+                        let rendered = renderer.render(
+                            &raw,
+                            &patch,
+                            display_path,
+                            &crate::diff_renderer::Killer::default(),
+                        );
+                        let stream = Stream::from_rendered(patch, rendered);
+                        return Ok((stream, whole_file_shape(images_in)));
+                    }
                 }
-                if !config.general.diff_renderer.cat_command.is_empty() {
-                    let rendered = crate::diff_renderer::render_file_with_cat(
-                        &config.general.diff_renderer.cat_command,
-                        params,
-                        repo.and_then(|r| r.workdir()),
-                        display_path,
-                        disk_path,
-                    );
-                    return Ok((Stream::from_rendered(patch, rendered), shape));
-                }
-                (Input::Text(patch), shape, None)
             }
             Source::Rendered(file) => {
-                let shape = Shape::Diff {
-                    diff_type: DiffType::TreeToTree,
-                    named_commit: false,
-                    show_commit: None,
-                    stat: Stat::No,
-                    truncated: false,
-                    whole_file: true,
-                    images_in: None,
-                    log: false,
-                };
                 let stream = Stream::from_rendered(file.patch.clone(), file.rendered.clone());
-                return Ok((stream, shape));
+                return Ok((stream, whole_file_shape(None)));
             }
             Source::Unstructured { text, truncated } => (
                 Input::Text(text.clone()),
@@ -713,6 +708,20 @@ impl Source {
         )
         .map_err(Error::GitDiff)?;
         Ok((stream, shape))
+    }
+}
+
+/// The shape of a file whole (see [`Source::File`]), whose images in `images_in` are drawn.
+fn whole_file_shape(images_in: Option<std::path::PathBuf>) -> Shape {
+    Shape::Diff {
+        diff_type: DiffType::TreeToTree,
+        named_commit: false,
+        show_commit: None,
+        stat: Stat::No,
+        truncated: false,
+        whole_file: true,
+        images_in,
+        log: false,
     }
 }
 
