@@ -31,9 +31,6 @@ fn search(ctx: &mut TestContext, app: &mut App, query: &str, matched: usize) {
     ctx.wait_for_finder(app, |finder| finder.matched() == matched);
 }
 
-/// right, from the filter with nothing in it: with a query typed, right moves the text cursor.
-const GOES_IN: &str = "<ctrl+s><right>";
-
 #[test]
 fn issues_searches_the_repositorys_issues_as_the_query_changes() {
     let mut ctx = setup_clone!();
@@ -81,15 +78,15 @@ fn an_issues_preview_is_the_issue_and_its_comments() {
     );
 }
 
-/// right writes the issue and its comments to a markdown file, and opens it in the file view,
+/// enter writes the issue and its comments to a markdown file, and opens it in the file view,
 /// where it can be discussed with an agent.
 #[test]
-fn right_opens_the_issue_as_a_markdown_file() {
+fn enter_opens_the_issue_as_a_markdown_file() {
     let mut ctx = setup_clone!();
     let mut app = init_with_issues(&mut ctx);
     search(&mut ctx, &mut app, "crash", 1);
 
-    ctx.update(&mut app, keys(GOES_IN));
+    ctx.update(&mut app, keys("<enter>"));
 
     let file = ctx
         .dir

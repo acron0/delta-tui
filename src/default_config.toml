@@ -270,9 +270,10 @@ confirm_discard = "line"
 #              or `provider config`, a list delta tui gives: its settings, as JSON lines with
 #              the fields `name`, `description`, `default` and `value`. A `{query}` in a
 #              command is filled in with the query, typed between its quotes in the
-#              command, and while there is none, the source does not run. files and search have none here: delta tui
-#              chooses theirs by what is installed. files lists with fd, else with find (on
-#              Windows, git ls-files); search searches with rg, else with git grep.
+#              command, and while there is none, the source does not run. files and search
+#              have none here: delta tui chooses theirs by what is installed. files lists with
+#              fd, else with find (on Windows, git ls-files); search searches with rg, else
+#              with git grep.
 #   items    - how its lines are read: `lines` (the default), each the item with the field
 #              `text`; `json`, each an object with `display`, optionally `match` (what the
 #              filter matches) and `id` (what keeps the cursor on the item when the list is made
@@ -286,19 +287,17 @@ confirm_discard = "line"
 #   tree     - `true` if the items are paths, which ctrl+l then shows as a tree.
 #   preview  - `file <path> [<line>]`, `markdown <command>`, or `rows <command>`, whose output
 #              is shown as it is, colors included.
-#   <key>    - what the key, such as `right`, `enter` or `ctrl+o`, does with the selected item:
+#   <key>    - what the key, such as `enter` or `ctrl+o`, does with the selected item:
 #              `open <path> [<line>]` opens the file view, `edit <path> [<line>]` the editor,
 #              `alt-edit <path> [<line>]` the alt editor, `review <number or URL>` checks a
 #              GitHub PR out and opens its review, `run <command>` runs a shell command, and
-#              `op replace` replaces every match of an rg command with what is typed. right
-#              goes into the item, so it must open something in delta tui; it does so only with
-#              nothing typed, as with text typed it moves the text cursor.
+#              `op replace` replaces every match of an rg command with what is typed. left and
+#              right move the text cursor, so an app cannot bind them.
 # `{name}` is filled in with the selected item's field of that name, quoted for the shell. An
 # argument written `$(<command>)` is what the command prints.
 [general.apps.files]
 tree = "true"
 preview = "file {text}"
-right = "open {text}"
 enter = "open {text}"
 
 # `,` opens search.
@@ -306,7 +305,6 @@ enter = "open {text}"
 items = "grep"
 start = "command"
 preview = "file {file} {line}"
-right = "open {file} {line}"
 enter = "open {file} {line}"
 "ctrl+r" = "op replace"
 
@@ -316,11 +314,10 @@ enter = "open {file} {line}"
 source = "gh pr list --json number,title,author,url --jq '.[] | {display: \"#\\(.number) \\(.title) (\\(.author.login))\", id: (.number | tostring), number: (.number | tostring), url}'"
 items = "json"
 preview = "markdown gh pr view {number} --json title,author,body --jq '\"# \\(.title)\\n\\nby \\(.author.login)\\n\\n\\(.body)\"'"
-right = "review {number}"
 enter = "review {number}"
 "ctrl+o" = "run gh pr view --web {number}"
 
-# Searching the repository's GitHub issues. right opens one, with its comments, as a markdown file
+# Searching the repository's GitHub issues. enter opens one, with its comments, as a markdown file
 # in the repository's git directory, where it can be discussed with an agent; it is not synced
 # with GitHub. It has no key of its own: give it one with `feature-key = issues <key>`.
 [general.apps.issues]
@@ -329,7 +326,7 @@ items = "json"
 start = "command"
 debounce = "300ms"
 preview = '''markdown gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))''''
-right = '''open $(f="$(git rev-parse --git-common-dir)/delta/issues/{number}.md" && mkdir -p "$(dirname "$f")" && gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))' > "$f" && echo "$f")'''
+enter = '''open $(f="$(git rev-parse --git-common-dir)/delta/issues/{number}.md" && mkdir -p "$(dirname "$f")" && gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))' > "$f" && echo "$f")'''
 "ctrl+o" = "run gh issue view --web {number}"
 
 # Finding a setting of delta tui by its name or what it does, with its help, its

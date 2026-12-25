@@ -317,7 +317,7 @@ fn a_files_preview_asks_for_only_its_first_lines() {
 /// The finder is a screen: what it opens goes on top of it, and coming back finds it as it was,
 /// drawn in the first frame after the key.
 #[test]
-fn right_opens_the_file_view_and_left_returns_to_the_finder_as_it_was() {
+fn enter_opens_the_file_view_and_left_returns_to_the_finder_as_it_was() {
     let mut ctx = setup_clone!();
     for n in 0..30 {
         fs::write(
@@ -326,14 +326,14 @@ fn right_opens_the_file_view_and_left_returns_to_the_finder_as_it_was() {
         )
         .unwrap();
     }
-    // Only these files listed, so that right opens one with nothing typed.
+    // Only these files listed, so that enter opens one with nothing typed.
     let mut app = init_with_file_command(&mut ctx, "ls zz-*");
     type_and_wait(&mut ctx, &mut app, ".", 30);
     ctx.update(&mut app, keys(&"<down>".repeat(15)));
     let before = ctx.finder();
     let selected = before.selected().unwrap();
 
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
     assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
     let n = selected.trim_start_matches("zz-").trim_end_matches(".txt");
     let n: u32 = n.parse().unwrap();
@@ -373,7 +373,7 @@ fn returning_to_the_finder_previews_the_file_as_it_now_is() {
     let mut app = init_with_fake_cat(&mut ctx);
     ctx.update(&mut app, keys(".zz-one"));
     wait_for_preview(&mut ctx, &mut app, "one contents");
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     fs::write(ctx.dir.join("zz-one.txt"), "one edited\n").unwrap();
     ctx.update(&mut app, keys("<left>"));
@@ -458,11 +458,11 @@ pub(super) fn row_styles(ctx: &TestContext, text: &str, x: usize) -> [(String, S
 fn the_finders_selected_row_and_matches_look_like_a_screens() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
-    // Only zz-one.txt listed, so that right opens it with nothing typed; the filter is typed
+    // Only zz-one.txt listed, so that enter opens it with nothing typed; the filter is typed
     // after coming back.
     let mut app = init_with_file_command(&mut ctx, "ls zz-o*");
     type_and_wait(&mut ctx, &mut app, ".", 1);
-    ctx.update(&mut app, keys("<right><down>"));
+    ctx.update(&mut app, keys("<enter><down>"));
     assert!(
         cursor_row(&ctx).contains("one contents"),
         "{}",
@@ -674,7 +674,7 @@ fn returning_runs_file_command_again_and_keeps_the_cursor_on_its_item() {
     ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
     ctx.update(&mut app, keys("<down>"));
     assert_eq!(ctx.finder().selected().unwrap(), "zz-c.txt");
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     held.hold();
     fs::write(ctx.dir.join("zz-a.txt"), "a\n").unwrap();
@@ -706,7 +706,7 @@ fn if_the_cursors_item_is_gone_after_returning_the_cursor_stays_where_it_was() {
     let mut app = init_with_file_command(&mut ctx, "ls zz-*");
     ctx.update(&mut app, keys("."));
     ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 3);
-    ctx.update(&mut app, keys("<down><right>"));
+    ctx.update(&mut app, keys("<down><enter>"));
 
     fs::remove_file(ctx.dir.join("zz-b.txt")).unwrap();
     ctx.update(&mut app, keys("<left>"));
@@ -768,9 +768,9 @@ fn lower_case_letters_match_either_case() {
     assert_eq!(finder.items().len(), 3);
 }
 
-/// right pressed while the list is still coming opens the item meant, once it has arrived.
+/// enter pressed while the list is still coming opens the item meant, once it has arrived.
 #[test]
-fn right_before_the_list_is_complete_opens_the_item_once_it_is() {
+fn enter_before_the_list_is_complete_opens_the_item_once_it_is() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
@@ -782,7 +782,7 @@ fn right_before_the_list_is_complete_opens_the_item_once_it_is() {
         held
     });
 
-    ctx.update(&mut app, keys(".<right>"));
+    ctx.update(&mut app, keys(".<enter>"));
 
     let _held = releaser.join().unwrap();
     assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
@@ -793,16 +793,16 @@ fn right_before_the_list_is_complete_opens_the_item_once_it_is() {
     );
 }
 
-/// right does not wait for a list that takes too long, and says so.
+/// enter does not wait for a list that takes too long, and says so.
 #[test]
-fn right_says_so_when_the_list_takes_too_long() {
+fn enter_says_so_when_the_list_takes_too_long() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
     let command = shell(&held.command(&["sh", "-c", "ls zz-*"]));
     let mut app = init_with_file_command(&mut ctx, &command);
 
-    ctx.update(&mut app, keys(".<right>"));
+    ctx.update(&mut app, keys(".<enter>"));
 
     let screen = ctx.redact_buffer();
     assert!(
@@ -863,9 +863,9 @@ fn ctrl_l_shows_the_tree_unfolded_down_to_the_selected_file_with_the_cursor_on_i
 }
 
 /// right on a folded directory unfolds it where it is; on an unfolded one it goes to its first
-/// entry; on a file it opens the file view.
+/// entry; enter on a file opens the file view.
 #[test]
-fn right_unfolds_a_directory_in_place_and_opens_a_file() {
+fn right_unfolds_a_directory_in_place_and_enter_opens_a_file() {
     let mut ctx = setup_clone!();
     let mut app = tree_files(&mut ctx);
     tree_at_a(&mut ctx, &mut app);
@@ -881,7 +881,7 @@ fn right_unfolds_a_directory_in_place_and_opens_a_file() {
     ctx.update(&mut app, keys("<right>"));
     assert_eq!(ctx.finder().selected().unwrap(), "c.txt");
 
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
     assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
     assert!(
         ctx.redact_buffer().contains("c contents"),
@@ -1048,7 +1048,7 @@ fn returning_to_the_tree_from_a_file_finds_it_as_it_was() {
     ctx.update(&mut app, keys("<up><up><right>"));
     let before = ctx.finder();
 
-    ctx.update(&mut app, keys("<down><right>"));
+    ctx.update(&mut app, keys("<down><enter>"));
     ctx.update(&mut app, keys("<left>"));
 
     let after = ctx.finder();
@@ -1284,13 +1284,13 @@ fn rows_wider_than_the_terminal_are_cut() {
 }
 
 #[test]
-fn right_opens_a_file_whose_name_has_a_space() {
+fn enter_opens_a_file_whose_name_has_a_space() {
     let mut ctx = setup_clone!();
     fs::write(ctx.dir.join("zz a b.txt"), "spaced contents\n").unwrap();
     let mut app = init_with_file_command(&mut ctx, "printf '%s\\n' 'zz a b.txt'");
     type_and_wait(&mut ctx, &mut app, ".", 1);
 
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     let screen = ctx.redact_buffer();
     assert!(!ctx.shows_finder(), "{screen}");
@@ -1360,11 +1360,10 @@ fn enter_opens_the_file_view() {
     );
 }
 
-/// With text typed, right only moves the text cursor, and at the end of the text does nothing:
-/// it never opens the item, so that holding it to reach the end does not. With nothing typed,
-/// right opens the item.
+/// right only moves the text cursor, and at the end of the text does nothing: it never opens the
+/// item, with text typed or without.
 #[test]
-fn right_opens_the_item_only_with_nothing_typed() {
+fn right_never_opens_the_item() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let mut app = init_with_file_command(&mut ctx, "printf 'zz-two.txt\\n'");
@@ -1377,12 +1376,7 @@ fn right_opens_the_item_only_with_nothing_typed() {
     ctx.update(&mut app, keys("<ctrl+u>"));
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     ctx.update(&mut app, keys("<right>"));
-    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
-    assert!(
-        ctx.redact_buffer().contains("two contents"),
-        "{}",
-        ctx.redact_buffer()
-    );
+    assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
 }
 
 /// Moving the text cursor, by a character or a word, does not run the source again: only a

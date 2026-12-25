@@ -161,16 +161,18 @@ impl App {
                     ));
                 }
             };
+            if combo[0] == (KeyModifiers::NONE, KeyCode::Left)
+                || combo[0] == (KeyModifiers::NONE, KeyCode::Right)
+            {
+                return Err(format!(
+                    "app {name}: {key} moves the text cursor in a finder: put what it does on another key, such as enter"
+                ));
+            }
             let action = parse_action(key, value.trim()).ok_or_else(|| {
                 format!(
                     "app {name}: {key} is '{value}', which is not open, edit, alt-edit, review or run and what to open, edit, review or run, or op replace"
                 )
             })?;
-            if key == "right" && action.target == Target::Run {
-                return Err(format!(
-                    "app {name}: right runs a command, but right opens something in delta tui: make it open, or put the command on another key"
-                ));
-            }
             keys.push((combo, action));
         }
         Ok(Self {
@@ -440,7 +442,7 @@ mod tests {
                 ("start", "command"),
                 ("debounce", "300ms"),
                 ("preview", "markdown notion-fetch {id}"),
-                ("right", "open $(notion-pull {id})"),
+                ("enter", "open $(notion-pull {id})"),
                 ("ctrl+o", "run open {url}"),
             ]),
         )
@@ -449,11 +451,11 @@ mod tests {
         assert_eq!(app.start, Mode::Command);
         assert_eq!(app.debounce, Duration::from_millis(300));
         assert!(matches!(app.preview, Some(Preview::Markdown(ref c)) if c == "notion-fetch {id}"));
-        let right = app
-            .action(&vec![(KeyModifiers::NONE, KeyCode::Right)])
+        let enter = app
+            .action(&vec![(KeyModifiers::NONE, KeyCode::Enter)])
             .unwrap();
-        assert_eq!(right.target, Target::Open);
-        assert!(matches!(right.argument, Argument::Command(ref c) if c == "notion-pull {id}"));
+        assert_eq!(enter.target, Target::Open);
+        assert!(matches!(enter.argument, Argument::Command(ref c) if c == "notion-pull {id}"));
         let ctrl_o = app
             .action(&vec![(KeyModifiers::CONTROL, KeyCode::Char('o'))])
             .unwrap();
@@ -461,16 +463,17 @@ mod tests {
     }
 
     #[test]
-    fn right_may_not_run_a_command() {
-        let error = App::parse(
-            "notion",
-            &parts(&[("source", "x"), ("right", "run open {url}")]),
-        )
-        .unwrap_err();
-        assert_eq!(
-            error,
-            "app notion: right runs a command, but right opens something in delta tui: make it open, or put the command on another key"
-        );
+    fn left_and_right_are_not_an_apps_keys() {
+        for key in ["left", "right"] {
+            let error =
+                App::parse("notion", &parts(&[("source", "x"), (key, "open {path}")])).unwrap_err();
+            assert_eq!(
+                error,
+                format!(
+                    "app notion: {key} moves the text cursor in a finder: put what it does on another key, such as enter"
+                )
+            );
+        }
     }
 
     #[test]

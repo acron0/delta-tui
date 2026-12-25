@@ -121,12 +121,12 @@ fn a_prs_preview_is_its_description() {
 }
 
 #[test]
-fn right_checks_the_pr_out_and_opens_its_review() {
+fn enter_checks_the_pr_out_and_opens_its_review() {
     let mut ctx = setup_clone!();
     let (mut app, github) = init_with_prs(&mut ctx);
     open(&mut ctx, &mut app);
 
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     assert_eq!(head_branch(&ctx), "feature");
     assert!(github.asked_for.borrow().contains(&Some("7".to_owned())));
@@ -147,7 +147,7 @@ fn reviewing_a_pr_over_uncommitted_changes_says_so_and_changes_nothing() {
     fs::write(ctx.dir.join("lines.txt"), "changed\n").unwrap();
     open(&mut ctx, &mut app);
 
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     assert_eq!(head_branch(&ctx), "main");
     assert_eq!(

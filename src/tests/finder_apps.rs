@@ -162,7 +162,7 @@ fn an_app_defined_as_files_is_drawn_as_files_is() {
             finder.selected().is_some_and(|row| row == "zz-dir/")
         });
         drawn.push(ctx.redact_buffer());
-        ctx.update(&mut app, keys("<right><right>"));
+        ctx.update(&mut app, keys("<right><enter>"));
         drawn.push(ctx.redact_buffer());
         ctx.update(&mut app, keys("<left>"));
         ctx.wait_for_finder(&mut app, |finder| {
@@ -354,12 +354,12 @@ fn an_action_whose_argument_is_a_command_opens_what_the_command_printed() {
         &[
             ("source", &pages()),
             ("items", "json"),
-            ("right", &format!("open $({pull})")),
+            ("enter", &format!("open $({pull})")),
         ],
     );
     open(&mut ctx, &mut app, 2);
 
-    ctx.update(&mut app, keys("<down><right>"));
+    ctx.update(&mut app, keys("<down><enter>"));
 
     let screen = ctx.redact_buffer();
     assert!(!ctx.shows_finder(), "{screen}");
@@ -412,17 +412,17 @@ fn a_preview_using_a_field_the_item_lacks_says_what_to_change() {
 /// What is wrong with an app is said on startup, with what else is wrong with the config, and
 /// not only when the app is opened.
 #[test]
-fn an_app_whose_right_runs_a_command_is_refused_on_startup() {
+fn an_app_binding_right_is_refused_on_startup() {
     let config = crate::config::configured_with(
         "",
-        "[delta]\n\tapp = notion source notion-search {query}\n\tapp = notion right run open {url}\n",
+        "[delta]\n\tapp = notion source notion-search {query}\n\tapp = notion right open {path}\n",
         None,
     )
     .unwrap();
     assert_eq!(
         config.binding_errors,
         [
-            "- app notion: right runs a command, but right opens something in delta tui: make it open, or put the command on another key"
+            "- app notion: right moves the text cursor in a finder: put what it does on another key, such as enter"
         ]
     );
 }
@@ -433,7 +433,7 @@ fn listed_by_a_file(ctx: &mut TestContext, items: &[&str], preview: Option<&str>
     let mut parts = vec![
         ("source", "cat items.jsonl"),
         ("items", "json"),
-        ("right", "open {path}"),
+        ("enter", "open {path}"),
     ];
     if let Some(preview) = preview {
         parts.push(("preview", preview));
@@ -456,7 +456,7 @@ fn the_cursor_stays_on_its_item_by_its_id_when_the_source_runs_again() {
         None,
     );
     open(&mut ctx, &mut app, 2);
-    ctx.update(&mut app, keys("<down><right>"));
+    ctx.update(&mut app, keys("<down><enter>"));
     assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
 
     fs::write(
@@ -497,7 +497,7 @@ fn returning_runs_the_preview_of_the_item_acted_on_again_and_no_other() {
     ctx.wait_for_finder(&mut app, |finder| {
         finder.preview_text().contains("preview of b: b")
     });
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     fs::write(ctx.dir.join("b.txt"), "b, edited\n").unwrap();
     ctx.update(&mut app, keys("<left>"));
@@ -560,7 +560,7 @@ fn each_app(test: &str, source: impl Fn(&Held) -> String) -> Vec<EachApp> {
             // What is tested is the finder, whatever its app lists and does with an item: the
             // app's items and targets have tests of their own.
             parts.insert("items".to_owned(), "lines".to_owned());
-            parts.insert("right".to_owned(), "open {text}".to_owned());
+            parts.insert("enter".to_owned(), "open {text}".to_owned());
             let app = ctx.init_app();
             EachApp {
                 name,
@@ -662,7 +662,7 @@ fn every_app_returned_to_is_drawn_as_it_was_and_lists_again() {
     }) {
         ctx.update(&mut app, keys(&key));
         ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
-        ctx.update(&mut app, keys("<down><right>"));
+        ctx.update(&mut app, keys("<down><enter>"));
         assert!(!ctx.shows_finder(), "{name}: {}", ctx.redact_buffer());
 
         held.hold();

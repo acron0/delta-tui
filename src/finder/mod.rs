@@ -422,15 +422,6 @@ impl Finder {
         }
     }
 
-    /// Whether nothing is typed in the input mode: in the command, no query, and the command as
-    /// the app has it.
-    fn nothing_typed(&self) -> bool {
-        match self.mode {
-            Mode::Command => self.query.is_empty() && self.command == self.app.source,
-            Mode::Filter => self.input.value.is_empty(),
-        }
-    }
-
     /// Edit what is typed as `apply` edits a text input, and if it changed run the command or
     /// filter again.
     fn edit(&mut self, apply: impl Fn(&mut TextInput)) {
@@ -1254,17 +1245,11 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
         return palette::open(app, term);
     }
     let finder = finder_mut(app).unwrap();
-    // In the list, left and right move the text cursor, by a word with alt or ctrl. With text
-    // typed right only moves it, so that holding right to reach the end opens nothing; with
-    // nothing typed right goes into the selected item. left never closes the finder.
+    // In the list, left and right move the text cursor, by a word with alt or ctrl, and do
+    // nothing else.
     if matches!(key.code, KeyCode::Left | KeyCode::Right) && finder.tree.is_none() {
-        let goes = key.modifiers == KeyModifiers::NONE
-            && key.code == KeyCode::Right
-            && finder.nothing_typed();
-        if !goes {
-            finder.edit(|input| input.handle_key_event(key));
-            return Ok(());
-        }
+        finder.edit(|input| input.handle_key_event(key));
+        return Ok(());
     }
     let plain = key.modifiers == KeyModifiers::NONE;
     let action = finder.app.action(&combo).cloned();

@@ -33,9 +33,6 @@ fn init_with_git_grep(ctx: &mut TestContext) -> App {
     init_with_source(ctx, "git grep -n --untracked -e {query}")
 }
 
-/// right, from the filter with nothing in it: with a query typed, right moves the text cursor.
-const GOES_IN: &str = "<ctrl+s><right>";
-
 /// `ctx` with search's `key` doing `target`, `edit` or `alt-edit`, to the selected row's file
 /// at its line, as no key does by default.
 fn bind_search_key(ctx: &mut TestContext, key: &str, target: &str) {
@@ -74,6 +71,27 @@ fn editor_args(app: &App) -> Option<String> {
             }
             _ => None,
         })
+}
+
+/// right moves the text cursor back once it has moved, even with nothing typed: only from where
+/// the cursor started does right go into the selected item.
+#[test]
+fn right_moves_the_text_cursor_back_after_left_with_nothing_typed() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_git_grep(&mut ctx);
+    ctx.update(&mut app, keys(","));
+
+    ctx.update(&mut app, keys("<left><right>x"));
+
+    let finder = ctx.finder();
+    assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert_eq!(
+        (
+            finder.state().query.as_str(),
+            finder.state().command.as_str()
+        ),
+        ("x", "git grep -n --untracked -e {query}")
+    );
 }
 
 #[test]
@@ -156,7 +174,7 @@ fn an_items_file_and_line_come_from_the_record_on_its_row() {
     let mut app = init_with_git_grep(&mut ctx);
     search(&mut ctx, &mut app, "x", 1);
 
-    ctx.update(&mut app, keys(GOES_IN));
+    ctx.update(&mut app, keys("<enter>"));
 
     assert!(
         cursor_row(&ctx).contains("the zzneedle line"),
@@ -175,24 +193,6 @@ fn cursor_row(ctx: &TestContext) -> String {
         .to_owned()
 }
 
-#[test]
-fn right_opens_the_file_view_at_the_line() {
-    let mut ctx = setup_clone!();
-    needles(&ctx);
-    let mut app = init_with_git_grep(&mut ctx);
-    search(&mut ctx, &mut app, "zzneedle", 2);
-
-    ctx.update(&mut app, keys(GOES_IN));
-
-    assert!(app.state.screens.last().unwrap().finder.is_none());
-    assert!(
-        cursor_row(&ctx).contains("the zzneedle line"),
-        "{}",
-        ctx.redact_buffer()
-    );
-}
-
-/// enter opens the file view at the line, with the query typed.
 #[test]
 fn enter_opens_the_file_view_at_the_line() {
     let mut ctx = setup_clone!();
@@ -248,7 +248,7 @@ fn a_row_without_a_record_that_is_a_path_goes_to_that_file() {
     let mut app = init_with_source(&mut ctx, "printf '%s\\n' zz-b.txt {query}");
     search(&mut ctx, &mut app, "x", 2);
 
-    ctx.update(&mut app, keys(GOES_IN));
+    ctx.update(&mut app, keys("<enter>"));
 
     assert!(app.state.screens.last().unwrap().finder.is_none());
     assert!(
@@ -266,7 +266,7 @@ fn returning_after_editing_a_file_shows_the_edit_with_the_cursor_on_it() {
     needles(&ctx);
     let mut app = init_with_git_grep(&mut ctx);
     search(&mut ctx, &mut app, "zzneedle", 2);
-    ctx.update(&mut app, keys(&format!("<down>{GOES_IN}")));
+    ctx.update(&mut app, keys("<down><enter>"));
 
     fs::write(ctx.dir.join("zz-b.txt"), "zzneedle edited\n").unwrap();
     ctx.update(&mut app, keys("<left>"));
@@ -288,9 +288,9 @@ fn alt_up_recalls_what_was_searched_for() {
     needles(&ctx);
     let mut app = init_with_git_grep(&mut ctx);
     search(&mut ctx, &mut app, "again", 1);
-    ctx.update(&mut app, keys("<right><left><esc>"));
+    ctx.update(&mut app, keys("<enter><left><esc>"));
     search(&mut ctx, &mut app, "zzneedle", 2);
-    ctx.update(&mut app, keys("<right><left><right><left><esc>"));
+    ctx.update(&mut app, keys("<enter><left><enter><left><esc>"));
 
     ctx.update(&mut app, keys(",<alt+up>"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
@@ -510,7 +510,7 @@ fn a_grep_row_delta_does_not_draw_goes_to_its_file_at_its_line() {
     let mut app = init_with_command_line(&mut ctx, &["grep", "-rn", "the zzneedle", "."]);
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
 
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     assert!(
         cursor_row(&ctx).contains("the zzneedle line"),
@@ -730,7 +730,7 @@ fn a_command_given_in_a_directory_runs_there() {
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(rows(finder.items()), ["zz-c.txt:1:zzneedle in sub"]);
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     assert!(
         cursor_row(&ctx).contains("zzneedle in sub"),
@@ -748,7 +748,7 @@ fn grep_output_piped_in_in_a_directory_goes_to_files_there() {
     let mut app = ctx.init_app_with_patch_and_args(args, "zz-c.txt:1:zzneedle in sub\n".to_owned());
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
 
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     assert!(
         cursor_row(&ctx).contains("zzneedle in sub"),
@@ -768,7 +768,7 @@ fn a_command_given_outside_a_repository_runs_there() {
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(rows(finder.items()), ["./notes.txt:1:a zzneedle here"]);
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     assert!(
         cursor_row(&ctx).contains("a zzneedle here"),
@@ -786,7 +786,7 @@ fn a_command_after_dashes_opens_search_over_what_it_prints() {
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(finder.state().command, "sh -c 'echo zz-b.txt'");
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     assert!(
         ctx.redact_buffer().contains("zzneedle again"),
@@ -815,7 +815,7 @@ fn tab_moves_between_the_parts_of_the_input_row() {
     }
 }
 
-/// The preview of a result is the file view right opens, with the result's line highlighted
+/// The preview of a result is the file view enter opens, with the result's line highlighted
 /// as the file view highlights its cursor's line, rendered with `cat-command` as delta tui
 /// renders files.
 #[test]
@@ -835,7 +835,7 @@ fn the_preview_highlights_the_results_line_as_the_file_view_does() {
     });
     let in_preview = super::finder::row_styles(&ctx, "▌the zzneedle line", 2);
 
-    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys("<enter>"));
 
     let in_file_view = super::finder::row_styles(&ctx, "▌the zzneedle line", 2);
     assert_eq!(in_preview, in_file_view);
