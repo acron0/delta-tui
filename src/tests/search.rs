@@ -32,6 +32,22 @@ fn alt_up_brings_back_earlier_searches() {
     assert_eq!(ctx.prompt_line(), "/first|");
 }
 
+/// A search made more than once is stepped through once, where it was last made, as in every
+/// prompt and finder.
+#[test]
+fn alt_up_brings_back_each_earlier_search_once() {
+    let mut ctx = setup(setup_clone!());
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("/first<enter>/second<enter>/first<enter>"));
+
+    ctx.update(&mut app, keys("/<alt+up>"));
+    assert_eq!(ctx.prompt_line(), "/first|");
+    ctx.update(&mut app, keys("/<alt+up><alt+up>"));
+    assert_eq!(ctx.prompt_line(), "/second|");
+    ctx.update(&mut app, keys("/<alt+up><alt+up><alt+up>"));
+    assert_eq!(ctx.prompt_line(), "/second|");
+}
+
 /// As in neovim, the cursor moves to the first match while the query is being
 /// typed, and back to where it was if the search is called off.
 #[test]

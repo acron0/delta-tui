@@ -400,6 +400,25 @@ fn esc_closes_the_finder_and_alt_up_recalls_what_was_typed() {
     assert_eq!(ctx.finder().filter(), "zz-one");
 }
 
+/// An edit to a line recalled from history is kept while stepping through it, as in every prompt.
+#[test]
+fn an_edit_to_a_recalled_line_is_kept_while_stepping_through_history() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_fake_cat(&mut ctx);
+    ctx.update(&mut app, keys(".zz-one<esc>.zz-two<esc>."));
+
+    ctx.update(&mut app, keys("<alt+up>"));
+    assert_eq!(ctx.finder().filter(), "zz-two");
+    ctx.update(&mut app, keys("<left>x"));
+    assert_eq!(ctx.finder().filter(), "zz-twox");
+
+    ctx.update(&mut app, keys("<alt+up>"));
+    assert_eq!(ctx.finder().filter(), "zz-one");
+    ctx.update(&mut app, keys("<alt+down>"));
+    assert_eq!(ctx.finder().filter(), "zz-twox");
+}
+
 /// left never closes the finder: esc and ctrl+c do.
 #[test]
 fn left_at_the_start_does_not_close_the_finder_and_esc_and_ctrl_c_do() {
