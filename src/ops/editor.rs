@@ -164,7 +164,7 @@ pub(crate) fn diff_context(screen: &crate::screen::Screen) -> Option<Action> {
         return None;
     }
     Some(Rc::new(|app: &mut App, term: &mut Term| {
-        let current = app.state.context.clone();
+        let current = context_asked(app);
         let answer = app.prompt(
             term,
             &PromptParams {
@@ -194,6 +194,14 @@ pub(crate) fn diff_context(screen: &crate::screen::Screen) -> Option<Action> {
     }))
 }
 
+/// The context git is asked for: gitu's own, else what the screen's command says.
+fn context_asked(app: &App) -> Option<Rc<str>> {
+    app.state.context.clone().or_else(|| {
+        let git = app.screen().git_command.as_ref()?;
+        git.borrow().context().map(|flag| Rc::from(flag.as_str()))
+    })
+}
+
 /// Widen (`true`) or narrow the context git is asked for, by a power of two: to the next power of
 /// two above the context, or below it, down to none. From the whole function, there is nothing
 /// to step from.
@@ -202,7 +210,7 @@ pub(crate) fn step_diff_context(screen: &crate::screen::Screen, wider: bool) -> 
         return None;
     }
     Some(Rc::new(move |app: &mut App, term: &mut Term| {
-        let from = match app.state.context.as_deref() {
+        let from = match context_asked(app).as_deref() {
             Some("-W") => {
                 app.display_error("The context is the whole function; U sets a number");
                 return Ok(());

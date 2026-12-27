@@ -427,6 +427,27 @@ impl GitCommand {
         words
     }
 
+    /// The context the command itself asks for, as gitu writes one (`-U8`, or `-W` for the whole
+    /// function): the last it says, as git reads it.
+    pub(crate) fn context(&self) -> Option<String> {
+        let mut context = None;
+        for arg in self.arguments().take_while(|arg| *arg != "--") {
+            if let Some(lines) = arg
+                .strip_prefix("--unified=")
+                .or_else(|| arg.strip_prefix("-U").filter(|lines| !lines.is_empty()))
+            {
+                context = Some(format!("-U{lines}"));
+            } else {
+                match arg {
+                    "-W" | "--function-context" => context = Some("-W".to_owned()),
+                    "--no-function-context" if context.as_deref() == Some("-W") => context = None,
+                    _ => {}
+                }
+            }
+        }
+        context
+    }
+
     /// The git subcommand, such as `log`.
     pub(crate) fn subcommand(&self) -> &str {
         &self.argv[self.subcommand]
