@@ -56,3 +56,15 @@ fn status_in_a_sha256_repository() {
     reinit(&ctx, &["--object-format=sha256"]);
     assert_shows_status(&mut ctx);
 }
+
+/// A comment on a line of a commit quotes the line, as it does in a SHA-1 repository.
+#[test]
+fn a_comment_on_a_commits_line_in_a_sha256_repository_quotes_the_line() {
+    let mut ctx = setup_clone!();
+    reinit(&ctx, &["--object-format=sha256"]);
+    let mut app = ctx.init_app_as_pager_of(&["git", "log", "-p"]);
+    ctx.update(&mut app, keys("/testing<enter>iline note<ctrl+s>"));
+
+    let shown = super::local_pr::review_cli(&ctx.dir, &["show", "--workspace"]);
+    assert!(shown.contains("> testing"), "{shown}");
+}
