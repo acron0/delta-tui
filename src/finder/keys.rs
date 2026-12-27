@@ -431,6 +431,11 @@ fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
         return Ok(());
     }
     let finder = finder_mut(app).unwrap();
+    if !finder.is_current() {
+        app.display_error("The list isn't the line's search: fix the line so that it runs");
+        return Ok(());
+    }
+    let finder = finder_mut(app).unwrap();
     let argv = match finder.list.job().map(|job| &job.exec) {
         Some(super::run::Exec::Argv(argv)) if replace::can_replace(argv) => argv.clone(),
         _ => {
