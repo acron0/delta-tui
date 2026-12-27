@@ -174,7 +174,7 @@ fn watch(
     errors: Arc<Mutex<Vec<String>>>,
     seen: Arc<Mutex<Vec<PathBuf>>>,
 ) -> Res<()> {
-    let repo = Repository::open(git_dir).map_err(Error::OpenRepo)?;
+    let mut repo = Repository::open(git_dir).map_err(Error::OpenRepo)?;
     repo.set_workdir(workdir, false).map_err(Error::OpenRepo)?;
     let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let workdir = canonical(workdir);

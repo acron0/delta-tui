@@ -922,6 +922,7 @@ fn features_with_key(git_config: &git2::Config, key: impl Fn(&str) -> bool) -> R
         let entry = entry.map_err(Error::ReadGitConfig)?;
         if let Some((name, _)) = entry
             .name()
+            .ok()
             .and_then(feature_and_key)
             .filter(|(_, held)| key(held))
             && !features.contains(&name)

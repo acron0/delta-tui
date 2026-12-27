@@ -380,6 +380,8 @@ fn parted_from(repo: &Repository, upstream: &str, status: &BranchStatus) -> Res<
         Ok(head) => {
             let name = head
                 .symbolic_target()
+                .ok()
+                .flatten()
                 .and_then(|target| target.strip_prefix(&format!("refs/remotes/{remote}/")))
                 .map(str::to_owned);
             let tip = head.resolve().ok().and_then(|tip| tip.target());

@@ -1091,7 +1091,7 @@ pub(crate) fn commit_metadata(repo: &Repository, rev: &str) -> Res<(String, Stri
         .and_then(|obj| obj.peel_to_commit())
         .map_err(|e| Error::Threads(format!("Couldn't find commit {rev}: {e}")))?;
     let oid = commit.id().to_string();
-    let subject = commit.summary().unwrap_or("").to_owned();
+    let subject = commit.summary().ok().flatten().unwrap_or("").to_owned();
     let patch_id = commit_patch_ids(repo, &[oid.as_str()])
         .remove(&oid)
         .unwrap_or_default();

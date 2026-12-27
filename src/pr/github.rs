@@ -400,7 +400,7 @@ impl Gh {
             let head_ref = repo.head().ok()?;
             head_ref
                 .is_branch()
-                .then(|| head_ref.shorthand().map(str::to_owned))?
+                .then(|| head_ref.shorthand().ok().map(str::to_owned))?
         });
         (checked_out.as_deref() != Some(head)).then_some(head)
     }

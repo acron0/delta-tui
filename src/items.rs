@@ -1256,7 +1256,7 @@ pub(crate) fn stash_list(repo: &Repository, limit: usize) -> Res<Vec<Item>> {
                 id: hash(stash_id),
                 depth: 1,
                 data: ItemData::Stash {
-                    message: stash.message().unwrap_or("").to_string(),
+                    message: stash.message().ok().flatten().unwrap_or("").to_string(),
                     stash_ref,
                     id: i,
                 },
@@ -1347,7 +1347,7 @@ pub(crate) fn log(
                 oid: oid.to_string(),
                 short_id,
                 associated_references,
-                summary: commit.summary().unwrap_or("").to_string(),
+                summary: commit.summary().ok().flatten().unwrap_or("").to_string(),
                 author: commit.author().name().unwrap_or("").to_string(),
                 age: short_age(commit.author().when()),
             };
@@ -1391,7 +1391,7 @@ fn commit_refs(repo: &Repository) -> Res<Vec<(git2::Commit<'_>, Ref)>> {
         .filter_map(Result::ok)
         .filter_map(
             |reference| match (reference.peel_to_commit(), reference.shorthand()) {
-                (Ok(target), Some(name)) => {
+                (Ok(target), Ok(name)) => {
                     if name.ends_with("/HEAD") || name.starts_with("prefetch/remotes/") {
                         return None;
                     }
@@ -1856,7 +1856,10 @@ fn commit_row(config: &Config, repo: &Repository, oid: &str) -> RenderedRow {
 
     vec![
         (format!("{short_id} "), Style::from(&config.style.hash)),
-        (commit.summary().unwrap_or("").to_string(), Style::new()),
+        (
+            commit.summary().ok().flatten().unwrap_or("").to_string(),
+            Style::new(),
+        ),
     ]
     .into()
 }
@@ -1876,7 +1879,7 @@ fn commit_data(commit: &git2::Commit, references: &[(git2::Commit, Ref)]) -> Ite
             .filter(|(target, _)| target.id() == commit.id())
             .map(|(_, reference)| reference.clone())
             .collect(),
-        summary: commit.summary().unwrap_or("").to_string(),
+        summary: commit.summary().ok().flatten().unwrap_or("").to_string(),
         author: commit.author().name().unwrap_or("").to_string(),
         age: short_age(commit.author().when()),
     }

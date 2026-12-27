@@ -288,7 +288,7 @@ impl LocalBackend {
         for oid in walk {
             let commit = self.repo.find_commit(oid.map_err(error)?).map_err(error)?;
             let author = commit.author();
-            let name = author.name().ok_or_else(|| {
+            let name = author.name().map_err(|_| {
                 Error::LocalPr(format!(
                     "Couldn't read the author of commit {}: the name is not UTF-8",
                     commit.id()
@@ -421,7 +421,7 @@ impl LocalBackend {
             .find(|name| {
                 self.repo
                     .find_remote(name)
-                    .is_ok_and(|r| r.url() == Some(remote.as_str()))
+                    .is_ok_and(|r| r.url().is_ok_and(|url| url == remote))
             })
             .map(str::to_owned))
     }
@@ -908,7 +908,10 @@ impl LocalBackend {
         let old = tree(self.merge_base()?)?;
         let new = tree(self.branch_commit(&self.head)?)?;
         let mut options = git2::DiffOptions::new();
-        options.pathspec(path).disable_pathspec_match(true);
+        options
+            .pathspec(path)
+            .map_err(error)?
+            .disable_pathspec_match(true);
         self.repo
             .diff_tree_to_tree(Some(&old), Some(&new), Some(&mut options))
             .map_err(error)
@@ -985,7 +988,7 @@ impl LocalBackend {
             .repo
             .find_commit(first.map_err(error)?)
             .map_err(error)?;
-        let subject = commit.summary().map(str::trim).unwrap_or("");
+        let subject = commit.summary().ok().flatten().map_or("", str::trim);
         if subject.is_empty() {
             Ok(title_from_branch(&self.head))
         } else {
@@ -2454,7 +2457,7 @@ fn find_pr(
 /// `master`), excluding `head` itself.
 fn local_default_branch(repo: &Repository, head: &str) -> Option<String> {
     if let Ok(r) = repo.find_reference("refs/remotes/origin/HEAD")
-        && let Some(target) = r.symbolic_target()
+        && let Ok(Some(target)) = r.symbolic_target()
         && let Some(branch) = target.strip_prefix("refs/remotes/origin/")
         && branch != head
     {
@@ -2740,7 +2743,7 @@ fn resolve_base(repo: &Repository, base: &str) -> Res<String> {
     let upstream = match repo.branch_upstream_name(&local) {
         Ok(name) => Some(
             name.as_str()
-                .ok_or_else(|| {
+                .map_err(|_| {
                     Error::LocalPr(format!("Couldn't read {base}'s upstream: it is not UTF-8"))
                 })?
                 .to_owned(),
@@ -2805,7 +2808,10 @@ pub(crate) fn current_branch(repo: &Repository) -> Res<String> {
     if !head_ref.is_branch() {
         return Err(not_on_branch());
     }
-    Ok(head_ref.shorthand().ok_or_else(not_on_branch)?.to_owned())
+    Ok(head_ref
+        .shorthand()
+        .map_err(|_| not_on_branch())?
+        .to_owned())
 }
 
 /// Who is reviewing: git's `user.name`.
