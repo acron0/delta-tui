@@ -5,7 +5,7 @@ use crate::{
     screen,
     term::Term,
 };
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 pub(crate) struct ShowRefs;
 impl OpTrait for ShowRefs {
@@ -23,10 +23,9 @@ impl OpTrait for ShowRefs {
 fn goto_refs_screen(app: &mut App) -> crate::Res<()> {
     let repo = app.state.repo()?;
     app.state.screens.drain(1..);
-    let params = app.render_params(app.state.screens.last().unwrap().size);
-    app.state.screens.push(
-        screen::show_refs::create(Arc::clone(&app.state.config), repo, params)
-            .expect("Couldn't create screen"),
-    );
+    let params = app.render_params(app.state.screens.last().unwrap().size());
+    app.state
+        .screens
+        .push(screen::show_refs::create(repo, params).expect("Couldn't create screen"));
     Ok(())
 }

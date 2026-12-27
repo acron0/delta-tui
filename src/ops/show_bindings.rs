@@ -5,14 +5,14 @@ use crate::{
     screen,
     term::Term,
 };
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 pub(crate) struct ShowBindings;
 impl OpTrait for ShowBindings {
     fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, _term: &mut Term| {
-            let params = app.render_params(app.screen().size);
-            let screen = screen::bindings::create(Arc::clone(&app.state.config), params)?;
+            let params = app.render_params(app.screen().size());
+            let screen = screen::bindings::create(params)?;
             app.state.screens.push(screen);
             Ok(())
         }))

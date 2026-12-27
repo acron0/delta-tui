@@ -32,7 +32,7 @@ fn theme(app: &crate::app::App) -> Option<&str> {
 
 /// The features the screen is rendered with.
 fn rendered_with(app: &crate::app::App) -> Vec<String> {
-    app.screen().features.to_vec()
+    app.screen().features().to_vec()
 }
 
 /// Theme mode is one row at the bottom, showing the theme on screen, so that

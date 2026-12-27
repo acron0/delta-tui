@@ -263,7 +263,7 @@ fn layout_agent_status<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usi
         return;
     };
     let dir = state.config_dir();
-    let options = crate::ops::pr::comment_options(threads, &state.config, &dir, &screen.features);
+    let options = crate::ops::pr::comment_options(threads, &state.config, &dir, screen.features());
     let Some(status) = crate::screen::threads::active_agent_status(
         threads,
         options.decoration.style,

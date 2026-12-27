@@ -317,11 +317,7 @@ impl App {
                 && let Some(git_argv) = &paged.git_argv
                 && crate::calling_process::is_status(git_argv) =>
             {
-                vec![screen::status::create(
-                    Arc::clone(&config),
-                    require_repo()?,
-                    params,
-                )?]
+                vec![screen::status::create(require_repo()?, params)?]
             }
             // `git blame` with gitu as its pager: the blame screen, asking what git was asked.
             _ if let Some(paged) = &piped
@@ -330,7 +326,6 @@ impl App {
                     crate::calling_process::blame(git_argv, paged.prefix.clone()) =>
             {
                 vec![screen::blame::create(
-                    Arc::clone(&config),
                     require_repo()?,
                     params.clone(),
                     blame,
@@ -340,7 +335,6 @@ impl App {
             // A patch piped to gitu: git's output is already in hand, with the command it ran.
             _ if let Some(paged) = piped => {
                 vec![screen::pager::create(
-                    Arc::clone(&config),
                     repo.clone(),
                     workspace_root.clone(),
                     params,
@@ -352,7 +346,6 @@ impl App {
                     .clone()
                     .expect("file_target sets workspace_root");
                 vec![crate::ops::pr::file_screen(
-                    Arc::clone(&config),
                     repo.clone(),
                     root,
                     params,
@@ -363,7 +356,6 @@ impl App {
             }
             Some(cli::Commands::Show { ref reference }) => {
                 vec![screen::pager::show(
-                    Arc::clone(&config),
                     require_repo()?,
                     params.clone(),
                     reference,
@@ -371,7 +363,6 @@ impl App {
             }
             Some(cli::Commands::Blame { ref rev, ref file }) => {
                 vec![screen::blame::create(
-                    Arc::clone(&config),
                     require_repo()?,
                     params.clone(),
                     crate::git::BlameCommand::of_file(file, rev.as_deref()),
@@ -381,12 +372,12 @@ impl App {
             Some(cli::Commands::Rebase { ref upstream }) => {
                 let repo = require_repo()?;
                 let todo = RebaseTodo::capture(&repo, OsStr::new(upstream), &[])?;
-                vec![rebase_todo_screen(&config, &repo, params.clone(), todo)?]
+                vec![rebase_todo_screen(&repo, params.clone(), todo)?]
             }
             Some(cli::Commands::SequenceEditor { ref file }) => {
                 let repo = require_repo()?;
                 let todo = RebaseTodo::read(&repo, file)?;
-                vec![rebase_todo_screen(&config, &repo, params.clone(), todo)?]
+                vec![rebase_todo_screen(&repo, params.clone(), todo)?]
             }
             Some(
                 cli::Commands::Threads { .. }
@@ -401,11 +392,7 @@ impl App {
                 | cli::Commands::Grep { .. }
                 | cli::Commands::Fd { .. },
             ) => unreachable!("a search command is matched first"),
-            None => vec![screen::status::create(
-                Arc::clone(&config),
-                require_repo()?,
-                params,
-            )?],
+            None => vec![screen::status::create(require_repo()?, params)?],
         };
 
         let clipboard = Clipboard::new()
@@ -727,7 +714,7 @@ impl App {
         }
 
         for screen in &mut self.state.screens {
-            let height = screen.size.1;
+            let height = screen.size().1;
             screen.resize(width, height)?;
         }
         self.rerender_screens()
@@ -789,9 +776,9 @@ impl App {
     /// screens under it keep what they were rendered with.
     pub(crate) fn rerender_screen(&mut self) -> Res<()> {
         self.follow_features();
-        let features = self.overlay();
+        let params = self.render_params((0, 0));
         let screen = self.state.screens.last_mut().unwrap();
-        screen.features = features;
+        screen.render_with(params);
         screen.refresh_keeping_position()?;
         self.stage_redraw();
         Ok(())
@@ -829,7 +816,7 @@ impl App {
                 let config = Arc::new(config);
                 self.state.feature_keys = config.general.diff_renderer.feature_keys.clone();
                 for screen in &mut self.state.screens {
-                    screen.config = Arc::clone(&config);
+                    screen.set_config(Arc::clone(&config));
                 }
                 let before = std::mem::replace(&mut self.state.config, config);
                 self.follow_config_from(&before);
@@ -859,14 +846,9 @@ impl App {
 
     fn rebuild_screens(&mut self, rebuild: impl Fn(&mut Screen) -> Res<()>) -> Res<()> {
         self.follow_features();
-        let features = self.overlay();
-        let difftastic = self.state.difftastic();
-        let markdown = self.state.markdown();
+        let params = self.render_params((0, 0));
         for screen in &mut self.state.screens {
-            screen.features = Rc::clone(&features);
-            screen.context = self.state.context.clone();
-            screen.difftastic = difftastic;
-            screen.markdown = markdown;
+            screen.render_with(params.clone());
             rebuild(screen)?;
         }
 
@@ -1773,7 +1755,7 @@ impl App {
     /// its own keymap, and the loop runs until `select_commit` names one or the
     /// screen is closed.
     pub fn pick_commit(&mut self, term: &mut Term) -> Res<Option<String>> {
-        let params = self.render_params(self.screen().size);
+        let params = self.render_params(self.screen().size());
         let selected = match &self.screen().get_selected_item().data {
             crate::item_data::ItemData::Commit { oid, .. } => Some(oid.clone()),
             _ => None,
@@ -1785,7 +1767,6 @@ impl App {
             ..params
         };
         self.state.screens.push(screen::pager::log(
-            Arc::clone(&self.state.config),
             self.state.repo()?,
             params,
             COMMIT_PICK_LIMIT,
@@ -2093,17 +2074,11 @@ fn tee(maybe_input: Option<&mut impl Read>, outputs: &mut [&mut dyn Write]) -> s
 }
 
 fn rebase_todo_screen(
-    config: &Arc<Config>,
     repo: &Rc<Repository>,
     params: RenderParams,
     todo: RebaseTodo,
 ) -> Res<Screen> {
-    screen::rebase_todo::create(
-        Arc::clone(config),
-        Rc::clone(repo),
-        params,
-        Rc::new(RefCell::new(todo)),
-    )
+    screen::rebase_todo::create(Rc::clone(repo), params, Rc::new(RefCell::new(todo)))
 }
 
 /// How far back [`App::pick_commit`] lists commits.

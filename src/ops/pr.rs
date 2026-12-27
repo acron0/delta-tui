@@ -427,7 +427,6 @@ fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
     let config_dir = app.state.config_dir();
     let size = term.size().map_err(Error::Term)?;
     let screen = screen::Screen::new(
-        Arc::clone(&app.state.config),
         app.render_params(size),
         Box::new(move |params| {
             let config = &params.config;
@@ -533,7 +532,6 @@ fn show_pr_at(
     let (threads_pr, decor_repo) = (Rc::clone(&pr), Rc::clone(&repo));
     let (width, height) = term.size().map_err(Error::Term)?;
     let mut screen = screen::pager::pr_decorated(
-        Arc::clone(&app.state.config),
         Rc::clone(&repo),
         app.render_params((width.saturating_sub(pr::FILE_PREFIX_WIDTH), height)),
         Rc::clone(&pr),
@@ -722,7 +720,6 @@ pub(crate) fn sync_workspace_threads(
 /// `line` if given, with workspace threads under their lines. Works with or without a git
 /// repository.
 pub(crate) fn file_screen(
-    config: Arc<crate::config::Config>,
     repo: Option<Rc<git2::Repository>>,
     root: std::path::PathBuf,
     params: crate::items::RenderParams,
@@ -737,14 +734,8 @@ pub(crate) fn file_screen(
     let ws = WorkspaceThreads::new(root, repo.as_deref())?;
     let threads = Rc::new(OpenThreads::for_workspace(ws)?);
     let decorator = workspace_decorator(Rc::clone(&threads), config_dir);
-    let mut screen = screen::pager::whole(
-        config,
-        repo,
-        params,
-        disk_path,
-        display_path.clone(),
-        decorator,
-    )?;
+    let mut screen =
+        screen::pager::whole(repo, params, disk_path, display_path.clone(), decorator)?;
     screen.show_threads(threads);
     screen.file = Some(display_path);
     if let Some(line) = line {
@@ -795,7 +786,6 @@ pub(crate) fn open_file(
         run_visit_command(command, &disk_path, line, root.clone());
     }
     let screen = file_screen(
-        Arc::clone(&app.state.config),
         app.state.repo.clone(),
         root,
         app.render_params(size),

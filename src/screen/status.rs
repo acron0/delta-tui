@@ -53,14 +53,9 @@ impl Hash for SectionID {
     }
 }
 
-pub(crate) fn create(
-    config: Arc<Config>,
-    repo: Rc<Repository>,
-    params: RenderParams,
-) -> Res<Screen> {
+pub(crate) fn create(repo: Rc<Repository>, params: RenderParams) -> Res<Screen> {
     let screen_repo = Rc::clone(&repo);
     let mut screen = Screen::streamed(
-        Arc::clone(&config),
         params,
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.
@@ -182,7 +177,7 @@ pub(crate) fn create(
         crate::ops::pr::attach_workspace_threads(&mut screen, &screen_repo)?;
     }
     // Unstaged files come before staged ones, and are the only other files here.
-    if screen.config.general.status_cursor_on_changes
+    if screen.config().general.status_cursor_on_changes
         && let Some(file) = screen.find_item(|item| matches!(item.data, ItemData::Delta { .. }))
     {
         screen.cursor = file;

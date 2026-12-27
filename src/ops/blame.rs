@@ -1,6 +1,6 @@
 use super::OpTrait;
 use crate::{Action, app::State, error::Error, item_data::ItemData, screen};
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 pub(crate) struct Blame;
 impl OpTrait for Blame {
@@ -91,7 +91,6 @@ fn open_blame(
     Some(Rc::new(move |app, term| {
         app.state.screens.push(
             screen::blame::create(
-                Arc::clone(&app.state.config),
                 app.state.repo()?,
                 app.render_params(term.size().map_err(Error::Term)?),
                 crate::git::BlameCommand::of_file(&file_path, commit.as_deref()),

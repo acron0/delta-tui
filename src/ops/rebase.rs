@@ -13,7 +13,6 @@ use std::{
     ffi::{OsStr, OsString},
     process::Command,
     rc::Rc,
-    sync::Arc,
 };
 
 pub(crate) fn init_args() -> Vec<Arg> {
@@ -159,9 +158,8 @@ fn open_todo_screen(app: &mut App, base: &OsStr, args: &[OsString]) -> Res<()> {
         return Ok(());
     }
 
-    let params = app.render_params(app.screen().size);
+    let params = app.render_params(app.screen().size());
     app.state.screens.push(screen::rebase_todo::create(
-        Arc::clone(&app.state.config),
         repo,
         params,
         Rc::new(RefCell::new(todo)),

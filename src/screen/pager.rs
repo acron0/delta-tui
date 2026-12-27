@@ -38,13 +38,12 @@ pub struct Paged {
 }
 
 pub(crate) fn create(
-    config: Arc<Config>,
     repo: Option<Rc<Repository>>,
     workspace_root: Option<std::path::PathBuf>,
     params: RenderParams,
     paged: Paged,
 ) -> Res<Screen> {
-    create_decorated(config, repo, workspace_root, params, paged, None)
+    create_decorated(repo, workspace_root, params, paged, None)
 }
 
 /// Rows of gitu's own added to those built from the output, each time they are
@@ -53,14 +52,13 @@ pub(crate) fn create(
 pub(crate) type Decorate = Rc<dyn Fn(&RenderParams, Vec<Item>) -> Vec<Item>>;
 
 fn create_decorated(
-    config: Arc<Config>,
     repo: Option<Rc<Repository>>,
     workspace_root: Option<std::path::PathBuf>,
     params: RenderParams,
     paged: Paged,
     decorate: Option<Decorate>,
 ) -> Res<Screen> {
-    let source = Source::of(paged, &config.general.hide);
+    let source = Source::of(paged, &params.config.general.hide);
     let workspace = if decorate.is_none() {
         if let Some(repo) = repo.as_deref() {
             if repo.workdir().is_some()
@@ -91,7 +89,7 @@ fn create_decorated(
         Some((threads, decorator)) => (Some(threads), Some(decorator)),
         None => (None, decorate),
     };
-    let mut screen = of_source(config, repo, params, source, decorate)?;
+    let mut screen = of_source(repo, params, source, decorate)?;
     if let Some(threads) = threads {
         screen.show_threads(threads);
     }
@@ -102,7 +100,6 @@ fn create_decorated(
 /// line of which is context, so that its lines are numbered and take threads as a diff's do,
 /// with gitu's own rows added by `decorate`. Works with or without a git repository.
 pub(crate) fn whole(
-    config: Arc<Config>,
     repo: Option<Rc<Repository>>,
     params: RenderParams,
     disk_path: std::path::PathBuf,
@@ -113,7 +110,7 @@ pub(crate) fn whole(
         disk_path,
         display_path,
     };
-    of_source(config, repo, params, source, Some(decorate))
+    of_source(repo, params, source, Some(decorate))
 }
 
 /// A file's first lines, as rendered on another thread for a finder's preview: the patch the
@@ -238,26 +235,24 @@ pub(crate) fn file_renderer(
 
 /// The file view's rows for `file`, rendered ahead of time (see [`render_file`]).
 pub(crate) fn rendered(
-    config: Arc<Config>,
     repo: Option<Rc<Repository>>,
     params: RenderParams,
     file: Rc<RenderedFile>,
 ) -> Res<Screen> {
-    of_source(config, repo, params, Source::Rendered(file), None)
+    of_source(repo, params, Source::Rendered(file), None)
 }
 
 fn of_source(
-    config: Arc<Config>,
     repo: Option<Rc<Repository>>,
     params: RenderParams,
     source: Source,
     decorate: Option<Decorate>,
 ) -> Res<Screen> {
+    let config = Arc::clone(&params.config);
     let git_command = source.git_command();
     let screen_repo = repo.clone();
 
     let mut screen = Screen::streamed(
-        Arc::clone(&config),
         params,
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.
@@ -297,26 +292,20 @@ fn of_source(
 }
 
 /// The view `git show <reference>` gives with gitu as git's pager.
-pub(crate) fn show(
-    config: Arc<Config>,
-    repo: Rc<Repository>,
-    params: RenderParams,
-    reference: &str,
-) -> Res<Screen> {
+pub(crate) fn show(repo: Rc<Repository>, params: RenderParams, reference: &str) -> Res<Screen> {
     let git_argv = ["git", "show"]
         .into_iter()
-        .chain(config.general.show_args.iter().map(String::as_str))
+        .chain(params.config.general.show_args.iter().map(String::as_str))
         .chain([reference])
         .map(String::from)
         .collect();
-    live(config, repo, params, git_argv)
+    live(repo, params, git_argv)
 }
 
 /// The view `git log` gives with gitu as git's pager: of `revs`, or of `HEAD`
 /// if there are none, at most `limit` commits, and only those whose message
 /// matches `msg_regex`.
 pub(crate) fn log(
-    config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
     limit: usize,
@@ -326,7 +315,7 @@ pub(crate) fn log(
     let mut git_argv: Vec<String> = ["git", "log"]
         .into_iter()
         .map(String::from)
-        .chain(config.general.log_args.iter().cloned())
+        .chain(params.config.general.log_args.iter().cloned())
         .collect();
     // "No limit" is `u32::MAX`, which git rejects as not an integer; leaving the
     // option off is what an unrepresentable limit means anyway.
@@ -338,24 +327,22 @@ pub(crate) fn log(
         git_argv.push(format!("--grep={regex}"));
     }
     git_argv.extend(revs);
-    live(config, repo, params, git_argv)
+    live(repo, params, git_argv)
 }
 
 /// The view of a git command gitu runs itself, as though git had been run with
 /// gitu as its pager.
 pub(crate) fn live(
-    config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
     git_argv: Vec<String>,
 ) -> Res<Screen> {
-    live_in(config, repo, params, git_argv, String::new())
+    live_in(repo, params, git_argv, String::new())
 }
 
 /// A PR screen backed by `pr`, switching between its full diff, its since-last-reviewed diff,
 /// and its guided walkthrough view on rebuild.
 pub(crate) fn pr_decorated(
-    config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
     pr: Rc<crate::pr::OpenThreads>,
@@ -365,24 +352,29 @@ pub(crate) fn pr_decorated(
     let git = GitCommand::of(git_argv)
         .ok_or_else(|| Error::LocalPr("Invalid git diff command".into()))?;
     let mut patterns = git.file_patterns();
-    patterns.extend(config.general.hide.iter().map(|glob| format!("!{glob}")));
+    patterns.extend(
+        params
+            .config
+            .general
+            .hide
+            .iter()
+            .map(|glob| format!("!{glob}")),
+    );
     let source = Source::Pr {
         pr,
         git: Rc::new(RefCell::new(git.asking_for(&patterns))),
     };
-    of_source(config, Some(repo), params, source, Some(decorate))
+    of_source(Some(repo), params, source, Some(decorate))
 }
 
 /// [`live`], for a command run in `prefix` (see [`GitCommand::prefix`]).
 pub(crate) fn live_in(
-    config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
     git_argv: Vec<String>,
     prefix: String,
 ) -> Res<Screen> {
     create(
-        config,
         Some(repo),
         None,
         params,
@@ -1120,7 +1112,6 @@ mod tests {
 
     fn screen_of(ctx: &RepoTestContext, patch: &str) -> Screen {
         create(
-            Arc::new(config::init_test_config().unwrap()),
             Some(Rc::new(Repository::open(&ctx.dir).unwrap())),
             None,
             RenderParams {
@@ -1131,7 +1122,7 @@ mod tests {
                 difftastic_all: false,
                 markdown: false,
                 streaming: false,
-                config: Default::default(),
+                config: Arc::new(config::init_test_config().unwrap()),
             },
             paged(patch, None),
         )
@@ -1516,7 +1507,6 @@ mod tests {
         let argv = ["git", "diff", "--stat"].map(String::from).to_vec();
 
         create(
-            Arc::new(config::init_test_config().unwrap()),
             Some(Rc::new(Repository::open(&ctx.dir).unwrap())),
             None,
             RenderParams {
@@ -1527,7 +1517,7 @@ mod tests {
                 difftastic_all: false,
                 markdown: false,
                 streaming: false,
-                config: Default::default(),
+                config: Arc::new(config::init_test_config().unwrap()),
             },
             paged(&run(&ctx.dir, &["git", "diff", "--stat"]), Some(argv)),
         )

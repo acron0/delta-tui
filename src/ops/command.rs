@@ -11,7 +11,6 @@ use crate::{
     screen,
     term::Term,
 };
-use std::sync::Arc;
 
 /// Run the command `name`, with what it asks for filled in from the item under
 /// the cursor, and `{input}` from a prompt, as a fetch is run: in the
@@ -102,13 +101,7 @@ pub(crate) fn open_view(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     }
 
     let params = app.render_params(term.size().map_err(Error::Term)?);
-    let screen = screen::pager::live_in(
-        Arc::clone(&app.state.config),
-        app.state.repo()?,
-        params,
-        argv,
-        prefix,
-    )?;
+    let screen = screen::pager::live_in(app.state.repo()?, params, argv, prefix)?;
     app.state.screens.push(screen);
     Ok(())
 }

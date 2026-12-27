@@ -399,12 +399,7 @@ fn view(
         Err(message) => View::Error(message),
         Ok(Content::Rows(rows)) => View::Rows { rows, top: 0 },
         Ok(Content::File(file)) => {
-            let screen = pager::rendered(
-                std::sync::Arc::clone(&params.config),
-                repo.cloned(),
-                params.clone(),
-                file,
-            );
+            let screen = pager::rendered(repo.cloned(), params.clone(), file);
             match screen {
                 Ok(mut screen) => {
                     // As fzf's preview does, a long line is cut, each line taking one row.

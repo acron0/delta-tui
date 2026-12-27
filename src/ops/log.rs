@@ -10,7 +10,7 @@ use crate::{
 };
 use git2::Oid;
 use regex::Regex;
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 pub(crate) fn init_args() -> Vec<Arg> {
     vec![
@@ -92,7 +92,7 @@ fn goto_log_screen(app: &mut App, rev: Option<Oid>) -> Res<()> {
 
 /// Open the log of `revs` on top of the screen in view, as the log menu's arguments limit it.
 fn push_log_screen(app: &mut App, revs: Vec<String>) -> Res<()> {
-    let params = app.render_params(app.state.screens.last().unwrap().size);
+    let params = app.render_params(app.state.screens.last().unwrap().size());
     let limit = *app
         .state
         .pending_menu
@@ -110,7 +110,6 @@ fn push_log_screen(app: &mut App, revs: Vec<String>) -> Res<()> {
     let msg_regex = msg_regex_menu.and_then(|arg| arg.value_as::<Regex>().cloned());
 
     app.state.screens.push(screen::pager::log(
-        Arc::clone(&app.state.config),
         app.state.repo()?,
         params,
         limit as usize,

@@ -203,11 +203,7 @@ fn given_rows(
 /// A screen in a terminal of `size` that is `finder`, its selected row as the config says.
 fn screen_of(app: &App, size: (u16, u16), mut finder: Finder) -> Res<Screen> {
     finder.selected_background = selected_background(app);
-    let mut screen = Screen::new(
-        std::sync::Arc::clone(&app.state.config),
-        app.render_params(size),
-        Box::new(|_| Ok(vec![])),
-    )?;
+    let mut screen = Screen::new(app.render_params(size), Box::new(|_| Ok(vec![])))?;
     screen.finder = Some(Box::new(finder));
     Ok(screen)
 }

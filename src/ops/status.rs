@@ -6,7 +6,7 @@ use crate::{
     screen,
     term::Term,
 };
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 pub(crate) struct Status;
 impl OpTrait for Status {
@@ -31,12 +31,10 @@ fn goto_status_screen(app: &mut App) -> Res<()> {
         return Ok(());
     }
 
-    let params = app.render_params(app.state.screens[0].size);
-    app.state.screens.push(screen::status::create(
-        Arc::clone(&app.state.config),
-        app.state.repo()?,
-        params,
-    )?);
+    let params = app.render_params(app.state.screens[0].size());
+    app.state
+        .screens
+        .push(screen::status::create(app.state.repo()?, params)?);
 
     Ok(())
 }
