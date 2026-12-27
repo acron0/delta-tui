@@ -299,9 +299,16 @@ impl GitCommand {
         // After the user's own `-c`, so that gitu's win.
         command.args(DEFAULT_PREFIXES);
         command.arg(words[self.subcommand]);
-        // An external differ must not stand in for the patch gitu parses.
-        command.arg("--no-ext-diff");
         let arguments = &words[self.subcommand + 1..];
+        // An external differ must not stand in for the patch gitu parses. Of the other
+        // subcommands, only `reflog` with log's options (not one of its own subcommands) can
+        // write a patch, and only those that take log's options accept the flag.
+        if SUBCOMMANDS.contains(&words[self.subcommand])
+            || (words[self.subcommand] == "reflog"
+                && arguments.first().is_none_or(|arg| arg.starts_with('-')))
+        {
+            command.arg("--no-ext-diff");
+        }
         if SUBCOMMANDS.contains(&words[self.subcommand]) {
             command.args(["--src-prefix=a/", "--dst-prefix=b/"]);
             command.args(without_prefixes(arguments.iter().copied()));
