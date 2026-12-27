@@ -421,11 +421,11 @@ impl Messages {
         agent: Option<&str>,
         session: Option<&str>,
     ) -> Res<()> {
-        if agent.is_none() && matches!(self.about, About::Review { .. }) {
+        let Some(agent) = agent else {
             return Err(Error::Threads(
                 "Couldn't write the progress: give --agent".to_owned(),
             ));
-        }
+        };
         let comment = self.agent_comment(body, agent, session, true);
         if !self.put_agent_comment(thread_id, comment, None)? {
             return Err(Error::Threads(format!(
@@ -440,7 +440,7 @@ impl Messages {
     pub fn record_progress(&self, thread_id: Option<&str>, body: &str, agent: &str) -> Res<()> {
         match thread_id {
             Some(thread_id) => {
-                let comment = self.agent_comment(body, Some(agent), None, true);
+                let comment = self.agent_comment(body, agent, None, true);
                 self.put_agent_comment(thread_id, comment, None)?;
                 Ok(())
             }
@@ -459,7 +459,7 @@ impl Messages {
         agent: &str,
         message_id: &str,
     ) -> Res<()> {
-        let comment = self.agent_comment(body, Some(agent), None, false);
+        let comment = self.agent_comment(body, agent, None, false);
         self.put_agent_comment(thread_id, comment, Some(message_id))?;
         Ok(())
     }
@@ -468,7 +468,7 @@ impl Messages {
     fn agent_comment(
         &self,
         body: &str,
-        agent: Option<&str>,
+        agent: &str,
         session: Option<&str>,
         unfinished: bool,
     ) -> StoredComment {
@@ -476,7 +476,7 @@ impl Messages {
             id: new_id(),
             review: None,
             author: self.reviewer.clone(),
-            agent: agent.map(str::to_owned),
+            agent: Some(agent.to_owned()),
             session: session.map(str::to_owned),
             body: body.to_owned(),
             created_at: chrono::Local::now().fixed_offset(),
