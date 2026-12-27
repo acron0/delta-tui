@@ -174,7 +174,8 @@ pr_summary_top_margin = 0
 # as `renderer_features` lists them. `{commit}`, `{file}` and `{branch}` are
 # filled in, quoted for the shell, from what is under the cursor, and
 # `{command}` with the git command the screen is showing, as `:` shows it; a
-# command using one that is not there is not run. `{input}` is what is typed
+# command using one that is not there is not run, nor one with a placeholder
+# filled in quoted inside its own quotes. `{input}` is what is typed
 # at a prompt that the key opens, labelled with the command's name and with a
 # history of its own; esc, or enter with nothing typed, cancels the command. `COLUMNS` and
 # `DELTA_FEATURES` are set as delta tui sets them for the delta it draws with, so
@@ -247,7 +248,8 @@ image_commands = {}
 # A shell command run in the background whenever the user opens a file in the
 # file view from within delta tui, as a finder's enter and `.` do. Neither a
 # finder's preview nor `delta tui <file>`, which scripts and agents run, runs it. `{location}` is filled in, shell-quoted, with the file's absolute
-# path, followed by `:<line>` when the file opens at a line. e.g. to record
+# path, followed by `:<line>` when the file opens at a line, so it must not be
+# inside the command's own quotes. e.g. to record
 # visits in wormhole:
 #   visit_command = "wormhole visit {location}"
 
