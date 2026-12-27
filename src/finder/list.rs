@@ -674,7 +674,12 @@ impl List {
     /// The characters of the `n`th matching item that the filter matched.
     pub(crate) fn match_indices(&self, n: usize) -> Vec<usize> {
         let snapshot = self.nucleo.snapshot();
-        let Some(item) = snapshot.get_matched_item(n as u32) else {
+        // What the filter matched is marked where the row shows it, which is only where the row
+        // starts with it.
+        let Some(item) = snapshot
+            .get_matched_item(n as u32)
+            .filter(|item| item.data.display.starts_with(&item.data.matched))
+        else {
             return vec![];
         };
         let mut indices = vec![];

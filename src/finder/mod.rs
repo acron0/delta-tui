@@ -1083,8 +1083,8 @@ fn provided(app: &App, provider: &str, root: &Path) -> Result<String, String> {
             Ok(settings
                 .iter()
                 .map(|setting| {
-                    // What a setting does is said first, and matched with its name: words
-                    // further into its help match too much.
+                    // What a setting does is said first, and shown and matched with its name:
+                    // words further into its help match too much.
                     let summary = setting
                         .description
                         .split("\n\n")
@@ -1102,7 +1102,6 @@ fn provided(app: &App, provider: &str, root: &Path) -> Result<String, String> {
                     };
                     serde_json::json!({
                         "display": format!("{}  {summary}", setting.name),
-                        "match": format!("{} {summary}", setting.name),
                         "id": setting.name,
                         "name": setting.name,
                         "description": setting.description,
@@ -1308,12 +1307,6 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
         return Ok(());
     }
     let combo = vec![(key.modifiers, key.code)];
-    let comes_out = app
-        .state
-        .config
-        .bindings
-        .list(&Menu::Root)
-        .any(|binding| binding.keys == combo && binding.op == Op::FoldOrBack);
     let picker_bindings = &app.state.config.picker_bindings;
     let is = |keys: &[Vec<(KeyModifiers, KeyCode)>]| keys.iter().any(|b| b == &combo);
     let (next, previous, cancel, toggle, switch, switch_back, done) = (
@@ -1377,7 +1370,7 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
         finder.list.next();
     } else if previous {
         finder.list.previous();
-    } else if cancel || comes_out {
+    } else if cancel {
         close(app)?;
     } else if finder.chooser.is_some() && done {
         choose_selected(app, term)?;
