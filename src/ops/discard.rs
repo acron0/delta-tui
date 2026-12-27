@@ -28,11 +28,7 @@ pub(crate) fn discard(target: &ItemData) -> Option<Action> {
         }
         ItemData::Delta { diff, file_i, .. } => {
             let patch = diff.format_file_patch(*file_i);
-            match diff.diff_type {
-                DiffType::WorkdirToIndex => reverse_worktree(patch),
-                DiffType::IndexToTree => reverse_index_and_worktree(patch),
-                DiffType::TreeToTree => reverse_index_and_worktree(patch),
-            }
+            reverse(&diff.diff_type, patch, ConfirmDiscardOption::File)
         }
         ItemData::Hunk {
             diff,
@@ -40,11 +36,7 @@ pub(crate) fn discard(target: &ItemData) -> Option<Action> {
             hunk_i,
         } => {
             let patch = diff.format_hunk_patch(*file_i, *hunk_i);
-            match diff.diff_type {
-                DiffType::WorkdirToIndex => reverse_worktree(patch),
-                DiffType::IndexToTree => reverse_index_and_worktree(patch),
-                DiffType::TreeToTree => reverse_index_and_worktree(patch),
-            }
+            reverse(&diff.diff_type, patch, ConfirmDiscardOption::Hunk)
         }
         ItemData::HunkLine {
             diff,
@@ -54,12 +46,7 @@ pub(crate) fn discard(target: &ItemData) -> Option<Action> {
             ..
         } => {
             let patch = diff.format_lines_patch(*file_i, *hunk_i, line_indices, PatchMode::Reverse);
-
-            match diff.diff_type {
-                DiffType::WorkdirToIndex => reverse_worktree(patch),
-                DiffType::IndexToTree => reverse_index_and_worktree(patch),
-                DiffType::TreeToTree => reverse_index_and_worktree(patch),
-            }
+            reverse(&diff.diff_type, patch, ConfirmDiscardOption::Line)
         }
         _ => return None,
     };
@@ -76,7 +63,7 @@ fn discard_branch(branch: String) -> Action {
 
 fn clean_file(file: PathBuf) -> Action {
     Rc::new(move |app, term| {
-        confirm_discard(app, term)?;
+        confirm_discard(app, term, ConfirmDiscardOption::File)?;
 
         let mut cmd = git::with_literal_paths();
         cmd.args(["clean", "--force", "--"]);
@@ -86,32 +73,28 @@ fn clean_file(file: PathBuf) -> Action {
     })
 }
 
-fn reverse_worktree(patch: String) -> Action {
+/// Discards `patch`, a file's, a hunk's or lines' (`level`), from the
+/// worktree, and from the index too unless the diff is the worktree's.
+fn reverse(diff_type: &DiffType, patch: String, level: ConfirmDiscardOption) -> Action {
     let patch_bytes = patch.into_bytes();
+    let from_index = !matches!(diff_type, DiffType::WorkdirToIndex);
 
     Rc::new(move |app, term| {
-        confirm_discard(app, term)?;
+        confirm_discard(app, term, level)?;
 
         let mut cmd = Command::new("git");
-        cmd.args(["apply", "--reverse", "--recount"]);
+        cmd.args(["apply", "--reverse"]);
+        if from_index {
+            cmd.arg("--index");
+        }
+        cmd.arg("--recount");
         app.run_cmd(term, &patch_bytes, cmd)
     })
 }
 
-fn reverse_index_and_worktree(patch: String) -> Action {
-    let patch_bytes = patch.into_bytes();
-
-    Rc::new(move |app, term| {
-        confirm_discard(app, term)?;
-
-        let mut cmd = Command::new("git");
-        cmd.args(["apply", "--reverse", "--index", "--recount"]);
-        app.run_cmd(term, &patch_bytes, cmd)
-    })
-}
-
-fn confirm_discard(app: &mut App, term: &mut Term) -> Res<()> {
-    if app.state.config.general.confirm_discard <= ConfirmDiscardOption::File {
+/// Asks before discarding at `level` if `confirm_discard` is that level or finer.
+fn confirm_discard(app: &mut App, term: &mut Term, level: ConfirmDiscardOption) -> Res<()> {
+    if app.state.config.general.confirm_discard <= level {
         app.confirm(term, "Really discard? [y/n]")?;
     }
     Ok(())

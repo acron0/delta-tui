@@ -659,7 +659,7 @@ pub enum InlineImages {
     Sixel,
 }
 
-#[derive(Default, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Default, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 pub enum ConfirmDiscardOption {
     #[default]
