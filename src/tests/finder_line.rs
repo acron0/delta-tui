@@ -113,6 +113,31 @@ fn a_command_that_may_do_more_than_read_never_runs() {
     );
 }
 
+/// A program given as a path in the repository is not the program its file name is like, nor
+/// one of that name on `PATH`: it never runs.
+#[cfg(unix)]
+#[test]
+fn a_script_named_like_a_command_that_only_reads_never_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    for name in ["ls.sh", "ls", "rg"] {
+        let script = ctx.dir.join(name);
+        fs::write(&script, "#!/bin/sh\ntouch zz-made\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+    for line in ["./ls.sh", "./ls zz-one.txt", "./rg one"] {
+        ctx.update(&mut app, keys(&format!("<ctrl+a><ctrl+k>{line}")));
+        settle(&mut ctx, &mut app);
+        let state = state(&ctx);
+        assert!(!state.runs_live, "{line}: {state:#?}");
+        ctx.update(&mut app, keys("<enter>"));
+        settle(&mut ctx, &mut app);
+        assert!(!ctx.dir.join("zz-made").exists(), "{line}");
+    }
+}
+
 /// Rows piped in are not a command's: the line is not live, and typing runs nothing, even a
 /// command that only reads. enter runs it, and makes the line live.
 #[test]
