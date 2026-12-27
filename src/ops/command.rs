@@ -8,7 +8,7 @@ use crate::{
     error::Error,
     item_data::{ItemData, Ref},
     prompt::HistoryKind,
-    screen,
+    screen, template,
     term::Term,
 };
 
@@ -23,21 +23,27 @@ pub(crate) fn run(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
         app.display_error(format!("{name}: there is no command of that name"));
         return Ok(());
     };
-    let mut template = template.clone();
-    if template.contains(COMMAND) {
-        let Some((line, _)) = shown_command(app) else {
-            app.display_error(no_command(name));
-            return Ok(());
-        };
-        // Already as a shell takes it.
-        template = template.replace(COMMAND, &line);
-    }
+    let template = template.clone();
+    let shown = match template::uses(&template, COMMAND) {
+        true => match shown_command(app) {
+            Some((line, _)) => Some(line),
+            None => {
+                app.display_error(no_command(name));
+                return Ok(());
+            }
+        },
+        false => None,
+    };
     let Some(values) = values_or_say_why(app, term, name, &template)? else {
         return Ok(());
     };
-    let command = filled_in(&template, &values, |value| {
-        shell_words::quote(value).into_owned()
-    });
+    let mut values: Vec<(&str, String)> = values
+        .into_iter()
+        .map(|(name, value)| (name, shell_words::quote(&value).into_owned()))
+        .collect();
+    // Already as a shell takes it.
+    values.extend(shown.map(|line| (COMMAND, line)));
+    let command = template::fill_known(&template, &values);
 
     // A delta it runs draws as gitu draws the screen.
     let params = app.render_params(term.size().map_err(Error::Term)?);
@@ -62,17 +68,18 @@ pub(crate) fn open_view(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     };
     // The command shown is several words, so it is a word of its own here, and
     // stands for those words.
+    let command_word = format!("{{{COMMAND}}}");
     if words
         .iter()
-        .any(|word| word != COMMAND && word.contains(COMMAND))
+        .any(|word| *word != command_word && template::uses(word, COMMAND))
     {
-        app.display_error(format!("{name}: {COMMAND} must be a word of its own"));
+        app.display_error(format!("{name}: {command_word} must be a word of its own"));
         return Ok(());
     }
     let mut prefix = String::new();
     let mut spliced = Vec::new();
     for word in words {
-        if word != COMMAND {
+        if word != command_word {
             spliced.push(word);
             continue;
         }
@@ -91,7 +98,7 @@ pub(crate) fn open_view(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     // Word by word, so that a value with spaces stays one word.
     let argv: Vec<String> = spliced
         .iter()
-        .map(|word| filled_in(word, &values, |value| value.to_owned()))
+        .map(|word| template::fill_known(word, &values))
         .collect();
     if GitCommand::of(argv.clone()).is_none() {
         app.display_error(format!(
@@ -107,10 +114,10 @@ pub(crate) fn open_view(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
 }
 
 /// The placeholder for the git command the screen is showing.
-const COMMAND: &str = "{command}";
+const COMMAND: &str = "command";
 
 /// The placeholder for what is typed at the prompt the command's key opens.
-const INPUT: &str = "{input}";
+const INPUT: &str = "input";
 
 /// The git command the screen in view is showing, as `:` shows it, and where it
 /// was run (see [`GitCommand::prefix`]). `None` for a screen that is not a git
@@ -124,15 +131,15 @@ fn shown_command(app: &App) -> Option<(String, String)> {
 }
 
 fn no_command(name: &str) -> String {
-    format!("{name}: this screen shows no git command, for {COMMAND}")
+    format!("{name}: this screen shows no git command, for {{{COMMAND}}}")
 }
 
 /// What to say when the command or view `name` asks for `placeholder` and the
 /// cursor is on nothing that has one.
 fn nothing_for(app: &App, name: &str, placeholder: &str) -> String {
-    let message = format!("{name}: nothing under the cursor for {placeholder}");
+    let message = format!("{name}: nothing under the cursor for {{{placeholder}}}");
     match app.screen().unmarked_commits_hint() {
-        Some(hint) if placeholder == "{commit}" => format!("{message}: {hint}"),
+        Some(hint) if placeholder == "commit" => format!("{message}: {hint}"),
         _ => message,
     }
 }
@@ -151,21 +158,21 @@ fn values_or_say_why(
     let target = &app.screen().get_selected_item().data;
     let mut values = vec![];
     for (placeholder, value) in [
-        ("{commit}", commit_of(target)),
+        ("commit", commit_of(target)),
         (
-            "{file}",
+            "file",
             file_of(target).or_else(|| file_of_comment(app, target)),
         ),
         (
-            "{line}",
+            "line",
             crate::ops::pr::new_line_of(target)
                 .or_else(|| line_of_comment(app, target))
                 .map(|line| line.to_string()),
         ),
-        ("{branch}", branch_of(target)),
-        ("{agent-session}", session_of(app, target)),
+        ("branch", branch_of(target)),
+        ("agent-session", session_of(app, target)),
     ] {
-        if !template.contains(placeholder) {
+        if !template::uses(template, placeholder) {
             continue;
         }
         let Some(value) = value else {
@@ -174,7 +181,7 @@ fn values_or_say_why(
         };
         values.push((placeholder, value));
     }
-    if template.contains(INPUT) {
+    if template::uses(template, INPUT) {
         let input = match app.prompt(
             term,
             &PromptParams {
@@ -202,36 +209,6 @@ fn session_of(app: &App, target: &ItemData) -> Option<String> {
     }
     let (thread_id, _) = crate::ops::pr::comment_of(target)?;
     app.screen().threads()?.session(&thread_id)
-}
-
-/// `template` with each placeholder in `values` replaced by `written` of its
-/// value, in one pass, so that a value is never itself filled in.
-fn filled_in(
-    template: &str,
-    values: &[(&'static str, String)],
-    written: impl Fn(&str) -> String,
-) -> String {
-    let mut filled = String::new();
-    let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        filled.push_str(&rest[..start]);
-        rest = &rest[start..];
-        match values
-            .iter()
-            .find(|(placeholder, _)| rest.starts_with(placeholder))
-        {
-            Some((placeholder, value)) => {
-                filled.push_str(&written(value));
-                rest = &rest[placeholder.len()..];
-            }
-            None => {
-                filled.push('{');
-                rest = &rest[1..];
-            }
-        }
-    }
-    filled.push_str(rest);
-    filled
 }
 
 fn commit_of(target: &ItemData) -> Option<String> {

@@ -621,7 +621,8 @@ fn run_visit_command(
         Some(line) => format!("{}:{line}", path.display()),
         None => path.display().to_string(),
     };
-    let command = command.replace("{location}", &shell_words::quote(&location));
+    let location = shell_words::quote(&location).into_owned();
+    let command = crate::template::fill_known(command, &[("location", location)]);
     std::thread::spawn(move || {
         let _ = std::process::Command::new("sh")
             .arg("-c")

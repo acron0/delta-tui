@@ -344,32 +344,13 @@ pub(crate) fn fill(
     fields: &HashMap<String, String>,
     quote: bool,
 ) -> Result<String, String> {
-    let mut filled = String::new();
-    let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        let Some(len) = rest[start + 1..].find('}') else {
-            break;
-        };
-        let name = &rest[start + 1..start + 1 + len];
-        let is_name = !name.is_empty()
-            && name
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '_' || c == '-');
-        filled.push_str(&rest[..start]);
-        if is_name {
-            let value = fields.get(name).ok_or_else(|| name.to_owned())?;
-            if quote {
-                filled.push_str(&shell_words::quote(value));
-            } else {
-                filled.push_str(value);
-            }
-        } else {
-            filled.push_str(&rest[start..start + 2 + len]);
-        }
-        rest = &rest[start + 2 + len..];
-    }
-    filled.push_str(rest);
-    Ok(filled)
+    crate::template::fill(template, |name| {
+        let value = fields.get(name)?;
+        Some(match quote {
+            true => shell_words::quote(value).into_owned(),
+            false => value.clone(),
+        })
+    })
 }
 
 #[cfg(test)]

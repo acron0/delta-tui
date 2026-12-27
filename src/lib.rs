@@ -32,6 +32,7 @@ mod search;
 mod show_config;
 mod stream;
 mod style;
+mod template;
 pub mod term;
 #[cfg(test)]
 mod tests;
