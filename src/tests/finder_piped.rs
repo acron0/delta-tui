@@ -153,6 +153,51 @@ fn paths_piped_in_in_a_directory_go_to_files_there() {
     );
 }
 
+/// An absolute path listed by a command given in a subdirectory opens its file.
+#[test]
+fn an_absolute_path_listed_in_a_subdirectory_opens_its_file() {
+    let mut ctx = setup_clone!();
+    files(&ctx);
+    let file = ctx.dir.join("sub").join("zz-b.txt");
+    let mut args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        ["gitu", "--", "ls", file.to_str().unwrap()],
+    )
+    .unwrap();
+    args.dir = Some(ctx.dir.join("sub"));
+    let dir = ctx.dir.clone();
+    let mut app = ctx.init_app_with_args(dir, args);
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(
+        ctx.redact_buffer().contains("b contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// An absolute path piped in, chosen in the tree, opens its file.
+#[test]
+fn an_absolute_path_chosen_in_the_tree_opens_its_file() {
+    let mut ctx = setup_clone!();
+    files(&ctx);
+    let file = ctx.dir.join("zz-a.txt");
+    let mut app = ctx.init_app_with_patch(format!("{}\n", file.to_str().unwrap()));
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    ctx.update(&mut app, keys("<ctrl+l>"));
+    ctx.wait_for_finder(&mut app, |finder| finder.state().tree);
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(
+        ctx.redact_buffer().contains("a contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
 /// Whether the finder's selected row was drawn by the renderer: the stand-in for delta draws a
 /// path in magenta, color 5.
 fn drawn(app: &crate::app::App) -> bool {
