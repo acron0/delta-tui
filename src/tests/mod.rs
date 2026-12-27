@@ -68,6 +68,7 @@ mod read_only;
 mod real_github;
 mod rebase;
 mod remote;
+mod repository_formats;
 mod reset;
 mod resize;
 mod reverse;
