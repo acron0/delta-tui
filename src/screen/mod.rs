@@ -651,9 +651,17 @@ impl Screen {
     }
 
     /// The lines the selection spans; just the cursor's line when none is being
-    /// made.
+    /// made. It never reaches outside the cursor's hunk, which is as far as one patch reaches.
     fn selection(&self) -> RangeInclusive<usize> {
-        let anchor = self.anchor.unwrap_or(self.cursor);
+        let anchor = self
+            .anchor
+            .filter(|&anchor| {
+                self.items
+                    .get(anchor)
+                    .zip(self.items.get(self.cursor))
+                    .is_some_and(|(anchor, cursor)| same_hunk(&anchor.data, &cursor.data))
+            })
+            .unwrap_or(self.cursor);
         anchor.min(self.cursor)..=anchor.max(self.cursor)
     }
 
@@ -1574,6 +1582,11 @@ impl Screen {
     /// screen has not had before, as it says it starts. This is decided before
     /// anything is drawn, so nothing is shown folded otherwise than it stays.
     fn install_items(&mut self, items: Vec<Item>) {
+        // A selection keeps its start on its line of the patch, wherever the rows put it.
+        let anchor = self
+            .anchor
+            .and_then(|anchor| self.items.get(anchor))
+            .and_then(|item| diff_position(&item.data));
         let folded: Vec<ItemId> = items
             .iter()
             .filter(|item| !self.seen.contains(&item.id))
@@ -1602,6 +1615,12 @@ impl Screen {
         }
         self.empty = items.is_empty();
         self.items = fill_empty(items);
+        self.anchor = anchor.and_then(|position| {
+            self.items.iter().position(|item| {
+                matches!(item.data, ItemData::HunkLine { .. })
+                    && diff_position(&item.data) == Some(position)
+            })
+        });
     }
 
     /// Drops everything derived from `items` and `size`. The accessors below
