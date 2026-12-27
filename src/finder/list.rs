@@ -819,15 +819,15 @@ enum Plan {
     Decide(Grep),
 }
 
-/// The process that runs `exec`.
-fn process(exec: &Exec) -> Command {
+/// The process that runs `exec`, if it runs one.
+fn process(exec: &Exec) -> Option<Command> {
     match exec {
         Exec::Argv(argv) => {
             let mut process = Command::new(&argv[0]);
             // grep before 3.6 takes options from GREP_OPTIONS, which a command's check doesn't
             // see.
             process.args(&argv[1..]).env_remove("GREP_OPTIONS");
-            process
+            Some(process)
         }
         Exec::Script {
             shell,
@@ -836,22 +836,22 @@ fn process(exec: &Exec) -> Command {
         } => {
             let mut process = Command::new(shell);
             process.arg("-c").arg(script).arg(shell).args(args);
-            process
+            Some(process)
         }
-        Exec::Nothing => unreachable!("nothing is run"),
+        Exec::Nothing => None,
     }
 }
 
 /// Run `job` as `runs` says, adding each line it prints to `nucleo`: as its model says, if
 /// delta tui has one of it, else as its first rows decide.
 fn start(job: &Job, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
-    if job.exec == Exec::Nothing {
+    let Some(process) = process(&job.exec) else {
         return Run::finished(None);
-    }
+    };
     let grep = match &runs.reading {
         Reading::Json => {
             let plan = Plan::Known(How::Json, runs.dir.clone());
-            return spawn(process(&job.exec), None, &job.text, plan, runs, nucleo);
+            return spawn(process, None, &job.text, plan, runs, nucleo);
         }
         Reading::Rows(grep) => grep,
     };
@@ -864,12 +864,12 @@ fn start(job: &Job, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
             grep.running(argv),
             Plan::Known(How::Kind(Kind::Matches), runs.dir.clone()),
         ),
-        (exec, Some((Kind::Matches, _))) => (process(exec), Plan::Draw(grep.clone())),
-        (exec, Some((kind, base))) => (
-            process(exec),
+        (_, Some((Kind::Matches, _))) => (process, Plan::Draw(grep.clone())),
+        (_, Some((kind, base))) => (
+            process,
             Plan::Known(How::Kind(kind), format!("{}{base}", runs.dir)),
         ),
-        (exec, None) => (process(exec), Plan::Decide(grep.clone())),
+        (_, None) => (process, Plan::Decide(grep.clone())),
     };
     spawn(process, None, &job.text, plan, runs, nucleo)
 }
