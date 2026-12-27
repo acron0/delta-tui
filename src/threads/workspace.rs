@@ -971,10 +971,7 @@ impl WorkspaceThreads {
                 };
                 let line = located.map(|l| (Side::New, l.line));
                 let anchor_changed = located.is_some_and(|l| !l.exact);
-                let start_line = anchor
-                    .start_line
-                    .zip(line)
-                    .map(|(start, (_, end))| end.saturating_sub(anchor.line.saturating_sub(start)));
+                let start_line = line.and_then(|(_, line)| anchor.start_line_at(line));
                 (line, anchor_changed, start_line, None)
             };
             let comments = thread

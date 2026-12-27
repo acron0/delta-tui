@@ -1184,11 +1184,7 @@ impl LocalBackend {
                     None => (None, false),
                 }
             };
-            // A thread on several lines keeps as many, ending where its line now is.
-            let start_line = line.and_then(|line| {
-                let span = anchor.line.checked_sub(anchor.start_line?)?;
-                line.checked_sub(span)
-            });
+            let start_line = line.and_then(|line| anchor.start_line_at(line));
             threads.push(Thread {
                 id: thread.id.clone(),
                 path: thread.anchor.path.clone(),

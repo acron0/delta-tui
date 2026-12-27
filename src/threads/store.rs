@@ -105,6 +105,14 @@ pub(crate) struct Anchor {
     pub commit_anchor: Option<CommitAnchor>,
 }
 
+impl Anchor {
+    /// The first line of a thread on several lines whose last line is now `line`: it keeps as
+    /// many lines as it was started on.
+    pub fn start_line_at(&self, line: u32) -> Option<u32> {
+        line.checked_sub(self.line.checked_sub(self.start_line?)?)
+    }
+}
+
 /// A message from the user to an agent.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct StoredMessage {
