@@ -568,6 +568,39 @@ pub(crate) fn quote_from_lines(thread: &Thread, anchor: &Anchor, lines: &[String
     }
 }
 
+/// `threads`, or only the thread `only`, as [`threads_markdown`] prints them, each with the anchor
+/// `stored` records for it and the lines `quote` gives.
+pub(crate) fn markdown_of(
+    stored: &[StoredThread],
+    threads: &[Thread],
+    only: Option<&str>,
+    mut quote: impl FnMut(&Thread, &Anchor) -> Res<Quote>,
+) -> Res<String> {
+    let entries = threads
+        .iter()
+        .filter(|thread| only.is_none_or(|id| thread.id == id))
+        .map(|thread| {
+            let anchor = &stored
+                .iter()
+                .find(|t| t.id == thread.id)
+                .ok_or_else(|| {
+                    Error::Threads(format!(
+                        "Thread {} changed while threads were printed: print them again",
+                        thread.id
+                    ))
+                })?
+                .anchor;
+            Ok(MarkdownThread {
+                thread,
+                old_side: anchor.side == Side::Old,
+                recorded_line: Some(anchor.line),
+                quote: quote(thread, anchor)?,
+            })
+        })
+        .collect::<Res<Vec<_>>>()?;
+    Ok(threads_markdown(entries))
+}
+
 /// Format `threads` as markdown: by file and line, each under a heading with its id, quoted
 /// context lines (with the target line marked `>`), and its comments.
 pub(crate) fn threads_markdown(mut threads: Vec<MarkdownThread>) -> String {

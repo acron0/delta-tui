@@ -2,6 +2,7 @@
 //! an inline comment editor, `@` messaging to agents, and optional PR state layered on top.
 
 pub(crate) mod db;
+pub(crate) mod messages;
 pub(crate) mod store;
 pub(crate) mod workspace;
 
@@ -27,7 +28,7 @@ pub(crate) struct Written {
 /// Whose threads a screen shows.
 pub(crate) enum ThreadsOf {
     /// The workspace's: on its files, its uncommitted changes and its commits.
-    Workspace(workspace::WorkspaceThreads),
+    Workspace(Box<workspace::WorkspaceThreads>),
     /// A review's, with the rest of the review its screen shows.
     Review(Box<PrState>),
 }
@@ -44,19 +45,24 @@ impl ThreadsOf {
         }
     }
 
-    /// The messages agents are working on.
-    pub fn working(&self) -> Res<Vec<Working>> {
+    /// The messages to agents about the threads.
+    pub fn messages(&self) -> &messages::Messages {
         match self {
-            Self::Workspace(ws) => ws.working(),
-            Self::Review(pr) => pr.local.working(),
+            Self::Workspace(ws) => ws.messages(),
+            Self::Review(pr) => pr.local.messages(),
         }
     }
 
-    /// Agents' answers to messages about the whole workspace or review.
-    fn answers(&self) -> Res<Vec<Answered>> {
+    /// The threads, or only the thread `only`, as markdown, as a message to an agent quotes
+    /// them: a review's as in `version`.
+    pub fn threads_markdown(
+        &self,
+        version: Option<local::Version>,
+        only: Option<&str>,
+    ) -> Res<String> {
         match self {
-            Self::Workspace(ws) => ws.answers(),
-            Self::Review(pr) => pr.local.answers(),
+            Self::Workspace(ws) => ws.threads_markdown(only),
+            Self::Review(pr) => pr.local.threads_markdown(version, only),
         }
     }
 
@@ -92,62 +98,6 @@ impl ThreadsOf {
                 Ok("Comment deleted")
             }
             Self::Review(pr) => pr.local.delete_comment(thread_id, comment_id, consent),
-        }
-    }
-
-    /// Record an agent's progress, written to `send-message-command`'s output, on `thread_id`,
-    /// or on the whole workspace or review.
-    pub fn record_agent_progress(
-        &self,
-        thread_id: Option<&str>,
-        body: &str,
-        agent: &str,
-    ) -> Res<()> {
-        match self {
-            Self::Workspace(ws) => ws.record_agent_progress(thread_id, body, agent),
-            Self::Review(pr) => pr.local.record_agent_progress(thread_id, body, agent),
-        }
-    }
-
-    /// Record an agent's reply, written to `send-message-command`'s output, on `thread_id`, and
-    /// mark the message `message_id` done.
-    pub fn record_agent_reply(
-        &self,
-        thread_id: &str,
-        body: &str,
-        agent: &str,
-        message_id: &str,
-    ) -> Res<()> {
-        match self {
-            Self::Workspace(ws) => ws.record_agent_reply(thread_id, body, agent, message_id),
-            Self::Review(pr) => pr
-                .local
-                .record_agent_reply(thread_id, body, agent, message_id),
-        }
-    }
-
-    /// Mark the message `message_id` done, removing the agent's unfinished comment on
-    /// `thread_id` if `remove_unfinished`.
-    pub fn finish_message(
-        &self,
-        message_id: &str,
-        thread_id: Option<&str>,
-        remove_unfinished: bool,
-    ) -> Res<()> {
-        match self {
-            Self::Workspace(ws) => ws.finish_message(message_id, thread_id, remove_unfinished),
-            Self::Review(pr) => pr
-                .local
-                .finish_message(message_id, thread_id, remove_unfinished),
-        }
-    }
-
-    /// Remove the message `message_id`, as when `send-message-command` fails before writing
-    /// anything.
-    pub fn discard_message(&self, message_id: &str) -> Res<()> {
-        match self {
-            Self::Workspace(ws) => ws.discard_message(message_id),
-            Self::Review(pr) => pr.local.discard_message(message_id),
         }
     }
 }
@@ -476,8 +426,8 @@ impl OpenThreads {
     fn new(of: ThreadsOf, threads: Vec<Thread>) -> Res<Self> {
         Ok(Self {
             threads: RefCell::new(threads),
-            working: RefCell::new(of.working()?),
-            answers: RefCell::new(of.answers()?),
+            working: RefCell::new(of.messages().working()?),
+            answers: RefCell::new(of.messages().answers()?),
             dismissed_answers: RefCell::new(std::collections::HashSet::new()),
             options: RefCell::new(None),
             editor: RefCell::new(None),
@@ -494,7 +444,7 @@ impl OpenThreads {
     /// Open the workspace's threads.
     pub fn for_workspace(ws: workspace::WorkspaceThreads) -> Res<Self> {
         let threads = ws.threads()?;
-        Self::new(ThreadsOf::Workspace(ws), threads)
+        Self::new(ThreadsOf::Workspace(Box::new(ws)), threads)
     }
 
     /// Open the workspace's threads in commit-only mode (for `git log` / `git show`).
@@ -597,8 +547,8 @@ impl OpenThreads {
     /// metadata again.
     pub fn reread_threads(&self) -> Res<()> {
         *self.threads.borrow_mut() = self.of.threads()?;
-        *self.working.borrow_mut() = self.of.working()?;
-        *self.answers.borrow_mut() = self.of.answers()?;
+        *self.working.borrow_mut() = self.of.messages().working()?;
+        *self.answers.borrow_mut() = self.of.messages().answers()?;
         *self.commit_resolution.borrow_mut() = None;
         if let Some(pr) = self.pr() {
             pr.reread(&self.threads.borrow())?;

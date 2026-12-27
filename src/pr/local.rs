@@ -4,7 +4,7 @@
 
 use super::{
     ADDED_TO_DRAFT as ADDED, Comment, PendingReview, Place, Side, Subject, Thread, ViewedState,
-    Working, Written,
+    Written,
     github::{
         CheckState, GitHub, GitHubBackend, GitHubPr, GitHubReview, GitHubReviewState,
         MergeableState, PrState, ReviewDecision,
@@ -16,14 +16,12 @@ use super::{
 };
 use crate::threads::db::{self, Db, Target};
 use crate::threads::{
+    messages::{About, Messages},
     store::{
-        ADDED_LOCAL, Anchor, HAS_REPLIES, ImportPayload, MarkdownThread, QUOTE_CONTEXT, Quote,
-        SendMessageContext, StartedMessage, StoredComment, StoredMessage, StoredThread,
-        build_anchor, finish_pr_messages, locate, merge_imported, message_matches_listener,
-        message_recipients, new_id, prepare_import, replace_unfinished, set_pr_progress,
-        spawn_send_message_command_in, threads_markdown, undeliver_messages, working_messages,
+        ADDED_LOCAL, Anchor, HAS_REPLIES, ImportPayload, QUOTE_CONTEXT, Quote, StoredComment,
+        StoredMessage, StoredThread, build_anchor, finish_pr_messages, locate, markdown_of,
+        merge_imported, new_id, prepare_import, replace_unfinished,
     },
-    workspace::{WorkspaceMessage, WorkspaceThreads},
 };
 use crate::{Res, error::Error};
 use git2::{Oid, Repository};
@@ -59,6 +57,8 @@ pub(crate) struct LocalBackend {
     /// thread's first comment is.
     local: Option<bool>,
     store: Store,
+    /// The messages to agents about the review's threads.
+    messages: Messages,
     /// GitHub, which gives the PR's base, and through which the user's own comments in reviews
     /// copied from GitHub are edited and deleted.
     github: Arc<dyn GitHub>,
@@ -180,6 +180,16 @@ impl LocalBackend {
             return Err(no_pr(&format!("{base} is the base branch")));
         }
         let store = Store::new(repo.commondir(), &head, &base, &reviewer);
+        let messages = Messages::new(
+            store.path.clone(),
+            store.target(),
+            reviewer.clone(),
+            About::Review {
+                head: head.clone(),
+                base: base.clone(),
+                workdir: repo.workdir().map(Path::to_path_buf),
+            },
+        );
         let base_ref = resolve_base(&repo, &base)?;
         let pr = Self {
             repo,
@@ -191,6 +201,7 @@ impl LocalBackend {
             session: None,
             local: None,
             store,
+            messages,
             github: Arc::clone(&github),
             linked: RefCell::new(None),
             unchecked,
@@ -1063,41 +1074,6 @@ impl LocalBackend {
             return Err(err);
         }
         Ok((chapter_num, stored))
-    }
-
-    /// Record a live progress update for an agent working on the review (e.g. a review or
-    /// walkthrough). Preserves the active request's label if one exists, otherwise uses `"agent"`.
-    pub fn review_progress(&self, body: &str, agent: Option<&str>) -> Res<()> {
-        let trimmed = body.trim();
-        if trimmed.is_empty() {
-            return Err(Error::LocalPr(
-                "Progress message cannot be empty".to_owned(),
-            ));
-        }
-        self.store.update(|file| {
-            set_pr_progress(&mut file.messages, "agent", trimmed, agent);
-        })
-    }
-
-    /// Record `agent`'s answer to the latest message about the whole review, for the bottom bar.
-    pub fn answer_message(&self, body: &str, agent: Option<&str>) -> Res<()> {
-        let mut result = Ok(());
-        self.store.update(|file| {
-            result = crate::threads::store::answer_whole_message(
-                &mut file.messages,
-                body,
-                agent,
-                "review",
-            );
-        })?;
-        result.map_err(Error::LocalPr)
-    }
-
-    /// Mark active PR-wide progress done and clear the bottom status bar.
-    pub fn finish_review_progress(&self) -> Res<()> {
-        self.store.update(|file| {
-            finish_pr_messages(&mut file.messages);
-        })
     }
 
     /// Clear all walkthrough chapters, or only the chapter with `id`. Returns how many were
@@ -2073,21 +2049,6 @@ impl LocalBackend {
         self.start_thread(anchor, Subject::PrBody, body, true, ADDED_LOCAL.to_owned())
     }
 
-    /// Send an agent a message asking it to respond to `thread_id`, whose latest comment is
-    /// `comment`, as saving a comment with a message does in delta tui. The message waits for
-    /// `threads listen`: `send-message-command` is not run.
-    pub(crate) fn ask_agent_to_respond(&self, thread_id: &str, comment: &str) -> Res<()> {
-        let body = crate::threads::store::respond_to_thread_message(comment);
-        self.start_message_commands_with_label(
-            &body,
-            Some(thread_id),
-            &self.version()?,
-            None,
-            None,
-        )?;
-        Ok(())
-    }
-
     /// Add `body` as a reply to the review thread `thread_id`. A reply is local-only if its
     /// thread's first comment is, unless [`LocalBackend::with_bucket`] says otherwise. An agent's
     /// reply replaces its unfinished comment in the thread, if it has one, taking its id.
@@ -2115,69 +2076,31 @@ impl LocalBackend {
         })
     }
 
-    /// Write `body` as the agent's unfinished comment in the thread `thread_id`, local-only,
-    /// replacing what its unfinished comment there said, if it has one. The agent's reply
-    /// replaces it.
-    pub fn progress(&self, thread_id: &str, body: &str) -> Res<()> {
-        if self.agent.is_none() {
-            return Err(Error::LocalPr(
-                "Couldn't write the progress: give --agent".to_owned(),
-            ));
-        }
-        self.add_comment(body, true, |threads, mut comment| {
-            let thread = threads.iter_mut().find(|t| t.id == thread_id)?;
-            comment.unfinished = true;
-            let id = comment.id.clone();
-            replace_unfinished(thread, comment);
-            Some(id)
-        })?
-        .ok_or_else(|| {
-            Error::LocalPr(format!(
-                "Couldn't write the progress: there is no thread {thread_id}"
-            ))
-        })
-        .map(|_| ())
+    /// The messages to agents about the review's threads.
+    pub fn messages(&self) -> &Messages {
+        &self.messages
     }
 
     /// The PR's review threads as markdown, for `delta tui threads show` (see
     /// [`threads_markdown`]).
     pub fn markdown(&self) -> Res<String> {
         let title = format!("Review of {} into {}", self.head, self.base);
-        Ok(format!(
-            "# {title}\n{}",
-            self.markdown_in(&self.version()?, None)?
-        ))
+        Ok(format!("# {title}\n{}", self.threads_markdown(None, None)?))
     }
 
-    /// The PR's threads in `version`, or only the thread `only`, as [`threads_markdown`] prints
-    /// them, each with the lines it is on in `version`.
-    fn markdown_in(&self, version: &Version, only: Option<&str>) -> Res<String> {
-        let file = self.store.read()?;
-        let threads = self.threads_at(version)?;
-        let entries = threads
-            .iter()
-            .filter(|thread| only.is_none_or(|id| thread.id == id))
-            .map(|thread| {
-                let anchor = &file
-                    .threads
-                    .iter()
-                    .find(|t| t.id == thread.id)
-                    .ok_or_else(|| {
-                        Error::LocalPr(format!(
-                            "Thread {} changed while the review was printed: print it again",
-                            thread.id
-                        ))
-                    })?
-                    .anchor;
-                Ok(MarkdownThread {
-                    thread,
-                    old_side: anchor.side == Side::Old,
-                    recorded_line: Some(anchor.line),
-                    quote: self.quote(version, thread, anchor)?,
-                })
-            })
-            .collect::<Res<Vec<_>>>()?;
-        Ok(threads_markdown(entries))
+    /// The PR's threads in `version`, by default its branch's commits, or only the thread `only`,
+    /// as markdown, each with the lines it is on in `version`.
+    pub fn threads_markdown(&self, version: Option<Version>, only: Option<&str>) -> Res<String> {
+        let version = match version {
+            Some(version) => version,
+            None => self.version()?,
+        };
+        markdown_of(
+            &self.store.read()?.threads,
+            &self.threads_at(&version)?,
+            only,
+            |thread, anchor| self.quote(&version, thread, anchor),
+        )
     }
 
     /// The lines `thread` is on in `version`, with up to [`CONTEXT`] lines either side. For a
@@ -2215,285 +2138,6 @@ impl LocalBackend {
             text: lines[start - 1..end].to_vec(),
             after: lines[end..(end + QUOTE_CONTEXT).min(lines.len())].to_vec(),
         })
-    }
-
-    /// `message` as `delta tui review listen` prints it: who sent it, about which PR, at which
-    /// commit, and about which thread, then what it says, then the thread it is about, or every
-    /// thread for a message about the whole PR, as in the commit it was sent at, then the command
-    /// that answers it.
-    pub fn message_markdown(&self, message: &Message) -> Res<String> {
-        self.format_message_markdown(message, false)
-    }
-
-    fn format_message_markdown(&self, message: &Message, in_band: bool) -> Res<String> {
-        let about = match &message.thread {
-            Some(thread) => format!(", about thread {thread}"),
-            None => String::new(),
-        };
-        let on = format!("{} into {}", message.head, message.base);
-        let mut out = format!(
-            "# Message from {} on {on} at {}{about}\n\n{}\n",
-            message.from,
-            &message.version.head.to_string()[..7],
-            message.body
-        );
-        let threads = self.markdown_in(&message.version, message.thread.as_deref())?;
-        let deleted = threads.is_empty() && message.thread.is_some();
-        if deleted {
-            out += "\nThe thread has been deleted since.\n";
-        }
-        out += &threads;
-        if !deleted {
-            if in_band && message.thread.is_some() {
-                out += "\nAnswer directly in your response; your answer will be posted as a reply \
-                        in this thread. Do not run `delta tui threads reply` or `delta tui threads \
-                        progress`.\n";
-            } else {
-                out += &answer_markdown(
-                    &message.head,
-                    &message.base,
-                    message.thread.as_deref(),
-                    message.to.as_deref(),
-                );
-            }
-        }
-        Ok(out)
-    }
-
-    /// Make `messages`, which `listen` took but couldn't print, waiting again.
-    pub fn undeliver(&self, messages: &[Message]) -> Res<()> {
-        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
-        self.store
-            .update(|file| undeliver_messages(&mut file.messages, &ids))
-    }
-
-    /// Send `body` to an agent about `thread` (or the whole PR), tagged with `label`. When
-    /// `command` is `Some`, spawns it asynchronously and returns the running handles.
-    pub(crate) fn start_message_commands_with_label(
-        &self,
-        body: &str,
-        thread: Option<&str>,
-        version: &Version,
-        command: Option<&str>,
-        label: Option<&str>,
-    ) -> Res<Vec<StartedMessage>> {
-        if let Some(thread) = thread
-            && !self.store.read()?.threads.iter().any(|t| t.id == thread)
-        {
-            return Err(Error::LocalPr(format!(
-                "Couldn't send the message: the PR has no thread {thread}"
-            )));
-        }
-        let now = chrono::Local::now().fixed_offset();
-        let mut to_store = Vec::new();
-        let mut started = Vec::new();
-        let dir = self.repo.workdir().ok_or(Error::NoRepoWorkdir)?;
-        let target = format!(
-            "--head {} --base {}",
-            shell_words::quote(&self.head),
-            shell_words::quote(&self.base)
-        );
-        let commit_str = version.head.to_string();
-        for to in message_recipients(body)? {
-            let id = new_id();
-            let delivered_at = match command {
-                Some(command) => {
-                    let message = Message {
-                        id: id.clone(),
-                        from: self.reviewer.clone(),
-                        head: self.head.clone(),
-                        base: self.base.clone(),
-                        body: body.to_owned(),
-                        thread: thread.map(str::to_owned),
-                        to: to.clone(),
-                        version: *version,
-                    };
-                    let ctx = SendMessageContext {
-                        branch: Some(&self.head),
-                        agent: to.as_deref(),
-                        commit: Some(&commit_str),
-                        thread,
-                        target: &target,
-                    };
-                    let spawned = spawn_send_message_command_in(
-                        dir,
-                        &ctx,
-                        command,
-                        &self.format_message_markdown(&message, true)?,
-                    )?;
-                    started.push(StartedMessage {
-                        message_id: id.clone(),
-                        thread_id: thread.map(str::to_owned),
-                        agent: to.clone(),
-                        spawned,
-                    });
-                    Some(now)
-                }
-                None => None,
-            };
-            to_store.push(StoredMessage {
-                id,
-                body: body.to_owned(),
-                thread: thread.map(str::to_owned),
-                to,
-                commit: commit_str.clone(),
-                merge_base: version.merge_base.to_string(),
-                created_at: now,
-                delivered_at,
-                done_at: None,
-                label: label.map(str::to_owned),
-                progress: None,
-                answer: None,
-            });
-        }
-        self.store.update(|file| {
-            file.messages.extend(to_store);
-        })?;
-        Ok(started)
-    }
-
-    /// Record an in-band agent progress comment on `thread_id` (or PR status bar progress if `None`).
-    pub(crate) fn record_agent_progress(
-        &self,
-        thread_id: Option<&str>,
-        body: &str,
-        agent: &str,
-    ) -> Res<()> {
-        let Some(tid) = thread_id else {
-            return self.store.update(|file| {
-                set_pr_progress(&mut file.messages, "agent", body, Some(agent));
-            });
-        };
-        let comment = StoredComment {
-            id: new_id(),
-            review: None,
-            author: self.reviewer.clone(),
-            agent: Some(agent.to_owned()),
-            session: None,
-            body: body.to_owned(),
-            created_at: chrono::Local::now().fixed_offset(),
-            github: None,
-            url: None,
-            posting_since: None,
-            reactions: vec![],
-            unfinished: true,
-        };
-        self.store.update(|file| {
-            if let Some(thread) = file.threads.iter_mut().find(|t| t.id == tid) {
-                replace_unfinished(thread, comment);
-            }
-        })
-    }
-
-    /// Record an in-band agent reply on `thread_id` (local-only) and mark `message_id` done.
-    pub(crate) fn record_agent_reply(
-        &self,
-        thread_id: &str,
-        body: &str,
-        agent: &str,
-        message_id: &str,
-    ) -> Res<()> {
-        let comment = StoredComment {
-            id: new_id(),
-            review: None,
-            author: self.reviewer.clone(),
-            agent: Some(agent.to_owned()),
-            session: None,
-            body: body.to_owned(),
-            created_at: chrono::Local::now().fixed_offset(),
-            github: None,
-            url: None,
-            posting_since: None,
-            reactions: vec![],
-            unfinished: false,
-        };
-        let now = chrono::Local::now().fixed_offset();
-        self.store.update(|file| {
-            if let Some(thread) = file.threads.iter_mut().find(|t| t.id == thread_id) {
-                replace_unfinished(thread, comment);
-            }
-            if let Some(m) = file.messages.iter_mut().find(|m| m.id == message_id) {
-                m.done_at = Some(now);
-            }
-        })
-    }
-
-    /// Mark `message_id` done, optionally removing any unfinished progress comment on `thread_id`.
-    pub(crate) fn finish_message(
-        &self,
-        message_id: &str,
-        thread_id: Option<&str>,
-        remove_unfinished: bool,
-    ) -> Res<()> {
-        let now = chrono::Local::now().fixed_offset();
-        self.store.update(|file| {
-            if let Some(m) = file.messages.iter_mut().find(|m| m.id == message_id) {
-                m.done_at = Some(now);
-            }
-            if remove_unfinished
-                && let Some(tid) = thread_id
-                && let Some(thread) = file.threads.iter_mut().find(|t| t.id == tid)
-            {
-                thread.comments.retain(|c| !c.unfinished);
-            }
-        })
-    }
-
-    /// Remove `message_id` from the store (used when `send-message-command` fails before producing
-    /// any output).
-    pub(crate) fn discard_message(&self, message_id: &str) -> Res<()> {
-        self.store.update(|file| {
-            file.messages.retain(|m| m.id != message_id);
-        })
-    }
-
-    /// The messages to agents matching `agent` that no `listen` has printed, marked printed.
-    pub(crate) fn take_messages(&self, agent: Option<&str>) -> Res<Vec<Message>> {
-        // Looked for first without writing, which would wake every listener.
-        if self
-            .store
-            .read()?
-            .messages
-            .iter()
-            .all(|m| !message_matches_listener(m.to.as_deref(), agent) || m.delivered_at.is_some())
-        {
-            return Ok(vec![]);
-        }
-        let now = chrono::Local::now().fixed_offset();
-        let mut taken = vec![];
-        let mut unreadable = None;
-        self.store.update(|file| {
-            for message in &mut file.messages {
-                if !message_matches_listener(message.to.as_deref(), agent) {
-                    continue;
-                }
-                if message.delivered_at.is_none() {
-                    let version = match message_version(message) {
-                        Ok(version) => version,
-                        Err(e) => {
-                            unreadable = Some(e);
-                            continue;
-                        }
-                    };
-                    message.delivered_at = Some(now);
-                    taken.push(Message {
-                        id: message.id.clone(),
-                        version,
-                        from: self.reviewer.clone(),
-                        head: self.head.clone(),
-                        base: self.base.clone(),
-                        body: message.body.clone(),
-                        thread: message.thread.clone(),
-                        to: message.to.clone(),
-                    });
-                }
-            }
-        })?;
-        if let Some(e) = unreadable {
-            self.undeliver(&taken)?;
-            return Err(e);
-        }
-        Ok(taken)
     }
 
     /// Change the comment `comment_id` in the thread `thread_id` as `change` says, given the
@@ -3303,19 +2947,6 @@ impl LocalBackend {
         Ok("Comment deleted")
     }
 
-    /// The messages agents are working on: printed by `delta tui threads listen`, and the agent
-    /// not yet listening for the next.
-    pub fn working(&self) -> Res<Vec<Working>> {
-        Ok(working_messages(&self.store.read()?.messages))
-    }
-
-    /// Agents' answers to messages about the whole review.
-    pub fn answers(&self) -> Res<Vec<crate::threads::Answered>> {
-        Ok(crate::threads::store::answered_messages(
-            &self.store.read()?.messages,
-        ))
-    }
-
     /// What to give `git diff` for the review's diff: from where its head branched from its
     /// base, `<base>...<head>`.
     pub fn diff_range(&self) -> Res<String> {
@@ -3618,130 +3249,6 @@ pub(crate) fn active_listeners(
     Ok(active)
 }
 
-/// A target that `delta tui threads listen` can watch for messages.
-pub(crate) enum ListenTarget {
-    Workspace(WorkspaceThreads),
-    Pr(Box<LocalBackend>),
-}
-
-/// A message received by `delta tui threads listen`.
-#[derive(Clone)]
-pub(crate) enum ListenedMessage {
-    Workspace(WorkspaceMessage),
-    Pr(Message),
-}
-
-impl ListenTarget {
-    /// The database the target's messages are in.
-    fn database(&self) -> &Path {
-        match self {
-            ListenTarget::Workspace(ws) => ws.store_path(),
-            ListenTarget::Pr(pr) => &pr.store.path,
-        }
-    }
-
-    fn take_messages(&self, agent: Option<&str>) -> Res<Vec<ListenedMessage>> {
-        match self {
-            ListenTarget::Workspace(ws) => Ok(ws
-                .take_messages(agent)?
-                .into_iter()
-                .map(ListenedMessage::Workspace)
-                .collect()),
-            ListenTarget::Pr(pr) => Ok(pr
-                .take_messages(agent)?
-                .into_iter()
-                .map(ListenedMessage::Pr)
-                .collect()),
-        }
-    }
-
-    pub(crate) fn message_markdown(&self, message: &ListenedMessage) -> Res<String> {
-        match (self, message) {
-            (ListenTarget::Workspace(ws), ListenedMessage::Workspace(m)) => ws.message_markdown(m),
-            (ListenTarget::Pr(pr), ListenedMessage::Pr(m)) => pr.message_markdown(m),
-            _ => unreachable!("message belongs to its target"),
-        }
-    }
-
-    pub(crate) fn undeliver(&self, messages: &[ListenedMessage]) -> Res<()> {
-        match self {
-            ListenTarget::Workspace(ws) => {
-                let msgs: Vec<_> = messages
-                    .iter()
-                    .filter_map(|m| match m {
-                        ListenedMessage::Workspace(m) => Some(m.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                ws.undeliver(&msgs)
-            }
-            ListenTarget::Pr(pr) => {
-                let msgs: Vec<_> = messages
-                    .iter()
-                    .filter_map(|m| match m {
-                        ListenedMessage::Pr(m) => Some(m.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                pr.undeliver(&msgs)
-            }
-        }
-    }
-}
-
-/// Wait for undelivered messages matching `agent` in any of `targets`, waking when another
-/// delta commits to one of their databases.
-pub(crate) fn wait_for_messages(
-    targets: &[ListenTarget],
-    agent: Option<&str>,
-) -> Res<Vec<(usize, ListenedMessage)>> {
-    // Before looking, so that a message sent after looking is waited for.
-    let mut commits = db::Commits::new(targets.iter().map(|t| t.database().to_owned()))?;
-    loop {
-        let mut messages = vec![];
-        for (i, target) in targets.iter().enumerate() {
-            messages.extend(target.take_messages(agent)?.into_iter().map(|m| (i, m)));
-        }
-        if !messages.is_empty() {
-            return Ok(messages);
-        }
-        commits.wait()?;
-    }
-}
-
-/// How to answer a message to an agent on the PR `head` into `base`: by replying,
-/// local-only, in `thread`, or in any thread for a message about the whole PR. The agent's name
-/// is left for the agent to fill in.
-fn answer_markdown(head: &str, base: &str, thread: Option<&str>, to: Option<&str>) -> String {
-    let agent_name = to.unwrap_or("<your-name>");
-    match thread {
-        Some(thread) => format!(
-            "\nWhile you work, show your progress in the thread at each step, not only at the \
-             start, with what you have done so far, and what you are doing now, on stdin. Each \
-             progress replaces the last, and your reply replaces it:\n\n\
-             ```sh\n\
-             delta tui threads progress {thread} --head {head} --base {base} --agent {agent_name} <<'EOF'\n\
-             <your progress>\n\
-             EOF\n\
-             ```\n\
-             \nTo answer, reply in the thread, local-only, with the reply on stdin:\n\n\
-             ```sh\n\
-             delta tui threads reply {thread} --head {head} --base {base} --local --agent {agent_name} <<'EOF'\n\
-             <your reply>\n\
-             EOF\n\
-             ```\n"
-        ),
-        None => {
-            let target = format!("--head {head} --base {base}");
-            crate::threads::workspace::whole_answer_markdown(
-                &target,
-                &format!("{target} --local"),
-                agent_name,
-            )
-        }
-    }
-}
-
 /// Why a line comment can't be posted to GitHub, as GitHub takes a comment only on a line in its
 /// diff of the PR, which has 3 lines of context.
 pub(crate) const UNPUSHABLE: &str = "comments must be within 3 lines of a change";
@@ -3763,23 +3270,6 @@ impl Version {
     pub fn range(&self) -> String {
         format!("{}...{}", self.merge_base, self.head)
     }
-}
-
-/// A message from the reviewer to an agent.
-#[derive(Clone)]
-pub(crate) struct Message {
-    pub id: String,
-    pub from: String,
-    /// The PR's branch and base branch.
-    pub head: String,
-    pub base: String,
-    pub body: String,
-    /// The thread the message is about, if it is about one rather than the whole PR.
-    pub thread: Option<String>,
-    /// The specific agent this message is directed to, if any.
-    pub to: Option<String>,
-    /// The commits the PR's diff was of when the message was sent.
-    pub version: Version,
 }
 
 /// What is recorded about a local PR.
@@ -3807,22 +3297,6 @@ struct PrFile {
     /// Per-reviewer locally ticked walkthrough span keys (`<chapter_id>:<step_i>:<span_i>`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     walkthrough_viewed: BTreeMap<String, std::collections::BTreeSet<String>>,
-}
-
-/// The commits the PR's diff was of when `message` was sent.
-fn message_version(message: &StoredMessage) -> Res<Version> {
-    let oid = |id: &str| {
-        Oid::from_str(id).map_err(|e| {
-            Error::LocalPr(format!(
-                "Couldn't read message {}: {id} is not a commit id: {e}",
-                message.id
-            ))
-        })
-    };
-    Ok(Version {
-        head: oid(&message.commit)?,
-        merge_base: oid(&message.merge_base)?,
-    })
 }
 
 /// A GitHub PR, as a local PR's link to it records it.
@@ -3979,10 +3453,10 @@ impl Store {
         }
     }
 
-    fn target(&self) -> Target<'_> {
+    fn target(&self) -> Target {
         Target::Review {
-            head: &self.head,
-            base: &self.base,
+            head: self.head.clone(),
+            base: self.base.clone(),
         }
     }
 
@@ -4078,8 +3552,8 @@ impl Store {
         let path = db.path().to_owned();
         let sql = |e| db::sql_error(&path, e);
         let moved = Target::Review {
-            head: &self.head,
-            base,
+            head: self.head.clone(),
+            base: base.to_owned(),
         };
         db.write(|tx| {
             if moved.id(tx).map_err(sql)?.is_some() {
@@ -4148,8 +3622,8 @@ pub(crate) fn take_in_old_reviews(tx: &Transaction, dir: &Path) -> Res<()> {
             continue;
         }
         let target = Target::Review {
-            head: &file.head,
-            base: &file.base,
+            head: file.head.clone(),
+            base: file.base.clone(),
         };
         let id = target.id_or_insert(tx).map_err(|e| fail(e.to_string()))?;
         save_pr(tx, id, &file).map_err(|e| fail(e.to_string()))?;

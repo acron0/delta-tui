@@ -243,9 +243,10 @@ pub(crate) mod cli {
     use super::{
         Side,
         github::{GitHub, GitHubBackend},
-        local::{ListenTarget, LocalBackend},
+        local::LocalBackend,
         workspace::WorkspaceThreads,
     };
+    use crate::threads::messages::{self, Message, Messages};
     use crate::{
         Res,
         cli::{ReviewCommand, ReviewSide, ThreadsCommand},
@@ -260,8 +261,29 @@ pub(crate) mod cli {
     };
 
     enum CliTarget {
-        Workspace(WorkspaceThreads),
+        Workspace(Box<WorkspaceThreads>),
         Pr(Box<LocalBackend>),
+    }
+
+    impl CliTarget {
+        /// The messages to agents about the target's threads.
+        fn messages(&self) -> &Messages {
+            match self {
+                CliTarget::Workspace(ws) => ws.messages(),
+                CliTarget::Pr(pr) => pr.messages(),
+            }
+        }
+
+        /// `message` as `threads listen` prints it, with the thread it is about, or every thread,
+        /// as it was when the message was sent.
+        fn message_markdown(&self, message: &Message) -> Res<String> {
+            let only = message.thread.as_deref();
+            let threads = match self {
+                CliTarget::Workspace(ws) => ws.threads_markdown(only)?,
+                CliTarget::Pr(pr) => pr.threads_markdown(message.version, only)?,
+            };
+            Ok(self.messages().message_markdown(message, &threads, false))
+        }
     }
 
     /// The threads `threads show <args>` shows, as JSON, with what tests check: each comment's id,
@@ -331,12 +353,12 @@ pub(crate) mod cli {
         if let Some(dir) = root {
             let ws = WorkspaceThreads::new(dir.clone(), repo.as_ref())?
                 .with_agent(agent.clone(), session.clone());
-            return Ok(CliTarget::Workspace(ws));
+            return Ok(CliTarget::Workspace(Box::new(ws)));
         }
         if workspace {
             let repo = require_repo(repo)?;
             let ws = WorkspaceThreads::for_repo(&repo)?.with_agent(agent.clone(), session.clone());
-            return Ok(CliTarget::Workspace(ws));
+            return Ok(CliTarget::Workspace(Box::new(ws)));
         }
         if head.is_some() || base.is_some() || !default_workspace {
             let repo = require_repo(repo)?;
@@ -346,7 +368,7 @@ pub(crate) mod cli {
         }
         let repo = require_repo(repo)?;
         let ws = WorkspaceThreads::for_repo(&repo)?.with_agent(agent.clone(), session.clone());
-        Ok(CliTarget::Workspace(ws))
+        Ok(CliTarget::Workspace(Box::new(ws)))
     }
 
     /// Run `delta tui threads <command>`. Works outside a git repository when `--root <dir>` is
@@ -432,7 +454,7 @@ pub(crate) mod cli {
                             }
                         };
                         if *message {
-                            ws.ask_agent_to_respond(&written.thread, &body)?;
+                            ws.messages().ask_to_respond(&written.thread, &body, None)?;
                         }
                         Ok(())
                     }
@@ -452,7 +474,11 @@ pub(crate) mod cli {
                             }
                             let written = pr.start_pr_body_thread(*line, &body)?;
                             if *message {
-                                pr.ask_agent_to_respond(&written.thread, &body)?;
+                                pr.messages().ask_to_respond(
+                                    &written.thread,
+                                    &body,
+                                    Some(pr.version()?),
+                                )?;
                             }
                             return Ok(());
                         }
@@ -481,7 +507,11 @@ pub(crate) mod cli {
                             }
                         };
                         if *message {
-                            pr.ask_agent_to_respond(&written.thread, &body)?;
+                            pr.messages().ask_to_respond(
+                                &written.thread,
+                                &body,
+                                Some(pr.version()?),
+                            )?;
                         }
                         Ok(())
                     }
@@ -523,10 +553,7 @@ pub(crate) mod cli {
                                 .to_owned(),
                         ));
                     }
-                    return match target {
-                        CliTarget::Workspace(ws) => ws.answer_message(&body, agent.as_deref()),
-                        CliTarget::Pr(pr) => pr.answer_message(&body, agent.as_deref()),
-                    };
+                    return target.messages().answer(&body, agent.as_deref());
                 };
                 let written = match target {
                     CliTarget::Workspace(ws) => {
@@ -538,7 +565,7 @@ pub(crate) mod cli {
                         }
                         let written = ws.add_reply(thread, &body)?;
                         if *message {
-                            ws.ask_agent_to_respond(thread, &body)?;
+                            ws.messages().ask_to_respond(thread, &body, None)?;
                         }
                         written
                     }
@@ -546,7 +573,8 @@ pub(crate) mod cli {
                         let pr = with_bucket(*pr, *local || (*message && !*draft), *draft);
                         let written = pr.add_reply(thread, &body)?;
                         if *message {
-                            pr.ask_agent_to_respond(thread, &body)?;
+                            pr.messages()
+                                .ask_to_respond(thread, &body, Some(pr.version()?))?;
                         }
                         written
                     }
@@ -575,18 +603,16 @@ pub(crate) mod cli {
                     agent_session,
                     false,
                 )?;
+                let messages = target.messages();
                 if *done {
-                    return match target {
-                        CliTarget::Workspace(ws) => ws.finish_progress(),
-                        CliTarget::Pr(pr) => pr.finish_review_progress(),
-                    };
+                    return messages.finish_whole();
                 }
                 let body = read_body(input, "progress")?;
-                match (target, thread) {
-                    (CliTarget::Workspace(ws), Some(thread)) => ws.progress(thread, &body),
-                    (CliTarget::Pr(pr), Some(thread)) => pr.progress(thread, &body),
-                    (CliTarget::Workspace(ws), None) => ws.whole_progress(&body, agent.as_deref()),
-                    (CliTarget::Pr(pr), None) => pr.review_progress(&body, agent.as_deref()),
+                match thread {
+                    Some(thread) => {
+                        messages.progress(thread, &body, agent.as_deref(), agent_session.as_deref())
+                    }
+                    None => messages.whole_progress(&body, agent.as_deref()),
                 }
             }
             ThreadsCommand::Edit {
@@ -681,11 +707,11 @@ pub(crate) mod cli {
                 base,
             } => {
                 let mut _listener = None;
-                let targets: Vec<ListenTarget> = if let Some(dir) = root {
-                    vec![ListenTarget::Workspace(WorkspaceThreads::new(
+                let targets: Vec<CliTarget> = if let Some(dir) = root {
+                    vec![CliTarget::Workspace(Box::new(WorkspaceThreads::new(
                         dir.clone(),
                         repo.as_ref(),
-                    )?)]
+                    )?))]
                 } else if *workspace {
                     let repo = require_repo(repo)?;
                     if let Ok(head_branch) = super::local::current_branch(&repo) {
@@ -697,7 +723,9 @@ pub(crate) mod cli {
                             agent_session.clone(),
                         )?);
                     }
-                    vec![ListenTarget::Workspace(WorkspaceThreads::for_repo(&repo)?)]
+                    vec![CliTarget::Workspace(Box::new(WorkspaceThreads::for_repo(
+                        &repo,
+                    )?))]
                 } else {
                     let repo = Rc::new(require_repo(repo)?);
                     let pr_target = || {
@@ -722,17 +750,18 @@ pub(crate) mod cli {
                         )?);
                     }
                     if head.is_some() || base.is_some() {
-                        vec![ListenTarget::Pr(Box::new(pr_target()?))]
+                        vec![CliTarget::Pr(Box::new(pr_target()?))]
                     } else {
-                        let ws = ListenTarget::Workspace(WorkspaceThreads::for_repo(&repo)?);
+                        let ws = CliTarget::Workspace(Box::new(WorkspaceThreads::for_repo(&repo)?));
                         match pr_target() {
-                            Ok(pr) => vec![ws, ListenTarget::Pr(Box::new(pr))],
+                            Ok(pr) => vec![ws, CliTarget::Pr(Box::new(pr))],
                             Err(Error::NoPrToReview(_)) => vec![ws],
                             Err(e) => return Err(e),
                         }
                     }
                 };
-                let messages = super::local::wait_for_messages(&targets, agent.as_deref())?;
+                let watched: Vec<&Messages> = targets.iter().map(CliTarget::messages).collect();
+                let messages = messages::wait(&watched, agent.as_deref())?;
                 // Made waiting again if they can't be printed, so that none is lost.
                 let printed = messages
                     .iter()
@@ -750,7 +779,7 @@ pub(crate) mod cli {
                             .filter(|(at, _)| *at == i)
                             .map(|(_, message)| message.clone())
                             .collect();
-                        target.undeliver(&taken)?;
+                        target.messages().undeliver(&taken)?;
                     }
                     return Err(e);
                 }
@@ -868,7 +897,7 @@ pub(crate) mod cli {
             } => {
                 let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
                 if *done {
-                    pr.finish_review_progress()
+                    pr.messages().finish_whole()
                 } else {
                     let body = match message {
                         Some(msg) => msg.clone(),
@@ -880,7 +909,7 @@ pub(crate) mod cli {
                             buf
                         }
                     };
-                    pr.review_progress(&body, agent.as_deref())
+                    pr.messages().whole_progress(&body, agent.as_deref())
                 }
             }
         }

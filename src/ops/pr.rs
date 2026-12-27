@@ -1293,7 +1293,7 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
                         .as_deref()
                         .or(item.agent.as_deref())
                         .unwrap_or("agent");
-                    let _ = item.threads.of.record_agent_progress(
+                    let _ = item.threads.of.messages().record_progress(
                         item.thread_id.as_deref(),
                         &body,
                         label,
@@ -1307,10 +1307,12 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
                             .as_deref()
                             .or(item.agent.as_deref())
                             .unwrap_or("agent");
-                        let _ =
-                            item.threads
-                                .of
-                                .record_agent_reply(tid, &body, label, &item.message_id);
+                        let _ = item.threads.of.messages().record_reply(
+                            tid,
+                            &body,
+                            label,
+                            &item.message_id,
+                        );
                         item.saw_output = true;
                         item.replied = true;
                         item_changed = true;
@@ -1323,7 +1325,7 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
                 } => {
                     exited = true;
                     if item.spawned.cancelled.load(Ordering::SeqCst) {
-                        let _ = item.threads.of.finish_message(
+                        let _ = item.threads.of.messages().finish(
                             &item.message_id,
                             item.thread_id.as_deref(),
                             true,
@@ -1332,9 +1334,9 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
                         item_changed = true;
                     } else if !status.success() {
                         if !item.saw_output {
-                            let _ = item.threads.of.discard_message(&item.message_id);
+                            let _ = item.threads.of.messages().discard(&item.message_id);
                         } else {
-                            let _ = item.threads.of.finish_message(
+                            let _ = item.threads.of.messages().finish(
                                 &item.message_id,
                                 item.thread_id.as_deref(),
                                 false,
@@ -1354,7 +1356,7 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
                         && let Some(tid) = item.thread_id.as_deref()
                     {
                         let label = item.agent.as_deref().unwrap_or("agent");
-                        let _ = item.threads.of.record_agent_reply(
+                        let _ = item.threads.of.messages().record_reply(
                             tid,
                             plain_stdout.trim(),
                             label,
@@ -1406,25 +1408,22 @@ fn send_message_with_label(
     label: Option<&str>,
 ) -> Res<()> {
     let command = app.state.config.general.send_message_command.clone();
-    let started = match &threads.of {
-        ThreadsOf::Workspace(ws) => {
-            ws.start_message_commands_with_label(body, thread, command.as_deref(), label)?
-        }
-        ThreadsOf::Review(pr) => {
-            let version = pr
-                .version
+    let version = match threads.pr() {
+        Some(pr) => Some(
+            pr.version
                 .get()
-                .ok_or_else(|| Error::LocalPr(NOT_THE_PRS.to_owned()))?;
-            pr.local.start_message_commands_with_label(
-                body,
-                thread,
-                &version,
-                command.as_deref(),
-                label,
-            )?
-        }
+                .ok_or_else(|| Error::LocalPr(NOT_THE_PRS.to_owned()))?,
+        ),
+        None => None,
     };
-    if let Ok(working) = threads.of.working() {
+    let started =
+        threads
+            .of
+            .messages()
+            .send(body, thread, version, command.as_deref(), label, || {
+                threads.of.threads_markdown(version, thread)
+            })?;
+    if let Ok(working) = threads.of.messages().working() {
         *threads.working.borrow_mut() = working;
     }
     let running: Vec<RunningMessage> = started
