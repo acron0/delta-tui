@@ -982,7 +982,7 @@ fn spawn(
     };
     let (outcome, kind) = (Arc::clone(&run.outcome), Arc::clone(&run.kind));
     let injector = nucleo.injector();
-    let child = process
+    let child = crate::diff_renderer::in_own_group(&mut process)
         .current_dir(root.join(&dir))
         .stdin(if input.is_some() {
             Stdio::piped()

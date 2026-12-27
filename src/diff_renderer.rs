@@ -434,7 +434,8 @@ pub(crate) fn file_renderer_command(
     Some(cmd)
 }
 
-/// A process run by [`run_command`], which another thread can kill.
+/// A process run by [`run_command`], which another thread can kill. On unix it is killed with
+/// every process it started, as [`in_own_group`] makes them its own process group.
 #[derive(Clone, Default)]
 pub(crate) struct Killer(Arc<Mutex<Run>>);
 
@@ -451,19 +452,17 @@ impl Killer {
     /// Kill the process, or keep it from starting.
     pub(crate) fn kill(&self) {
         let run = std::mem::replace(&mut *self.0.lock().unwrap(), Run::Killed);
-        if let Run::Running(mut child) = run {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Run::Running(child) = run {
+            kill(child);
         }
     }
 
     /// Keep `child`, its pipes taken, for [`Killer::kill`], unless it was killed already: then
     /// kill `child` and return `false`.
-    pub(crate) fn hold(&self, mut child: std::process::Child) -> bool {
+    pub(crate) fn hold(&self, child: std::process::Child) -> bool {
         let mut run = self.0.lock().unwrap();
         if matches!(*run, Run::Killed) {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill(child);
             return false;
         }
         *run = Run::Running(child);
@@ -478,6 +477,26 @@ impl Killer {
             _ => None,
         }
     }
+}
+
+/// Run `command` as a process group of its own, on unix, so that [`Killer`] kills the
+/// processes it starts with it, such as those of a shell's pipeline.
+pub(crate) fn in_own_group(command: &mut Command) -> &mut Command {
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    command
+}
+
+/// Kill `child` and, on unix, its process group (see [`in_own_group`]); then wait for it. Its
+/// group is killed before it is waited for, so that its id is not yet another process's.
+fn kill(mut child: std::process::Child) {
+    #[cfg(unix)]
+    // SAFETY: kill(2) with a negative pid signals a process group and touches no memory.
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Whether `path` has a markdown file extension.
@@ -676,7 +695,7 @@ pub(crate) fn run_command(
     killer: &Killer,
 ) -> Result<String, Failure> {
     use std::io::Read;
-    let mut child = command
+    let mut child = in_own_group(&mut command)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
