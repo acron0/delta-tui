@@ -645,7 +645,7 @@ pub(crate) fn grep(argv: &[String], prefix: &str) -> Option<String> {
         words.push("--full-name".to_owned());
     }
     words.extend(argv[at + 1..].iter().cloned());
-    Some(shell_words::join(words))
+    Some(crate::finder::line::join(words))
 }
 
 /// Whether `argv` is `git status` with no arguments: what gitu's status screen

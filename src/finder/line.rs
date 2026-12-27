@@ -467,6 +467,24 @@ fn filter(arguments: &[Token], len: usize) -> Result<Filter, String> {
     })
 }
 
+/// `words` as a command line that [`lex`] and the shell read as these words, none expanding.
+pub(crate) fn join<S: AsRef<str>>(words: impl IntoIterator<Item = S>) -> String {
+    words
+        .into_iter()
+        .map(|word| quote(word.as_ref()).into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `word`, in single quotes unless every char of it is one the shell reads as itself.
+fn quote(word: &str) -> std::borrow::Cow<'_, str> {
+    let plain = |c: char| c.is_alphanumeric() || "-_./=:,+@%^".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        return word.into();
+    }
+    format!("'{}'", word.replace('\'', r"'\''")).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -488,6 +506,28 @@ mod tests {
             Token::Word(word) => word,
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn joined_words_are_read_as_those_words() {
+        let given = [
+            "rg", "a{2}", "*.rs", "~x", "#x", "a b", "it's", "$HOME", "`x`", "", "a|b", "\\", "é",
+        ];
+        let line = join(given);
+        let read: Vec<Word> = lex(&line)
+            .unwrap()
+            .into_iter()
+            .map(|token| match token {
+                Token::Word(word) => word,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert!(read.iter().all(|word| !word.expands), "{line}");
+        assert_eq!(
+            read.iter().map(|word| &word.value).collect::<Vec<_>>(),
+            given
+        );
+        assert_eq!(join(["rg", "-e", "a.b"]), "rg -e a.b");
     }
 
     #[test]

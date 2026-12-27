@@ -194,7 +194,7 @@ impl Args {
     /// wrong with it.
     pub(crate) fn search_command(&self) -> Option<Result<String, String>> {
         if !self.search.is_empty() {
-            return Some(Ok(shell_words::join(&self.search)));
+            return Some(Ok(crate::finder::line::join(&self.search)));
         }
         self.command.as_ref().and_then(Commands::search_command)
     }
@@ -277,7 +277,7 @@ impl Commands {
                 "delta tui git runs only git grep: run delta tui git grep <pattern>".to_owned(),
             ));
         }
-        Some(Ok(shell_words::join(argv)))
+        Some(Ok(crate::finder::line::join(argv)))
     }
 }
 
