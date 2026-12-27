@@ -227,6 +227,20 @@ mod tests {
                 .collect()
         }
 
+        fn set_theme(&self, theme: Option<&str>) {
+            set_theme_with(&|| self.git(), theme).unwrap();
+        }
+
+        /// The theme gitu would read from git config file `name`, with `features` in force as
+        /// `DELTA_FEATURES` gives them.
+        fn theme_with(&self, name: &str, features: Option<&str>) -> Option<String> {
+            configured_with("", &self.read(name), features)
+                .unwrap()
+                .general
+                .diff_renderer
+                .theme
+        }
+
         fn feature_keys(&self, name: &str) -> Vec<(String, char)> {
             self.feature_keys_with(name, None)
         }
@@ -390,6 +404,73 @@ mod tests {
                 ("render-markdown".into(), '#'),
                 ("side-by-side".into(), 'W')
             ]
+        );
+    }
+
+    /// A feature key set in a feature not in force is not where a key gitu saves is read from.
+    #[test]
+    fn a_key_saved_beside_one_in_a_feature_not_in_force_is_read_back() {
+        let repo = Repo::new(
+            "[delta]\n\tfeature-key = line-numbers w\n\
+             [delta \"other\"]\n\tfeature-key = side-by-side W\n",
+        );
+
+        repo.set_feature_keys(&[("line-numbers", 'w')], &[("line-numbers", 'Q')]);
+
+        assert_eq!(
+            repo.feature_keys("global.gitconfig"),
+            [
+                ("difftastic".into(), '*'),
+                ("line-numbers".into(), 'Q'),
+                ("render-markdown".into(), '#'),
+                ("side-by-side".into(), 'S')
+            ]
+        );
+    }
+
+    /// A theme in `[delta]` beats one in a feature, so a theme chosen goes in `[delta]`.
+    #[test]
+    fn a_theme_goes_where_it_beats_the_others() {
+        let repo = Repo::new(
+            "[delta]\n\tfeatures = x\n\tdiff-renderer-theme = a\n\
+             [delta \"x\"]\n\tdiff-renderer-theme = b\n",
+        );
+
+        repo.set_theme(Some("c"));
+
+        assert_eq!(
+            repo.theme_with("global.gitconfig", None).as_deref(),
+            Some("c")
+        );
+    }
+
+    /// A theme set only in a feature not in force is not read, so a theme chosen does not go
+    /// there.
+    #[test]
+    fn a_theme_does_not_go_in_a_feature_not_in_force() {
+        let repo = Repo::new("[delta \"x\"]\n\tdiff-renderer-theme = b\n");
+
+        repo.set_theme(Some("c"));
+
+        assert_eq!(
+            repo.theme_with("global.gitconfig", None).as_deref(),
+            Some("c")
+        );
+    }
+
+    /// A theme set in a feature in force, and nowhere else, is changed there.
+    #[test]
+    fn a_theme_in_a_feature_in_force_is_changed_there() {
+        let repo = Repo::new(
+            "[delta]\n\tfeatures = x\n\
+             [delta \"x\"]\n\tdiff-renderer-theme = b\n",
+        );
+
+        repo.set_theme(Some("c"));
+
+        assert_eq!(
+            repo.read("global.gitconfig"),
+            "[delta]\n\tfeatures = x\n[delta \"x\"]\n\tdiff-renderer-theme = c\n"
         );
     }
 
