@@ -426,6 +426,10 @@ fn create(path: &Path) -> std::io::Result<()> {
 /// Replace every match of what the list lists, an rg command's matches, in the files of the
 /// rows listed, with what the user types.
 fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
+    // The search to replace is the one a run that is due makes.
+    if !wait_listed(app, term) {
+        return Ok(());
+    }
     let finder = finder_mut(app).unwrap();
     let argv = match finder.list.job().map(|job| &job.exec) {
         Some(super::run::Exec::Argv(argv)) if replace::can_replace(argv) => argv.clone(),
@@ -434,10 +438,6 @@ fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
             return Ok(());
         }
     };
-    if !wait_listed(app, term) {
-        return Ok(());
-    }
-    let finder = finder_mut(app).unwrap();
     // The files listed, as rg run where the list's command runs prints their paths.
     let dir = finder.list.dir().to_owned();
     let listed: std::collections::HashSet<String> = finder
