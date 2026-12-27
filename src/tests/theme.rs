@@ -227,6 +227,31 @@ fn choosing_no_theme_unsets_the_saved_one() {
     assert_eq!(saved_theme(&path), None);
 }
 
+/// Choosing no theme when none is saved anywhere saves nothing, and is no error.
+#[test]
+fn choosing_no_theme_when_none_is_saved_is_no_error() {
+    let mut ctx = setup_clone!();
+    let path = with_themes(&ctx);
+    let mine = fs::read_to_string(&path).unwrap();
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys("T<enter>"));
+
+    let errors: Vec<String> = app
+        .state
+        .current_cmd_log
+        .entries
+        .iter()
+        .filter_map(|entry| match &*entry.read().unwrap() {
+            crate::cmd_log::CmdLogEntry::Error(error) => Some(error.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(theme(&app), None);
+    assert_eq!(fs::read_to_string(&path).unwrap(), mine);
+}
+
 /// ctrl+l shows every theme, where typing searches them, and back.
 #[test]
 fn ctrl_l_lists_every_theme() {
