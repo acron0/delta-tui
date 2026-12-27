@@ -293,8 +293,9 @@ confirm_discard = "line"
 #              `open <path> [<line>]` opens the file view, `edit <path> [<line>]` the editor,
 #              `alt-edit <path> [<line>]` the alt editor, `review <number or URL>` checks a
 #              GitHub PR out and opens its review, `run <command>` runs a shell command, and
-#              `op replace` replaces every match of an rg command with what is typed. left and
-#              right move the text cursor, so an app cannot bind them.
+#              `op replace` replaces the matches of an rg command in the files of the rows
+#              listed with what is typed. left and right move the text cursor, so an app cannot
+#              bind them.
 # `{name}` is filled in with the selected item's field of that name, quoted for the shell. An
 # argument written `$(<command>)` is what the command prints.
 [general.apps.files]

@@ -1661,7 +1661,8 @@ pub(crate) fn paste(app: &mut App, text: &str) {
     }
 }
 
-/// Replace every match of the finder's command, an rg command, with what the user types.
+/// Replace every match of the finder's command, an rg command, in the files of the rows listed,
+/// with what the user types.
 fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
     let finder = finder_mut(app).unwrap();
     let Some(command) = filled_in(&finder.command, &finder.query) else {
@@ -1671,7 +1672,20 @@ fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
         app.display_error("Replace needs rg: search with rg to replace");
         return Ok(());
     }
-    let root = finder.root.clone();
+    if !wait_listed(app, term) {
+        return Ok(());
+    }
+    let finder = finder_mut(app).unwrap();
+    // The files listed, as rg run where the list's command runs prints their paths.
+    let dir = finder.list.dir().to_owned();
+    let listed: std::collections::HashSet<String> = finder
+        .list
+        .matched_items()
+        .filter_map(|item| item.fields.get("file"))
+        .filter_map(|file| file.strip_prefix(&dir))
+        .map(str::to_owned)
+        .collect();
+    let run_in = finder.root.join(&dir);
     let history = HistoryKind::Finder(finder.app.name.clone(), "replace");
     let replacement = match app.prompt(
         term,
@@ -1688,7 +1702,11 @@ fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
     if replacement.is_empty() {
         return Ok(());
     }
-    match replace::replace(&command, &replacement, &root) {
+    let listed = |path: &Path| {
+        let path = path.to_string_lossy();
+        listed.contains(path.strip_prefix("./").unwrap_or(&path))
+    };
+    match replace::replace(&command, &replacement, &run_in, &listed) {
         Ok(done) => app.display_info(done),
         Err(error) => app.display_error(error),
     }

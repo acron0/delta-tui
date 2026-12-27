@@ -67,10 +67,16 @@ pub(crate) fn can_replace(command: &str) -> bool {
     command.split_whitespace().next() == Some("rg")
 }
 
-/// Replace every match of the rg command `command`, run in `root`, with `replacement` as it is
-/// (`$1` is not a group), and say how many matches in how many files. Nothing is written if any
-/// file has changed since rg read it.
-pub(crate) fn replace(command: &str, replacement: &str, root: &Path) -> Result<String, String> {
+/// Replace every match of the rg command `command`, run in `dir`, with `replacement` as it is
+/// (`$1` is not a group), in the files `listed` says are listed, by their paths as rg prints
+/// them, and say how many matches in how many files. Nothing is written if any file has changed
+/// since rg read it.
+pub(crate) fn replace(
+    command: &str,
+    replacement: &str,
+    dir: &Path,
+    listed: &dyn Fn(&Path) -> bool,
+) -> Result<String, String> {
     let literal = replacement.replace('$', "$$");
     let command = format!("{command} --json -r {}", shell_words::quote(&literal));
     let output = Command::new("sh")
@@ -78,7 +84,7 @@ pub(crate) fn replace(command: &str, replacement: &str, root: &Path) -> Result<S
         .arg(&command)
         // The user's rg config stays in force, so that what is replaced is what was listed:
         // `--json`, given last, decides how rg prints.
-        .current_dir(root)
+        .current_dir(dir)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("Couldn't run {command}: {e}"))?;
@@ -87,7 +93,7 @@ pub(crate) fn replace(command: &str, replacement: &str, root: &Path) -> Result<S
         let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(format!("Couldn't replace: {said}"));
     }
-    let (matches, files) = apply_rg_json(&String::from_utf8_lossy(&output.stdout), root)?;
+    let (matches, files) = apply_rg_json(&String::from_utf8_lossy(&output.stdout), dir, listed)?;
     Ok(format!(
         "Replaced {matches} {} in {files} {}",
         if matches == 1 { "match" } else { "matches" },
@@ -141,14 +147,19 @@ fn apply_edits_to_file(path: &Path, edits: &[Edit]) -> Result<Vec<u8>, String> {
     Ok(content)
 }
 
-/// Make every edit in `rg --json -r` output, run in `root`, and say how many matches were
-/// replaced in how many files. Every file's new content is made before any is written, so that
-/// a file that changed leaves them all as they were.
-fn apply_rg_json(rg_json: &str, root: &Path) -> Result<(usize, usize), String> {
-    let edits = parse_rg_json(rg_json)?;
+/// Make every edit in `rg --json -r` output, run in `dir`, to the files `listed` says are
+/// listed, and say how many matches were replaced in how many files. Every file's new content is
+/// made before any is written, so that a file that changed leaves them all as they were.
+fn apply_rg_json(
+    rg_json: &str,
+    dir: &Path,
+    listed: &dyn Fn(&Path) -> bool,
+) -> Result<(usize, usize), String> {
+    let mut edits = parse_rg_json(rg_json)?;
+    edits.retain(|path, _| listed(path));
     let mut contents = Vec::with_capacity(edits.len());
     for (path, file_edits) in &edits {
-        let path = root.join(path);
+        let path = dir.join(path);
         let content = apply_edits_to_file(&path, file_edits)?;
         contents.push((path, content));
     }
@@ -264,7 +275,7 @@ mod tests {
             })
             .join("\n");
 
-        assert!(apply_rg_json(&json, dir.path()).is_err());
+        assert!(apply_rg_json(&json, dir.path(), &|_| true).is_err());
         assert_eq!(
             fs::read_to_string(dir.path().join("a.txt")).unwrap(),
             "foo\n"

@@ -647,6 +647,18 @@ impl List {
         )
     }
 
+    /// The directory within the root the command runs in, ending in `/`, or empty for the root.
+    pub(crate) fn dir(&self) -> &str {
+        &self.runs.dir
+    }
+
+    /// Every item matching the filter.
+    pub(crate) fn matched_items(&self) -> impl Iterator<Item = &Item> {
+        let snapshot = self.nucleo.snapshot();
+        (0..snapshot.matched_item_count())
+            .filter_map(move |n| snapshot.get_matched_item(n).map(|item| item.data))
+    }
+
     /// The `n`th item matching the filter.
     pub(crate) fn item(&self, n: usize) -> Option<&Item> {
         Some(self.nucleo.snapshot().get_matched_item(n as u32)?.data)
