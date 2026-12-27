@@ -427,10 +427,7 @@ impl Grep {
 const DRAWN_BY_DELTA: [&str; 2] = ["rg", "git"];
 
 fn drawn_by_delta(argv: &[String]) -> bool {
-    Path::new(&argv[0])
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .is_some_and(|program| DRAWN_BY_DELTA.contains(&program))
+    crate::commands::program(&argv[0]).is_some_and(|program| DRAWN_BY_DELTA.contains(&program))
 }
 
 /// How a list's lines are read (an app's `items`).

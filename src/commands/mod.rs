@@ -60,12 +60,13 @@ pub(crate) struct Model {
 }
 
 /// The model of `argv`, if its program is one modelled here (rg, grep, git grep, git ls-files,
-/// fd or fdfind, find, ls; the program matched by its file name, so `/usr/bin/rg` is rg), or
-/// what is wrong: an option missing its value, as `Err("rg's option -A needs a value: add one
-/// after it")`. An option the model doesn't know is taken as a flag (`Model::unknown_options`).
-/// `None` for any other program (including any git subcommand other than grep and ls-files).
+/// fd or fdfind, find, ls; the program as [`program`] has it, so `/usr/bin/rg` is rg and `./rg`
+/// is not), or what is wrong: an option missing its value, as
+/// `Err("rg's option -A needs a value: add one after it")`. An option the model doesn't know is
+/// taken as a flag (`Model::unknown_options`). `None` for any other program (including any git
+/// subcommand other than grep and ls-files).
 pub(crate) fn model(argv: &[String]) -> Option<Result<Model, String>> {
-    let program = Path::new(argv.first()?).file_stem()?.to_str()?;
+    let program = program(argv.first()?)?;
     Some(match program {
         "rg" => rg::model(argv),
         "grep" => grep::model(argv),
@@ -87,6 +88,25 @@ pub(crate) fn model(argv: &[String]) -> Option<Result<Model, String>> {
             })
         }
         _ => return None,
+    })
+}
+
+/// The name of the program `word`, a command line's first word, runs: its file name (without
+/// `.exe` on Windows), if `word` is a name alone, found on `PATH` when it runs, or an absolute
+/// path, as `/usr/bin/rg`. A relative path, such as `./rg` or `scripts/ls.sh`, is a file of the
+/// project's, and no program's.
+pub(crate) fn program(word: &str) -> Option<&str> {
+    let name = file_name(word)?;
+    let alone = name == word || cfg!(windows) && word.strip_suffix(".exe") == Some(name);
+    (alone || Path::new(word).has_root()).then_some(name)
+}
+
+/// The name of the program whose file is `word`: its file name, without `.exe` on Windows.
+fn file_name(word: &str) -> Option<&str> {
+    let name = Path::new(word).file_name()?.to_str()?;
+    Some(match cfg!(windows) {
+        true => name.strip_suffix(".exe").unwrap_or(name),
+        false => name,
     })
 }
 
@@ -174,10 +194,8 @@ fn checked(argv: &[String], rg_config: Option<Result<String, String>>) -> Result
     if model.runs_commands {
         return Err("it runs other commands or changes files".to_owned());
     }
-    let reads_config = Path::new(program)
-        .file_stem()
-        .is_some_and(|stem| stem == "rg")
-        && !argv.iter().any(|arg| arg == "--no-config");
+    let reads_config =
+        self::program(program) == Some("rg") && !argv.iter().any(|arg| arg == "--no-config");
     let Some(config) = rg_config.filter(|_| reads_config) else {
         return Ok(Checked {
             argv: argv.to_vec(),
@@ -730,5 +748,18 @@ mod tests {
     #[test]
     fn a_program_is_matched_by_its_file_name() {
         assert_eq!(ok("/usr/bin/rg foo"), printing(Output::Matches, Some(1)));
+    }
+
+    #[test]
+    fn a_file_of_the_project_named_like_a_program_is_not_modelled() {
+        for command in [
+            "./rg foo",
+            "./ls.sh",
+            "scripts/find.py .",
+            "bin/fd x",
+            "./git.sh grep x",
+        ] {
+            assert_eq!(model_of(command), None, "{command}");
+        }
     }
 }

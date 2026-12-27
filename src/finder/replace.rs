@@ -65,7 +65,7 @@ impl TextOrBytes {
 /// Whether `argv` is one replace can run: an rg command.
 pub(crate) fn can_replace(argv: &[String]) -> bool {
     argv.first()
-        .and_then(|program| Path::new(program).file_stem())
+        .and_then(|word| crate::commands::program(word))
         .is_some_and(|program| program == "rg")
 }
 

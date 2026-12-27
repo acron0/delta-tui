@@ -13,7 +13,6 @@ use crate::error::Error;
 use crate::git::diff::DiffType;
 use crate::git::{BlameCommand, DEFAULT_PREFIXES};
 use std::iter;
-use std::path::Path;
 use std::process::Command;
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
@@ -683,8 +682,11 @@ fn expanded(argv: Vec<String>) -> Vec<String> {
 /// Where the subcommand of a git invocation is: the first word that is not one
 /// of git's own options or an option's value.
 pub(crate) fn subcommand_at(argv: &[String]) -> Option<usize> {
-    let program = Path::new(argv.first()?).file_stem()?.to_str()?;
-    if !program.eq_ignore_ascii_case("git") {
+    let program = std::path::Path::new(argv.first()?).file_name()?.to_str()?;
+    if !["git", "git.exe"]
+        .iter()
+        .any(|git| program.eq_ignore_ascii_case(git))
+    {
         return None;
     }
 
