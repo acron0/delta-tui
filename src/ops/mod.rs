@@ -6,9 +6,10 @@ use crate::{
     item_data::{ItemData, Rev},
     menu::Menu,
     rebase_todo::TodoAction,
+    screen::Screen,
     term::Term,
 };
-use std::{fmt::Display, rc::Rc};
+use std::{borrow::Cow, fmt::Display, rc::Rc};
 
 /// Open a finder asking `prompt` for a revision: one of the repository's branches and tags,
 /// `default` first and the checked-out branch left out, or one typed; `chosen` is done with it.
@@ -91,21 +92,6 @@ pub(crate) fn is_patch_without_prefixes(target: &ItemData) -> bool {
 /// The action for an op that would apply a patch without prefixes.
 pub(crate) fn refuse_patch_without_prefixes() -> Action {
     Rc::new(|_, _| Err(crate::error::Error::PatchWithoutPrefixes))
-}
-
-pub(crate) trait OpTrait {
-    /// The op's action on `target` in `screen`, or `None` where the op means nothing. A key
-    /// bound to several ops runs the first that has an action, and the help lists only ops that
-    /// have one.
-    fn get_action(&self, target: &ItemData, screen: &crate::screen::Screen) -> Option<Action>;
-
-    /// This indicates whether the Op is meant to read and
-    /// act on TargetData. Those are listed differently in the help menu.
-    fn is_target_op(&self) -> bool {
-        false
-    }
-
-    fn display(&self, state: &State) -> String;
 }
 
 #[derive(Clone, PartialOrd, Ord, PartialEq, Eq, Debug, Serialize, Deserialize, strum::AsRefStr)]
@@ -570,6 +556,213 @@ impl Op {
         .into()
     }
 
+    /// What a menu calls the op.
+    pub(crate) fn label(&self, state: &State) -> Cow<'static, str> {
+        match self {
+            Op::AddRemote => "add remote",
+            Op::Checkout => "Checkout branch/revision",
+            Op::CheckoutNewBranch => "Checkout new branch",
+            Op::Spinoff => "Spinoff branch",
+            Op::Delete => "Delete branch",
+            Op::Commit => "Commit",
+            Op::CommitAmend => "amend",
+            Op::CommitExtend => "extend",
+            Op::CommitFixup => "fixup",
+            Op::CommitInstantFixup => "instant fixup",
+            Op::FetchAll => "from all remotes",
+            Op::FetchPushRemote => return fetch::push_remote_label(state).into(),
+            Op::FetchUpstream => return fetch::upstream_label(state).into(),
+            Op::FetchElsewhere => "from elsewhere",
+            Op::LogCurrent => "current",
+            Op::LogOther => "other",
+            Op::PullFromPushRemote => return pull::push_remote_label(state).into(),
+            Op::PullFromUpstream => return pull::upstream_label(state).into(),
+            Op::PullFromElsewhere => "from elsewhere",
+            Op::PushToPushRemote => return push::push_remote_label(state).into(),
+            Op::PushToUpstream => return push::upstream_label(state).into(),
+            Op::PushToElsewhere => "to elsewhere",
+            Op::PrCurrent => "review",
+            Op::PrOpenOnGithub => "open on GitHub",
+            Op::PrSync => "sync with GitHub",
+            Op::PrThreads => "threads",
+            Op::PrToggleWalkthrough => "walkthrough",
+            Op::ToggleViewed => "Toggle viewed",
+            Op::ToggleLocalOnly => "Toggle local-only",
+            Op::ShowOnGithub => "Open in GitHub",
+            Op::WriteComment => "Write a comment",
+            Op::WriteCommentWithLineText => "Write a comment starting with the line's text",
+            Op::EditComment => "Edit your comment",
+            Op::CommentSubmit => "Save comment",
+            Op::CommentNewline => "Insert newline",
+            Op::CommentSubmitAndMessage => "Save comment and message agent",
+            Op::OpenFile => "Open a file",
+            Op::MessageAgent => "Send message to agent (@name)",
+            Op::CancelAgent => "Cancel running agent",
+            Op::RebaseAbort => "abort",
+            Op::RebaseContinue => "continue",
+            Op::RebaseElsewhere => "onto elsewhere",
+            Op::RebaseAutosquash => "autosquash",
+            Op::RebaseInteractive => "interactively",
+            Op::RemoveRemote => "remove remote",
+            Op::Rename => "Rename branch",
+            Op::RenameRemote => "rename remote",
+            Op::ShowRefs => "Show Refs",
+            Op::ShowBindings => "Key bindings",
+            Op::DescribeKey => "Describe a key",
+            Op::Status => "Status",
+            Op::Stash => "both",
+            Op::StashApply => "apply",
+            Op::StashIndex => "index",
+            Op::StashWorktree => "worktree",
+            Op::StashKeepIndex => "keeping index",
+            Op::StashPop => "pop",
+            Op::StashDrop => "drop",
+            Op::RebaseTodoMoveUp => "Move up",
+            Op::RebaseTodoMoveDown => "Move down",
+            Op::RebaseTodoPick => TodoAction::Pick.keyword(),
+            Op::RebaseTodoReword => TodoAction::Reword.keyword(),
+            Op::RebaseTodoEdit => TodoAction::Edit.keyword(),
+            Op::RebaseTodoSquash => TodoAction::Squash.keyword(),
+            Op::RebaseTodoFixup => TodoAction::Fixup.keyword(),
+            Op::RebaseTodoDrop => TodoAction::Drop.keyword(),
+            Op::RebaseTodoStart => "Start rebase",
+            Op::RendererFeatures => "Hotkeys",
+            Op::RendererThemes => "Themes",
+            Op::SelectCommit => "Select",
+            Op::ToggleMenu => {
+                if state.screens.last().unwrap().show_menu {
+                    "Hide keys"
+                } else {
+                    "Show keys"
+                }
+            }
+            Op::ResetSoft => "soft",
+            Op::ResetMixed => "mixed",
+            Op::ResetHard => "hard",
+            Op::RevertAbort => "Abort",
+            Op::RevertContinue => "Continue",
+            Op::RevertCommit => "Revert commit(s)",
+            Op::CherryPickAbort => "Abort",
+            Op::CherryPickContinue => "Continue",
+            Op::CherryPick => "Cherry-pick commit(s)",
+            Op::Merge => "merge",
+            Op::MergeAbort => "abort",
+            Op::MergeContinue => "continue",
+            Op::Stage => "Stage",
+            Op::Unstage => "Unstage",
+            Op::ToggleStage => "Toggle stage",
+            Op::Show => "Show",
+            Op::ShowOrUnfold => return show::show_or_unfold_label(state).into(),
+            Op::ShowInAltEditor => "Show in alt editor",
+            Op::Discard => "Discard",
+            Op::Apply => "Apply",
+            Op::Reverse => "Reverse",
+            Op::CopyHash => "Copy hash",
+            Op::DiffToHead => "Diff to HEAD",
+            Op::ToggleImage => "Draw as image or code",
+            Op::ImageLarger => "Larger",
+            Op::ImageSmaller => "Smaller",
+            Op::Blame => "Blame",
+            Op::ToggleSection => {
+                let screen = state.screens.last().unwrap();
+                if screen.is_collapsed(screen.get_selected_item()) {
+                    "Unfold"
+                } else {
+                    "Fold"
+                }
+            }
+            Op::ToggleAllSections => "Fold all",
+            Op::DiffContext => "Diff context",
+            Op::WiderDiffContext => "Wider context",
+            Op::NarrowerDiffContext => "Narrower context",
+            Op::EditGitCommand => "Edit git command",
+            Op::FilePatterns => "Files",
+            Op::HideFile => "Hide file",
+            Op::MoveUpLine => "Up line",
+            Op::MoveDownLine => "Down line",
+            Op::MoveUp => "Up",
+            Op::MoveDown => "Down",
+            Op::ExtendSelectionUp => "Select up",
+            Op::ExtendSelectionDown => "Select down",
+            Op::MovePrevSection => "Prev section",
+            Op::MoveNextSection => "Next section",
+            Op::MoveParentSection => "Parent section",
+            Op::MoveTop => "Top",
+            Op::MoveBottom => "Bottom",
+            Op::HalfPageUp => "Scroll half page up",
+            Op::HalfPageDown => "Scroll half page down",
+            Op::FullPageUp => "Scroll page up",
+            Op::FullPageDown => "Scroll page down",
+            Op::ScrollViewUp => "Scroll view up",
+            Op::ScrollViewDown => "Scroll view down",
+            Op::Search => "Search",
+            Op::SearchRepo => "Search repo",
+            Op::SearchRgi => "Search repo with rgi",
+            Op::CommandPalette => "Keys",
+            Op::SearchBackward => "Search backward",
+            Op::SearchNext => "Next match",
+            Op::SearchPrevious => "Previous match",
+            Op::Refresh => "Refresh",
+            Op::Suspend => "Suspend",
+            Op::Quit => "Quit/Close",
+            Op::FoldOrBack => {
+                let screen = state.screens.last().unwrap();
+                if screen.has_unfolded_here() || screen.threads().is_some_and(|t| t.pr().is_some())
+                {
+                    "Fold"
+                } else {
+                    "Back"
+                }
+            }
+            Op::OpenMenu(_) => "Submenu",
+            Op::ToggleArg(name) => return name.clone().into(),
+            Op::MoveToScreenLine(_) => "Move to line",
+        }
+        .into()
+    }
+
+    /// Whether the op acts on the item under the cursor. A menu lists these under the item's
+    /// kind, apart from the rest.
+    pub(crate) fn is_target_op(&self) -> bool {
+        matches!(
+            self,
+            Op::ToggleSection
+                | Op::HideFile
+                | Op::ToggleViewed
+                | Op::ToggleLocalOnly
+                | Op::ShowOnGithub
+                | Op::WriteComment
+                | Op::WriteCommentWithLineText
+                | Op::EditComment
+                | Op::MessageAgent
+                | Op::CancelAgent
+                | Op::Discard
+                | Op::RebaseAutosquash
+                | Op::RebaseTodoMoveUp
+                | Op::RebaseTodoMoveDown
+                | Op::RebaseTodoPick
+                | Op::RebaseTodoReword
+                | Op::RebaseTodoEdit
+                | Op::RebaseTodoSquash
+                | Op::RebaseTodoFixup
+                | Op::RebaseTodoDrop
+                | Op::RebaseTodoStart
+                | Op::SelectCommit
+                | Op::Show
+                | Op::ShowOrUnfold
+                | Op::ShowInAltEditor
+                | Op::Stage
+                | Op::Unstage
+                | Op::ToggleStage
+                | Op::Apply
+                | Op::Reverse
+                | Op::CopyHash
+                | Op::DiffToHead
+                | Op::ToggleImage
+                | Op::Blame
+        )
+    }
+
     /// Whether the op changes the repository: its refs, index, worktree,
     /// remotes or stash. A menu whose ops all do counts as one.
     pub(crate) fn writes(&self) -> bool {
@@ -636,152 +829,148 @@ impl Op {
         }
     }
 
-    pub fn implementation(self) -> Box<dyn OpTrait> {
+    /// The op's action on `target` in `screen`, or `None` where the op means nothing. A key
+    /// bound to several ops runs the first that has an action, and the help lists only ops that
+    /// have one.
+    pub(crate) fn action(&self, target: &ItemData, screen: &Screen) -> Option<Action> {
         match self {
-            Op::Quit => Box::new(editor::Quit),
-            Op::FoldOrBack => Box::new(editor::FoldOrBack),
-            Op::OpenMenu(menu) => Box::new(editor::OpenMenu(menu)),
-            Op::Refresh => Box::new(editor::Refresh),
-            Op::Suspend => Box::new(editor::Suspend),
-            Op::ToggleArg(name) => Box::new(editor::ToggleArg(name)),
-            Op::ToggleSection => Box::new(editor::ToggleSection),
-            Op::ToggleAllSections => Box::new(editor::ToggleAllSections),
-            Op::DiffContext => Box::new(editor::DiffContext),
-            Op::WiderDiffContext => Box::new(editor::StepDiffContext(true)),
-            Op::NarrowerDiffContext => Box::new(editor::StepDiffContext(false)),
-            Op::EditGitCommand => Box::new(editor::EditGitCommand),
-            Op::FilePatterns => Box::new(editor::FilePatterns),
-            Op::HideFile => Box::new(editor::HideFile),
-            Op::MoveDown => Box::new(editor::MoveDown),
-            Op::MoveUp => Box::new(editor::MoveUp),
-            Op::MoveDownLine => Box::new(editor::MoveDownLine),
-            Op::MoveUpLine => Box::new(editor::MoveUpLine),
-            Op::ExtendSelectionUp => Box::new(editor::ExtendSelection(false)),
-            Op::ExtendSelectionDown => Box::new(editor::ExtendSelection(true)),
-            Op::MoveToScreenLine(screen_line) => Box::new(editor::MoveToScreenLine(screen_line)),
-            Op::MoveNextSection => Box::new(editor::MoveNextSection),
-            Op::MovePrevSection => Box::new(editor::MovePrevSection),
-            Op::MoveParentSection => Box::new(editor::MoveParentSection),
-            Op::HalfPageUp => Box::new(editor::HalfPageUp),
-            Op::HalfPageDown => Box::new(editor::HalfPageDown),
-            Op::FullPageUp => Box::new(editor::FullPageUp),
-            Op::FullPageDown => Box::new(editor::FullPageDown),
-            Op::MoveTop => Box::new(editor::MoveTop),
-            Op::MoveBottom => Box::new(editor::MoveBottom),
-            Op::ScrollViewUp => Box::new(editor::ScrollViewUp),
-            Op::ScrollViewDown => Box::new(editor::ScrollViewDown),
-            Op::Search => Box::new(search::Search),
-            Op::SearchRepo => Box::new(search::SearchRepo),
-            Op::SearchRgi => Box::new(search::SearchRgi),
-            Op::CommandPalette => Box::new(search::CommandPalette),
-            Op::SearchBackward => Box::new(search::SearchBackward),
-            Op::SearchNext => Box::new(search::SearchNext),
-            Op::SearchPrevious => Box::new(search::SearchPrevious),
-            Op::Checkout => Box::new(branch::Checkout),
-            Op::CheckoutNewBranch => Box::new(branch::CheckoutNewBranch),
-            Op::Spinoff => Box::new(branch::Spinoff),
-            Op::Delete => Box::new(branch::Delete),
-            Op::Rename => Box::new(branch::Rename),
-            Op::Commit => Box::new(commit::Commit),
-            Op::CommitAmend => Box::new(commit::CommitAmend),
-            Op::CommitExtend => Box::new(commit::CommitExtend),
-            Op::FetchAll => Box::new(fetch::FetchAll),
-            Op::FetchElsewhere => Box::new(fetch::FetchElsewhere),
-            Op::FetchPushRemote => Box::new(fetch::FetchPushRemote),
-            Op::FetchUpstream => Box::new(fetch::FetchUpstream),
-            Op::LogCurrent => Box::new(log::LogCurrent),
-            Op::PullFromPushRemote => Box::new(pull::PullFromPushRemote),
-            Op::PullFromUpstream => Box::new(pull::PullFromUpstream),
-            Op::PullFromElsewhere => Box::new(pull::PullFromElsewhere),
-            Op::PushToPushRemote => Box::new(push::PushToPushRemote),
-            Op::PushToUpstream => Box::new(push::PushToUpstream),
-            Op::PushToElsewhere => Box::new(push::PushToElsewhere),
-            Op::PrCurrent => Box::new(pr::PrCurrent),
-            Op::PrOpenOnGithub => Box::new(pr::PrOpenOnGithub),
-            Op::PrSync => Box::new(pr::PrSync),
-            Op::PrThreads => Box::new(pr::PrThreads),
-            Op::PrToggleWalkthrough => Box::new(pr::PrToggleWalkthrough),
-            Op::ToggleViewed => Box::new(pr::ToggleViewed),
-            Op::ToggleLocalOnly => Box::new(pr::ToggleLocalOnly),
-            Op::ShowOnGithub => Box::new(pr::ShowOnGithub),
-            Op::WriteComment => Box::new(pr::WriteComment {
-                with_line_text: false,
-            }),
-            Op::WriteCommentWithLineText => Box::new(pr::WriteComment {
-                with_line_text: true,
-            }),
-            Op::EditComment => Box::new(pr::EditComment),
-            Op::CommentSubmit => Box::new(pr::CommentSubmit),
-            Op::CommentNewline => Box::new(pr::CommentNewline),
-            Op::CommentSubmitAndMessage => Box::new(pr::CommentSubmitAndMessage),
-            Op::MessageAgent => Box::new(pr::MessageAgent),
-            Op::CancelAgent => Box::new(pr::CancelAgent),
-            Op::OpenFile => Box::new(pr::OpenFile),
-            Op::RebaseAbort => Box::new(rebase::RebaseAbort),
-            Op::RebaseContinue => Box::new(rebase::RebaseContinue),
-            Op::RebaseElsewhere => Box::new(rebase::RebaseElsewhere),
-            Op::ShowRefs => Box::new(show_refs::ShowRefs),
-            Op::ShowBindings => Box::new(show_bindings::ShowBindings),
-            Op::DescribeKey => Box::new(show_bindings::DescribeKey),
-            Op::Status => Box::new(status::Status),
-            Op::Stash => Box::new(stash::Stash),
-            Op::StashApply => Box::new(stash::StashApply),
-            Op::StashIndex => Box::new(stash::StashIndex),
-            Op::StashWorktree => Box::new(stash::StashWorktree),
-            Op::StashKeepIndex => Box::new(stash::StashKeepIndex),
-            Op::StashPop => Box::new(stash::StashPop),
-            Op::StashDrop => Box::new(stash::StashDrop),
-
-            Op::CommitFixup => Box::new(commit::CommitFixup),
-            Op::CommitInstantFixup => Box::new(commit::CommitInstantFixup),
-            Op::Discard => Box::new(discard::Discard),
-            Op::LogOther => Box::new(log::LogOther),
-            Op::RebaseAutosquash => Box::new(rebase::RebaseAutosquash),
-            Op::RebaseInteractive => Box::new(rebase::RebaseInteractive),
-            Op::RebaseTodoMoveUp => Box::new(rebase_todo::MoveEntry(-1)),
-            Op::RebaseTodoMoveDown => Box::new(rebase_todo::MoveEntry(1)),
-            Op::RebaseTodoPick => Box::new(rebase_todo::SetAction(TodoAction::Pick)),
-            Op::RebaseTodoReword => Box::new(rebase_todo::SetAction(TodoAction::Reword)),
-            Op::RebaseTodoEdit => Box::new(rebase_todo::SetAction(TodoAction::Edit)),
-            Op::RebaseTodoSquash => Box::new(rebase_todo::SetAction(TodoAction::Squash)),
-            Op::RebaseTodoFixup => Box::new(rebase_todo::SetAction(TodoAction::Fixup)),
-            Op::RebaseTodoDrop => Box::new(rebase_todo::SetAction(TodoAction::Drop)),
-            Op::RebaseTodoStart => Box::new(rebase_todo::Start),
-            Op::RendererFeatures => Box::new(editor::RendererFeatures),
-            Op::RendererThemes => Box::new(editor::RendererThemes),
-            Op::SelectCommit => Box::new(editor::SelectCommit),
-            Op::ToggleMenu => Box::new(editor::ToggleMenu),
-            Op::ResetSoft => Box::new(reset::ResetSoft),
-            Op::ResetMixed => Box::new(reset::ResetMixed),
-            Op::ResetHard => Box::new(reset::ResetHard),
-            Op::RevertAbort => Box::new(revert::RevertAbort),
-            Op::RevertContinue => Box::new(revert::RevertContinue),
-            Op::RevertCommit => Box::new(revert::RevertCommit),
-            Op::CherryPickAbort => Box::new(cherry_pick::CherryPickAbort),
-            Op::CherryPickContinue => Box::new(cherry_pick::CherryPickContinue),
-            Op::CherryPick => Box::new(cherry_pick::CherryPick),
-            Op::Show => Box::new(show::Show),
-            Op::ShowOrUnfold => Box::new(show::ShowOrUnfold),
-            Op::ShowInAltEditor => Box::new(show::ShowInAltEditor),
-            Op::Stage => Box::new(stage::Stage),
-            Op::Unstage => Box::new(unstage::Unstage),
-            Op::ToggleStage => Box::new(stage::ToggleStage),
-            Op::Apply => Box::new(apply::Apply),
-            Op::Reverse => Box::new(reverse::Reverse),
-            Op::CopyHash => Box::new(copy_hash::CopyHash),
-            Op::DiffToHead => Box::new(show::DiffToHead),
-            Op::ToggleImage => Box::new(image::ToggleImage),
-            Op::ImageLarger => Box::new(image::Resize(true)),
-            Op::ImageSmaller => Box::new(image::Resize(false)),
-            Op::Blame => Box::new(blame::Blame),
-
-            Op::AddRemote => Box::new(remote::AddRemote),
-            Op::RemoveRemote => Box::new(remote::RemoveRemote),
-            Op::RenameRemote => Box::new(remote::RenameRemote),
-
-            Op::Merge => Box::new(merge::Merge),
-            Op::MergeAbort => Box::new(merge::MergeAbort),
-            Op::MergeContinue => Box::new(merge::MergeContinue),
+            Op::AddRemote => remote::add_remote(),
+            Op::Checkout => branch::checkout(),
+            Op::CheckoutNewBranch => branch::checkout_new_branch(),
+            Op::Spinoff => branch::spinoff(target),
+            Op::Delete => branch::delete(target),
+            Op::Commit => commit::commit(),
+            Op::CommitAmend => commit::commit_amend(),
+            Op::CommitExtend => commit::commit_extend(),
+            Op::CommitFixup => commit::commit_fixup(),
+            Op::CommitInstantFixup => commit::commit_instant_fixup(),
+            Op::FetchAll => fetch::fetch_all(),
+            Op::FetchPushRemote => fetch::fetch_push_remote(),
+            Op::FetchUpstream => fetch::fetch_upstream(),
+            Op::FetchElsewhere => fetch::fetch_elsewhere(),
+            Op::LogCurrent => log::log_current(),
+            Op::LogOther => log::log_other(),
+            Op::PullFromPushRemote => pull::pull_from_push_remote(),
+            Op::PullFromUpstream => pull::pull_from_upstream(),
+            Op::PullFromElsewhere => pull::pull_from_elsewhere(),
+            Op::PushToPushRemote => push::push_to_push_remote(),
+            Op::PushToUpstream => push::push_to_upstream(),
+            Op::PushToElsewhere => push::push_to_elsewhere(),
+            Op::PrCurrent => pr::pr_current(),
+            Op::PrOpenOnGithub => pr::pr_open_on_github(),
+            Op::PrSync => pr::pr_sync(),
+            Op::PrThreads => pr::pr_threads(),
+            Op::PrToggleWalkthrough => pr::pr_toggle_walkthrough(),
+            Op::ToggleViewed => pr::toggle_viewed(target),
+            Op::ToggleLocalOnly => pr::toggle_local_only(target),
+            Op::ShowOnGithub => pr::show_on_github(target),
+            Op::WriteComment => pr::write_comment(target, false),
+            Op::WriteCommentWithLineText => pr::write_comment(target, true),
+            Op::EditComment => pr::edit_comment(target),
+            Op::CommentSubmit => pr::comment_submit(),
+            Op::CommentNewline => pr::comment_newline(),
+            Op::CommentSubmitAndMessage => pr::comment_submit_and_message(),
+            Op::OpenFile => pr::open_file(target),
+            Op::MessageAgent => pr::message_agent(target),
+            Op::CancelAgent => pr::cancel_agent(target),
+            Op::RebaseAbort => rebase::rebase_abort(),
+            Op::RebaseContinue => rebase::rebase_continue(),
+            Op::RebaseElsewhere => rebase::rebase_elsewhere(target),
+            Op::RebaseAutosquash => rebase::rebase_autosquash(target),
+            Op::RebaseInteractive => rebase::rebase_interactive(target),
+            Op::RemoveRemote => remote::remove_remote(),
+            Op::Rename => branch::rename(target),
+            Op::RenameRemote => remote::rename_remote(),
+            Op::ShowRefs => show_refs::show_refs(),
+            Op::ShowBindings => show_bindings::show_bindings(),
+            Op::DescribeKey => show_bindings::describe_key(),
+            Op::Status => status::status(),
+            Op::Stash => stash::stash(),
+            Op::StashApply => stash::stash_apply(),
+            Op::StashIndex => stash::stash_index(),
+            Op::StashWorktree => stash::stash_worktree(),
+            Op::StashKeepIndex => stash::stash_keep_index(),
+            Op::StashPop => stash::stash_pop(),
+            Op::StashDrop => stash::stash_drop(),
+            Op::RebaseTodoMoveUp => rebase_todo::move_entry(target, -1),
+            Op::RebaseTodoMoveDown => rebase_todo::move_entry(target, 1),
+            Op::RebaseTodoPick => rebase_todo::set_action(target, TodoAction::Pick),
+            Op::RebaseTodoReword => rebase_todo::set_action(target, TodoAction::Reword),
+            Op::RebaseTodoEdit => rebase_todo::set_action(target, TodoAction::Edit),
+            Op::RebaseTodoSquash => rebase_todo::set_action(target, TodoAction::Squash),
+            Op::RebaseTodoFixup => rebase_todo::set_action(target, TodoAction::Fixup),
+            Op::RebaseTodoDrop => rebase_todo::set_action(target, TodoAction::Drop),
+            Op::RebaseTodoStart => rebase_todo::start(target),
+            Op::RendererFeatures => editor::renderer_features(),
+            Op::RendererThemes => editor::renderer_themes(),
+            Op::SelectCommit => editor::select_commit(target),
+            Op::ToggleMenu => editor::toggle_menu(),
+            Op::ResetSoft => reset::reset_soft(),
+            Op::ResetMixed => reset::reset_mixed(),
+            Op::ResetHard => reset::reset_hard(),
+            Op::RevertAbort => revert::revert_abort(),
+            Op::RevertContinue => revert::revert_continue(),
+            Op::RevertCommit => revert::revert_commit(),
+            Op::CherryPickAbort => cherry_pick::cherry_pick_abort(),
+            Op::CherryPickContinue => cherry_pick::cherry_pick_continue(),
+            Op::CherryPick => cherry_pick::cherry_pick(target),
+            Op::Merge => merge::merge(target),
+            Op::MergeAbort => merge::merge_abort(),
+            Op::MergeContinue => merge::merge_continue(),
+            Op::Stage => stage::stage(target),
+            Op::Unstage => unstage::unstage(target),
+            Op::ToggleStage => stage::toggle_stage(target),
+            Op::Show => show::show(target),
+            Op::ShowOrUnfold => show::show_or_unfold(target),
+            Op::ShowInAltEditor => show::show_in_alt_editor(target),
+            Op::Discard => discard::discard(target),
+            Op::Apply => apply::apply(target),
+            Op::Reverse => reverse::reverse(target),
+            Op::CopyHash => copy_hash::copy_hash(target),
+            Op::DiffToHead => show::diff_to_head(target),
+            Op::ToggleImage => image::toggle_image(target),
+            Op::ImageLarger => image::resize(screen, true),
+            Op::ImageSmaller => image::resize(screen, false),
+            Op::Blame => blame::blame(target),
+            Op::ToggleSection => editor::toggle_section(target),
+            Op::ToggleAllSections => editor::toggle_all_sections(),
+            Op::DiffContext => editor::diff_context(screen),
+            Op::WiderDiffContext => editor::step_diff_context(screen, true),
+            Op::NarrowerDiffContext => editor::step_diff_context(screen, false),
+            Op::EditGitCommand => editor::edit_git_command(),
+            Op::FilePatterns => editor::file_patterns(),
+            Op::HideFile => editor::hide_file(target),
+            Op::MoveUpLine => editor::move_up_line(),
+            Op::MoveDownLine => editor::move_down_line(),
+            Op::MoveUp => editor::move_up(),
+            Op::MoveDown => editor::move_down(),
+            Op::ExtendSelectionUp => editor::extend_selection(false),
+            Op::ExtendSelectionDown => editor::extend_selection(true),
+            Op::MovePrevSection => editor::move_prev_section(),
+            Op::MoveNextSection => editor::move_next_section(),
+            Op::MoveParentSection => editor::move_parent_section(),
+            Op::MoveTop => editor::move_top(),
+            Op::MoveBottom => editor::move_bottom(),
+            Op::HalfPageUp => editor::half_page_up(),
+            Op::HalfPageDown => editor::half_page_down(),
+            Op::FullPageUp => editor::full_page_up(),
+            Op::FullPageDown => editor::full_page_down(),
+            Op::ScrollViewUp => editor::scroll_view_up(),
+            Op::ScrollViewDown => editor::scroll_view_down(),
+            Op::Search => search::search(),
+            Op::SearchRepo => search::search_repo(),
+            Op::SearchRgi => search::search_rgi(),
+            Op::CommandPalette => search::command_palette(),
+            Op::SearchBackward => search::search_backward(),
+            Op::SearchNext => search::search_next(),
+            Op::SearchPrevious => search::search_previous(),
+            Op::Refresh => editor::refresh(),
+            Op::Suspend => editor::suspend(),
+            Op::Quit => editor::quit(),
+            Op::FoldOrBack => editor::fold_or_back(),
+            Op::OpenMenu(menu) => editor::open_menu(*menu),
+            Op::ToggleArg(name) => editor::toggle_arg(name),
+            Op::MoveToScreenLine(line) => editor::move_to_screen_line(*line),
         }
     }
 }

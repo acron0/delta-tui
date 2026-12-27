@@ -88,7 +88,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         .bindings
         .list(&pending.menu)
         .filter(|keybind| !(state.read_only && keybind.op.writes()))
-        .partition(|keybind| keybind.op.clone().implementation().is_target_op());
+        .partition(|keybind| keybind.op.is_target_op());
     let open_threads = state.screens.last().and_then(|screen| screen.threads());
     let has_review = open_threads.is_some();
     let is_pr = open_threads.is_some_and(|t| t.pr().is_some());
@@ -97,14 +97,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         .is_some_and(|pr| !pr.walkthroughs.borrow().is_empty());
     let (review_binds, target_binds): (Vec<_>, Vec<_>) = target_binds
         .into_iter()
-        .filter(|keybind| {
-            keybind
-                .op
-                .clone()
-                .implementation()
-                .get_action(&item.data, screen)
-                .is_some()
-        })
+        .filter(|keybind| keybind.op.action(&item.data, screen).is_some())
         .filter(|keybind| !is_pr_only_op(&keybind.op) || is_pr)
         .filter(|keybind| !is_comment_op(&keybind.op, &item.data) || has_review)
         .filter(|keybind| keybind.op != Op::CancelAgent || !state.running_messages.is_empty())
@@ -121,14 +114,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         .partition(|keybind| is_review_op(&keybind.op, &item.data));
     let (menu_binds, non_menu_binds): (Vec<_>, Vec<_>) = non_target_binds
         .into_iter()
-        .filter(|keybind| {
-            keybind
-                .op
-                .clone()
-                .implementation()
-                .get_action(&item.data, screen)
-                .is_some()
-        })
+        .filter(|keybind| keybind.op.action(&item.data, screen).is_some())
         .filter(|keybind| keybind.op != Op::PrToggleWalkthrough || has_walkthrough)
         .chunk_by(|bind| &bind.op)
         .into_iter()
@@ -184,7 +170,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
             .map(|(op, binds)| {
                 (
                     binds.iter().map(|bind| bind.raw.as_str()).join("/").into(),
-                    MenuValue::Text(op.clone().implementation().display(state).into()),
+                    MenuValue::Text(op.label(state)),
                 )
             })
             .collect();
@@ -234,7 +220,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
                 .map(|bind| {
                     (
                         bind.raw.as_str().into(),
-                        MenuValue::Text(bind.op.clone().implementation().display(state).into()),
+                        MenuValue::Text(bind.op.label(state)),
                     )
                 })
                 .collect(),
@@ -265,7 +251,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
                     None => "Write a comment".to_owned(),
                 },
                 Op::EditComment => "Edit comment".to_owned(),
-                _ => bind.op.clone().implementation().display(state),
+                _ => bind.op.label(state).into_owned(),
             };
             rows.push((bind.raw.as_str().into(), MenuValue::Text(display.into())));
             if bind.op == Op::MessageAgent && pending.menu == Menu::Help {
@@ -285,18 +271,13 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
             .into_iter()
             .map(|(op, group)| {
                 let keys = group.map(|b| b.raw.as_str()).join("/");
-                let label = op.clone().implementation().display(state);
-                (Cow::Owned(keys), MenuValue::Text(label.into()))
+                let label = op.label(state);
+                (Cow::Owned(keys), MenuValue::Text(label))
             })
             .collect();
         editor_binds.push((
             "@@".into(),
-            MenuValue::Text(
-                crate::ops::Op::CommentSubmitAndMessage
-                    .implementation()
-                    .display(state)
-                    .into(),
-            ),
+            MenuValue::Text(crate::ops::Op::CommentSubmitAndMessage.label(state)),
         ));
         editor_binds.push(("esc".into(), MenuValue::Text("Close / discard".into())));
         if !column.is_empty() {

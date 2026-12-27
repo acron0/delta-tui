@@ -1,4 +1,3 @@
-use super::OpTrait;
 use crate::{
     Action,
     app::State,
@@ -10,48 +9,32 @@ use crate::{
 use core::str;
 use std::{path::Path, process::Command, rc::Rc};
 
-pub(crate) struct Show;
-impl OpTrait for Show {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        show_screen(target).or_else(|| show_in_editor(target))
-    }
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Show".into()
-    }
+pub(crate) fn show(target: &ItemData) -> Option<Action> {
+    show_screen(target).or_else(|| show_in_editor(target))
 }
 
 /// Show without leaving gitu: a commit, tag or stash opens on its own screen,
 /// and a folded file or hunk unfolds. Anything else, such as a file already
 /// unfolded, is left as it is.
-pub(crate) struct ShowOrUnfold;
-impl OpTrait for ShowOrUnfold {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        if let Some(action) = show_screen(target) {
-            return Some(action);
-        }
-        if !target.is_section() {
-            return None;
-        }
-        Some(Rc::new(|app, _term| app.screen_mut().unfold()))
+pub(crate) fn show_or_unfold(target: &ItemData) -> Option<Action> {
+    if let Some(action) = show_screen(target) {
+        return Some(action);
     }
-
-    fn is_target_op(&self) -> bool {
-        true
+    if !target.is_section() {
+        return None;
     }
+    Some(Rc::new(|app, _term| app.screen_mut().unfold()))
+}
 
-    // The help lists this as Unfold on a section already unfolded, where it does
-    // nothing, since which ops are listed is decided without the fold state.
-    fn display(&self, state: &State) -> String {
-        let item = state.screens.last().unwrap().get_selected_item();
-        if show_screen(&item.data).is_some() {
-            "Show".into()
-        } else {
-            "Unfold".into()
-        }
+/// What the menu calls show-or-unfold on the selected item. The help lists it as Unfold on a
+/// section already unfolded, where it does nothing, since which ops are listed is decided without
+/// the fold state.
+pub(crate) fn show_or_unfold_label(state: &State) -> String {
+    let item = state.screens.last().unwrap().get_selected_item();
+    if show_screen(&item.data).is_some() {
+        "Show".into()
+    } else {
+        "Unfold".into()
     }
 }
 
@@ -136,21 +119,11 @@ fn editor_target(target: &ItemData) -> Option<(String, Option<u32>)> {
 /// Open a file, hunk or line in `delta.alt-editor`: an editor that opens it
 /// in a window of its own, such as a GUI editor, so it runs as a command does,
 /// with gitu staying on screen.
-pub(crate) struct ShowInAltEditor;
-impl OpTrait for ShowInAltEditor {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let (file, line) = editor_target(target)?;
-        Some(Rc::new(move |app, term| {
-            open_in_alt_editor(app, term, &file, line)
-        }))
-    }
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Show in alt editor".into()
-    }
+pub(crate) fn show_in_alt_editor(target: &ItemData) -> Option<Action> {
+    let (file, line) = editor_target(target)?;
+    Some(Rc::new(move |app, term| {
+        open_in_alt_editor(app, term, &file, line)
+    }))
 }
 
 /// Open `file`, relative to the project's root, at `line` in `delta.alt-editor`.
@@ -321,27 +294,17 @@ fn line_args(file: &str, maybe_line: Option<u32>, lower: String) -> Vec<String> 
 }
 
 /// `git diff <commit> HEAD`: what has changed since the commit under the cursor.
-pub(crate) struct DiffToHead;
-impl OpTrait for DiffToHead {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let ItemData::Commit { oid, .. } = target else {
-            return None;
-        };
-        let git_argv = ["git", "diff", oid, "HEAD"].map(String::from).to_vec();
-        Some(Rc::new(move |app, term| {
-            let params = app.render_params(term.size().map_err(Error::Term)?);
-            let screen = screen::pager::live(app.state.repo()?, params, git_argv.clone())?;
-            app.state.screens.push(screen);
-            Ok(())
-        }))
-    }
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Diff to HEAD".into()
-    }
+pub(crate) fn diff_to_head(target: &ItemData) -> Option<Action> {
+    let ItemData::Commit { oid, .. } = target else {
+        return None;
+    };
+    let git_argv = ["git", "diff", oid, "HEAD"].map(String::from).to_vec();
+    Some(Rc::new(move |app, term| {
+        let params = app.render_params(term.size().map_err(Error::Term)?);
+        let screen = screen::pager::live(app.state.repo()?, params, git_argv.clone())?;
+        app.state.screens.push(screen);
+        Ok(())
+    }))
 }
 
 #[cfg(test)]

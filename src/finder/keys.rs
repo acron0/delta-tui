@@ -339,7 +339,7 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
                 }
             };
             match action.target {
-                Target::Open => crate::ops::pr::open_file(app, term, path, line),
+                Target::Open => crate::ops::pr::open_file_view(app, term, path, line),
                 Target::AltEdit => crate::ops::show::open_in_alt_editor(app, term, &path, line),
                 _ => {
                     crate::ops::show::open_in_editor(app, term, &root.join(&path), line)?;

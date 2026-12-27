@@ -1,23 +1,11 @@
-use super::{Action, OpTrait};
-use crate::{
-    app::{App, State},
-    item_data::ItemData,
-    screen,
-    term::Term,
-};
+use super::Action;
+use crate::{app::App, screen, term::Term};
 use std::rc::Rc;
 
-pub(crate) struct ShowRefs;
-impl OpTrait for ShowRefs {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, _term: &mut Term| {
-            goto_refs_screen(app)
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Show Refs".into()
-    }
+pub(crate) fn show_refs() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, _term: &mut Term| {
+        goto_refs_screen(app)
+    }))
 }
 
 fn goto_refs_screen(app: &mut App) -> crate::Res<()> {

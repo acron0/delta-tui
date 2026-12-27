@@ -712,18 +712,8 @@ fn a_piped_log_with_commit_records_is_navigable() {
         "got {:?}",
         item.data
     );
-    assert!(
-        Op::Show
-            .implementation()
-            .get_action(&item.data, screen)
-            .is_some()
-    );
-    assert!(
-        Op::CopyHash
-            .implementation()
-            .get_action(&item.data, screen)
-            .is_some()
-    );
+    assert!(Op::Show.action(&item.data, screen).is_some());
+    assert!(Op::CopyHash.action(&item.data, screen).is_some());
 }
 
 /// A renderer names the commit as git printed it, and most log formats print
@@ -1124,7 +1114,7 @@ fn offers(app: &App, op: Op) -> bool {
         "expected a hunk to be selected, got {:?}",
         item.data
     );
-    op.implementation().get_action(&item.data, screen).is_some()
+    op.action(&item.data, screen).is_some()
 }
 
 /// A re-render can lay the same patch out in fewer rows: side-by-side fuses a

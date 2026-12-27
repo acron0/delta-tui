@@ -1,9 +1,9 @@
-use super::{Action, OpTrait, selected_rev};
+use super::{Action, selected_rev};
 use crate::{
     Res,
-    app::{App, PromptParams, State},
+    app::{App, PromptParams},
     error::Error,
-    item_data::{ItemData, Rev},
+    item_data::Rev,
     menu::arg::{Arg, any_regex, positive_number},
     screen,
     term::Term,
@@ -26,55 +26,41 @@ pub(crate) fn init_args() -> Vec<Arg> {
 }
 
 /// The current branch's log, or, on a PR's screen, the PR's: its commits, on top of its screen.
-pub(crate) struct LogCurrent;
-impl OpTrait for LogCurrent {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, _term: &mut Term| {
-            let range = match app.screen().threads().and_then(|t| t.local()) {
-                Some(local) => Some(local.log_range()?),
-                None => None,
-            };
-            match range {
-                Some(range) => push_log_screen(app, vec![range]),
-                None => goto_log_screen(app, None),
-            }
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "current".into()
-    }
+pub(crate) fn log_current() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, _term: &mut Term| {
+        let range = match app.screen().threads().and_then(|t| t.local()) {
+            Some(local) => Some(local.log_range()?),
+            None => None,
+        };
+        match range {
+            Some(range) => push_log_screen(app, vec![range]),
+            None => goto_log_screen(app, None),
+        }
+    }))
 }
 
-pub(crate) struct LogOther;
-impl OpTrait for LogOther {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let rev = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "Log rev".into(),
-                    create_default_value: Box::new(|app| {
-                        selected_rev(app)
-                            .as_ref()
-                            .map(Rev::shorthand)
-                            .map(String::from)
-                    }),
-                    ..Default::default()
-                },
-            )?;
+pub(crate) fn log_other() -> Option<Action> {
+    Some(Rc::new(move |app: &mut App, term: &mut Term| {
+        let rev = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "Log rev".into(),
+                create_default_value: Box::new(|app| {
+                    selected_rev(app)
+                        .as_ref()
+                        .map(Rev::shorthand)
+                        .map(String::from)
+                }),
+                ..Default::default()
+            },
+        )?;
 
-            log_other(app, term, &rev)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "other".into()
-    }
+        run_log_other(app, term, &rev)?;
+        Ok(())
+    }))
 }
 
-fn log_other(app: &mut App, _term: &mut Term, result: &str) -> Res<()> {
+fn run_log_other(app: &mut App, _term: &mut Term, result: &str) -> Res<()> {
     let oid_result = match app.state.repo()?.revparse_single(result) {
         Ok(rev) => Ok(rev.id()),
         Err(err) => Err(Error::FindGitRev(err)),

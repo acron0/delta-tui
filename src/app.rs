@@ -1027,14 +1027,7 @@ impl App {
                 let target = self.screen().selected_target();
                 let op = matching_bindings
                     .iter()
-                    .find(|binding| {
-                        binding
-                            .op
-                            .clone()
-                            .implementation()
-                            .get_action(&target, self.screen())
-                            .is_some()
-                    })
+                    .find(|binding| binding.op.action(&target, self.screen()).is_some())
                     .unwrap_or(&first)
                     .op
                     .clone();
@@ -1203,9 +1196,7 @@ impl App {
             return Ok(());
         }
         let item_data = self.screen().selected_target();
-        let implementation = op.clone().implementation();
-
-        if let Some(mut action) = implementation.get_action(&item_data, self.screen()) {
+        if let Some(mut action) = op.action(&item_data, self.screen()) {
             let what = op.doing().into_owned();
             let style = crate::style::Style::from(&self.state.config.style.info_msg);
             self.state.busy = Some(Busying {
@@ -1890,12 +1881,7 @@ impl App {
             .map(|binding| {
                 // As git config and the list of bindings write it.
                 let name = binding.op.config_name().replace('_', "-");
-                let applies = binding
-                    .op
-                    .clone()
-                    .implementation()
-                    .get_action(&target, self.screen())
-                    .is_some();
+                let applies = binding.op.action(&target, self.screen()).is_some();
                 if applies && !runs {
                     runs = true;
                     format!("{name}*")

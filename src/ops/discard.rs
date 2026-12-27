@@ -1,7 +1,7 @@
-use super::{Action, OpTrait, confirm};
+use super::{Action, confirm};
 use crate::{
     Res,
-    app::{App, State},
+    app::App,
     config::ConfirmDiscardOption,
     git::{
         self,
@@ -12,77 +12,65 @@ use crate::{
 };
 use std::{path::PathBuf, process::Command, rc::Rc};
 
-pub(crate) struct Discard;
-impl OpTrait for Discard {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let action = match target {
-            ItemData::Reference {
-                kind: Ref::Head(branch),
-                ..
-            } => discard_branch(branch.clone()),
-            target if super::is_patch_of_merge_conflict(target, true) => {
-                super::refuse_patch_of_merge_conflict()
+pub(crate) fn discard(target: &ItemData) -> Option<Action> {
+    let action = match target {
+        ItemData::Reference {
+            kind: Ref::Head(branch),
+            ..
+        } => discard_branch(branch.clone()),
+        target if super::is_patch_of_merge_conflict(target, true) => {
+            super::refuse_patch_of_merge_conflict()
+        }
+        ItemData::Untracked(file) => clean_file(file.clone()),
+        ItemData::ReviewThread { .. } | ItemData::ReviewComment { .. } => {
+            let (thread_id, comment_id) = super::pr::comment_of(target)?;
+            super::pr::delete_comment(thread_id, comment_id)
+        }
+        ItemData::Delta { diff, file_i, .. } => {
+            let patch = diff.format_file_patch(*file_i);
+            match diff.diff_type {
+                DiffType::WorkdirToIndex => reverse_worktree(patch),
+                DiffType::IndexToTree => reverse_index_and_worktree(patch),
+                DiffType::TreeToTree => reverse_index_and_worktree(patch),
             }
-            ItemData::Untracked(file) => clean_file(file.clone()),
-            ItemData::ReviewThread { .. } | ItemData::ReviewComment { .. } => {
-                let (thread_id, comment_id) = super::pr::comment_of(target)?;
-                super::pr::delete_comment(thread_id, comment_id)
+        }
+        ItemData::Hunk {
+            diff,
+            file_i,
+            hunk_i,
+        } => {
+            let patch = diff.format_hunk_patch(*file_i, *hunk_i);
+            match diff.diff_type {
+                DiffType::WorkdirToIndex => reverse_worktree(patch),
+                DiffType::IndexToTree => reverse_index_and_worktree(patch),
+                DiffType::TreeToTree => reverse_index_and_worktree(patch),
             }
-            ItemData::Delta { diff, file_i, .. } => {
-                let patch = diff.format_file_patch(*file_i);
-                match diff.diff_type {
-                    DiffType::WorkdirToIndex => reverse_worktree(patch),
-                    DiffType::IndexToTree => reverse_index_and_worktree(patch),
-                    DiffType::TreeToTree => reverse_index_and_worktree(patch),
-                }
-            }
-            ItemData::Hunk {
-                diff,
-                file_i,
-                hunk_i,
-            } => {
-                let patch = diff.format_hunk_patch(*file_i, *hunk_i);
-                match diff.diff_type {
-                    DiffType::WorkdirToIndex => reverse_worktree(patch),
-                    DiffType::IndexToTree => reverse_index_and_worktree(patch),
-                    DiffType::TreeToTree => reverse_index_and_worktree(patch),
-                }
-            }
-            ItemData::HunkLine {
-                diff,
-                file_i,
-                hunk_i,
-                line_indices,
-                ..
-            } => {
-                let patch =
-                    diff.format_lines_patch(*file_i, *hunk_i, line_indices, PatchMode::Reverse);
+        }
+        ItemData::HunkLine {
+            diff,
+            file_i,
+            hunk_i,
+            line_indices,
+            ..
+        } => {
+            let patch = diff.format_lines_patch(*file_i, *hunk_i, line_indices, PatchMode::Reverse);
 
-                match diff.diff_type {
-                    DiffType::WorkdirToIndex => reverse_worktree(patch),
-                    DiffType::IndexToTree => reverse_index_and_worktree(patch),
-                    DiffType::TreeToTree => reverse_index_and_worktree(patch),
-                }
+            match diff.diff_type {
+                DiffType::WorkdirToIndex => reverse_worktree(patch),
+                DiffType::IndexToTree => reverse_index_and_worktree(patch),
+                DiffType::TreeToTree => reverse_index_and_worktree(patch),
             }
-            _ => return None,
-        };
+        }
+        _ => return None,
+    };
 
-        Some(action)
-    }
-
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Discard".into()
-    }
+    Some(action)
 }
 
 fn discard_branch(branch: String) -> Action {
     Rc::new(move |app, term| {
         confirm(app, term, "Really discard? [y/n]")?;
-        super::branch::delete(app, term, &branch)
+        super::branch::delete_branch(app, term, &branch)
     })
 }
 
