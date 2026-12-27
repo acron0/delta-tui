@@ -2290,6 +2290,24 @@ impl Screen {
         true
     }
 
+    /// Selects the first selectable item `predicate` matches, scrolled as little from the top as
+    /// shows it, so that what comes before it stays in view when it can.
+    pub(crate) fn select_matching_from_top<F: Fn(&ItemData) -> bool>(
+        &mut self,
+        predicate: F,
+    ) -> bool {
+        let Some(item_i) = self.find_item(|item| !item.unselectable && predicate(&item.data))
+        else {
+            return false;
+        };
+
+        self.cursor = item_i;
+        self.scroll = Scroll::default();
+        self.scroll_fit_end();
+
+        true
+    }
+
     pub(crate) fn select_last_matching<F: Fn(&ItemData) -> bool>(&mut self, predicate: F) -> bool {
         let Some(item_i) = self.rfind_item(|item| !item.unselectable && predicate(&item.data))
         else {

@@ -333,8 +333,9 @@ pub(crate) fn review(
         git: Rc::new(RefCell::new(git.asking_for(&patterns))),
     };
     let mut screen = of_source(Some(repo), params, source, Some(pr))?;
-    // A review starts on its first file, not on the first hunk as other diffs do.
-    screen.select_matching(|data| matches!(data, ItemData::Delta { .. }));
+    // A review starts on its first file, not on the first hunk as other diffs do, with the PR's
+    // title and description above it in view when they fit.
+    screen.select_matching_from_top(|data| matches!(data, ItemData::Delta { .. }));
     Ok(screen)
 }
 
