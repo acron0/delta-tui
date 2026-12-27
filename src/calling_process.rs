@@ -27,16 +27,6 @@ const READ_ONLY: [&str; 10] = [
     "diff", "show", "log", "blame", "grep", "shortlog", "reflog", "ls-files", "describe", "status",
 ];
 
-/// git's own options that take the next word as their value.
-const VALUED: [&str; 6] = [
-    "-C",
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--config-env",
-];
-
 /// How many aliases deep to look for the command an alias stands for. git
 /// itself stops only at a loop.
 const ALIAS_DEPTH: usize = 16;
@@ -703,7 +693,7 @@ pub(crate) fn subcommand_at(argv: &[String]) -> Option<usize> {
         if std::mem::take(&mut value_follows) {
             return None;
         }
-        value_follows = VALUED.contains(&arg.as_str());
+        value_follows = crate::commands::git_option_takes_next_word(arg);
         (!arg.starts_with('-')).then_some(i)
     })
 }

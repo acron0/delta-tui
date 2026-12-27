@@ -93,6 +93,14 @@ pub(crate) fn model(argv: &[String]) -> Option<Result<Model, String>> {
     })
 }
 
+/// Whether `word` is one of git's own options that takes the next word as its value, as `-C`
+/// does.
+pub(crate) fn git_option_takes_next_word(word: &str) -> bool {
+    GIT.options
+        .iter()
+        .any(|opt| opt.value == Value::Required && opt.names().any(|name| name == word))
+}
+
 /// git's own options, before its subcommand.
 const GIT: Program = Program {
     name: "git",
