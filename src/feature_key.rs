@@ -142,6 +142,34 @@ pub(crate) fn deserialize_keys<'de, D: Deserializer<'de>>(
         .collect())
 }
 
+/// What a feature key's name is: the command, view, finder app or agent prompt of that name, in
+/// that order, and otherwise a delta feature, which the key turns on or off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Named {
+    Command,
+    View,
+    App,
+    AgentPrompt,
+    Feature,
+}
+
+impl Named {
+    pub(crate) fn of(config: &crate::config::Config, name: &str) -> Self {
+        let general = &config.general;
+        if general.commands.contains_key(name) {
+            Named::Command
+        } else if general.views.contains_key(name) {
+            Named::View
+        } else if general.apps.contains_key(name) {
+            Named::App
+        } else if crate::ops::pr::is_agent_prompt(config, name) {
+            Named::AgentPrompt
+        } else {
+            Named::Feature
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

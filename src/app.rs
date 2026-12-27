@@ -29,7 +29,7 @@ use crate::cmd_log::CmdLog;
 use crate::cmd_log::CmdLogEntry;
 use crate::config::Config;
 use crate::error::Error;
-use crate::feature_key::FeatureKey;
+use crate::feature_key::{FeatureKey, Named};
 use crate::file_watcher::FileWatcher;
 use crate::item_data::Rev;
 use crate::items::RenderParams;
@@ -1042,16 +1042,12 @@ impl App {
                 };
                 self.state.pending_keys.clear();
                 if let Some(name) = feature {
-                    if self.state.config.general.commands.contains_key(&name) {
-                        crate::ops::command::run(self, term, &name)?;
-                    } else if self.state.config.general.views.contains_key(&name) {
-                        crate::ops::command::open_view(self, term, &name)?;
-                    } else if self.state.config.general.apps.contains_key(&name) {
-                        crate::finder::open_app(self, term, &name)?;
-                    } else if crate::ops::pr::is_agent_prompt(&self.state.config, &name) {
-                        crate::ops::pr::send_named_prompt(self, term, &name)?;
-                    } else {
-                        crate::ops::editor::toggle_feature(self, &name)?;
+                    match Named::of(&self.state.config, &name) {
+                        Named::Command => crate::ops::command::run(self, term, &name)?,
+                        Named::View => crate::ops::command::open_view(self, term, &name)?,
+                        Named::App => crate::finder::open_app(self, term, &name)?,
+                        Named::AgentPrompt => crate::ops::pr::send_named_prompt(self, term, &name)?,
+                        Named::Feature => crate::ops::editor::toggle_feature(self, &name)?,
                     }
                 }
             }
@@ -1842,13 +1838,8 @@ impl App {
                     && !c.is_ascii_digit()
                     && !quit.iter().any(|b| b == &vec![(key.modifiers, key.code)]) =>
             {
-                self.feature_with_key(c.into()).filter(|name| {
-                    let general = &self.state.config.general;
-                    !general.commands.contains_key(name)
-                        && !general.views.contains_key(name)
-                        && !general.apps.contains_key(name)
-                        && !crate::ops::pr::is_agent_prompt(&self.state.config, name)
-                })
+                self.feature_with_key(c.into())
+                    .filter(|name| Named::of(&self.state.config, name) == Named::Feature)
             }
             _ => None,
         }

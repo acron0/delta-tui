@@ -7,7 +7,14 @@ use std::rc::Rc;
 use crossterm::event::{Event, KeyCode, KeyEvent};
 use unicode_width::UnicodeWidthStr;
 
-use crate::{Res, app::App, feature_key::FeatureKey, menu::Menu, ops::Op, term::Term};
+use crate::{
+    Res,
+    app::App,
+    feature_key::{FeatureKey, Named},
+    menu::Menu,
+    ops::Op,
+    term::Term,
+};
 
 /// Open the palette over the screen or finder in view.
 pub(crate) fn open(app: &mut App, term: &mut Term) -> Res<()> {
@@ -59,16 +66,12 @@ fn screen_keys(app: &App) -> Vec<(String, String)> {
         .iter()
         .filter(|(_, key)| key.code != KeyCode::Null)
         .map(|(name, key)| {
-            let what = if general.commands.contains_key(name) {
-                format!("Run the command {name}")
-            } else if general.views.contains_key(name) {
-                format!("Open the view {name}")
-            } else if general.apps.contains_key(name) {
-                format!("Open the finder app {name}")
-            } else if crate::ops::pr::is_agent_prompt(&app.state.config, name) {
-                format!("Send the agent prompt {name}")
-            } else {
-                format!("Turn the feature {name} on or off")
+            let what = match Named::of(&app.state.config, name) {
+                Named::Command => format!("Run the command {name}"),
+                Named::View => format!("Open the view {name}"),
+                Named::App => format!("Open the finder app {name}"),
+                Named::AgentPrompt => format!("Send the agent prompt {name}"),
+                Named::Feature => format!("Turn the feature {name} on or off"),
             };
             (key.to_string(), what)
         });
