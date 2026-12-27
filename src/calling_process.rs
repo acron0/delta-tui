@@ -26,6 +26,38 @@ const READ_ONLY: [&str; 10] = [
     "diff", "show", "log", "blame", "grep", "shortlog", "reflog", "ls-files", "describe", "status",
 ];
 
+/// The argument with which `git <subcommand> <arguments>`, a [`READ_ONLY`] subcommand, would
+/// write a file or run a program: diff's `--output`, grep's `--open-files-in-pager`, or a reflog
+/// subcommand that changes the reflog.
+fn writes<'a>(subcommand: &str, arguments: &'a [String]) -> Option<&'a str> {
+    let mut options = arguments.iter().take_while(|arg| *arg != "--");
+    let writes = |arg: &&String| match subcommand {
+        "diff" | "show" | "log" | "reflog" => *arg == "--output" || arg.starts_with("--output="),
+        // grep takes a long option by any unambiguous start of its name, and short options
+        // together: `-nO`, but `-eO` is the pattern `O`.
+        "grep" => match arg.strip_prefix("--") {
+            Some(long) => {
+                let name = long.split('=').next().unwrap_or_default();
+                name.len() >= 2 && "open-files-in-pager".starts_with(name)
+            }
+            None => arg.strip_prefix('-').is_some_and(|short| {
+                short
+                    .chars()
+                    .take_while(|c| !"efABCm".contains(*c))
+                    .any(|c| c == 'O')
+            }),
+        },
+        _ => false,
+    };
+    if subcommand == "reflog"
+        && let Some(first) = arguments.first()
+        && matches!(first.as_str(), "expire" | "delete" | "drop" | "write")
+    {
+        return Some(first);
+    }
+    options.find(writes).map(String::as_str)
+}
+
 /// How many aliases deep to look for the command an alias stands for. git
 /// itself stops only at a loop.
 const ALIAS_DEPTH: usize = 16;
@@ -311,7 +343,11 @@ impl GitCommand {
             Some(subcommand) if !READ_ONLY.contains(&subcommand.as_str()) => {
                 return Err(Error::EditedCommandWrites(subcommand.clone()));
             }
-            Some(_) => (),
+            Some(subcommand) => {
+                if let Some(writes) = writes(subcommand, &rest[own.len() + 1..]) {
+                    return Err(Error::EditedCommandWrites(writes.to_owned()));
+                }
+            }
         }
 
         Ok(Self {
