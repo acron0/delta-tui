@@ -507,7 +507,7 @@ fn workspace_threads_write_sets_thread_updates_not_repo_updates() {
     let _ = watcher.pending_thread_updates();
 
     let ws = crate::threads::workspace::WorkspaceThreads::for_repo(&repo).unwrap();
-    ws.add_comment("file-one", 1, "hello").unwrap();
+    ws.start_thread("file-one", 1, "hello").unwrap();
 
     let mut saw_thread_update = false;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

@@ -30,18 +30,12 @@ pub(crate) struct LogCurrent;
 impl OpTrait for LogCurrent {
     fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, _term: &mut Term| {
-            let pr = app.screen().threads.clone().filter(|t| t.pr().is_some());
-            match pr {
-                Some(pr) => {
-                    let local = pr.backend.as_local().ok_or_else(|| {
-                        Error::LocalPr(
-                            "Couldn't show the PR's log: the PR on screen is not a local PR"
-                                .to_owned(),
-                        )
-                    })?;
-                    let range = local.log_range()?;
-                    push_log_screen(app, vec![range])
-                }
+            let range = match app.screen().threads.as_ref().and_then(|t| t.local()) {
+                Some(local) => Some(local.log_range()?),
+                None => None,
+            };
+            match range {
+                Some(range) => push_log_screen(app, vec![range]),
                 None => goto_log_screen(app, None),
             }
         }))

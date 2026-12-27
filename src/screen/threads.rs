@@ -507,9 +507,8 @@ pub(crate) fn with_threads(
     let items = with_comment_counts(items, &counts_by_file_i, layout.width, options.count);
 
     let mut out = Vec::with_capacity(items.len());
-    if let Some(pr_state) = pr.pr()
-        && let Some(summary) = pr_state.summary.borrow().as_ref()
-    {
+    if let Some(pr_state) = pr.pr() {
+        let summary = pr_state.summary.borrow();
         for _ in 0..layout.top_margin {
             out.push(Item {
                 unselectable: true,

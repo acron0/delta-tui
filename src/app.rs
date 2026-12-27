@@ -749,27 +749,20 @@ impl App {
         for (i, screen) in self.state.screens.iter().enumerate() {
             if let Some(threads) = &screen.threads {
                 let activity = threads.whole_activity();
-                if threads.backend.as_workspace().is_some() {
-                    threads.reread_threads()?;
-                } else if let Some(local) = threads.backend.as_local() {
-                    let old_version = threads.pr().and_then(|pr| pr.version.get());
-                    threads.repin()?;
-                    let new_version = threads.pr().and_then(|pr| pr.version.get());
-                    if local.linked_pr().is_some()
-                        && let Some(pr) = threads.pr()
-                    {
-                        let version_changed = new_version != old_version;
-                        let now_pushed = local.pushed()?.is_some();
-                        let newly_pushed = now_pushed && !pr.pushed.replace(now_pushed);
-                        if !pr.asking.get() && (version_changed || newly_pushed) {
-                            to_ask = Some(Rc::clone(threads));
+                match threads.pr() {
+                    None => threads.reread_threads()?,
+                    Some(pr) => {
+                        let old_version = pr.version.get();
+                        threads.repin()?;
+                        if pr.local.linked_pr().is_some() {
+                            let version_changed = pr.version.get() != old_version;
+                            let now_pushed = pr.local.pushed()?.is_some();
+                            let newly_pushed = now_pushed && !pr.pushed.replace(now_pushed);
+                            if !pr.asking.get() && (version_changed || newly_pushed) {
+                                to_ask = Some(Rc::clone(threads));
+                            }
                         }
                     }
-                } else {
-                    return Err(Error::LocalPr(
-                        "Couldn't read review threads: the PR on screen is not a local PR"
-                            .to_owned(),
-                    ));
                 }
                 agent_news |= i == top && threads.whole_activity() != activity;
             }

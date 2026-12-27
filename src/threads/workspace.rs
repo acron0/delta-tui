@@ -3,7 +3,7 @@
 //! local-only, with no git or GitHub dependency.
 
 use super::{
-    Comment, CommitResolutionCache, Side, Subject, Thread, ThreadsBackend, Working,
+    Comment, CommitResolutionCache, Side, Subject, Thread, Working, Written,
     store::{
         ADDED_LOCAL, Anchor, CommitAnchor, HAS_REPLIES, ImportPayload, MarkdownThread,
         SendMessageContext, StartedMessage, StoredComment, StoredMessage, StoredThread,
@@ -13,7 +13,7 @@ use super::{
     },
 };
 use crate::threads::db::{self, Db, Target};
-use crate::{Res, error::Error, pr::remote::Consent};
+use crate::{Res, error::Error};
 use git2::Repository;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -378,27 +378,50 @@ impl WorkspaceThreads {
         Ok(line >= 1 && line as usize <= lines.len())
     }
 
-    /// Add a new thread on `line` of `path`.
-    pub fn add_comment(&self, path: &str, line: u32, body: &str) -> Res<String> {
-        self.start_thread(path, line, body)?;
-        Ok(ADDED_LOCAL.to_owned())
-    }
-
-    /// Start a thread on `path`'s `line` with the comment `body`, and return the thread's id.
-    pub fn start_thread(&self, path: &str, line: u32, body: &str) -> Res<String> {
-        let lines = self.file_lines(path)?;
-        let anchor = build_anchor(&lines, path, Side::New, line, String::new());
+    /// Start a thread on `anchor`, about `subject`, with the comment `body`.
+    fn start(&self, anchor: Anchor, subject: Subject, body: &str) -> Res<Written> {
+        let comment = self.new_comment(body, false);
+        let written = Written {
+            status: ADDED_LOCAL.to_owned(),
+            thread: new_id(),
+            comment: comment.id.clone(),
+        };
         let thread = StoredThread {
-            id: new_id(),
+            id: written.thread.clone(),
             anchor,
-            subject: Subject::Line,
+            subject,
             resolved: false,
             github: None,
-            comments: vec![self.new_comment(body, false)],
+            comments: vec![comment],
         };
-        let id = thread.id.clone();
         self.update_file(|file| file.threads.push(thread))?;
-        Ok(id)
+        Ok(written)
+    }
+
+    /// An anchor on no line: on the file at `path`, or with none, on the whole workspace, or on
+    /// the commit `commit_anchor` is for.
+    fn anchor_on(path: &str, commit_anchor: Option<CommitAnchor>) -> Anchor {
+        Anchor {
+            path: path.to_owned(),
+            side: Side::New,
+            line: 0,
+            start_line: None,
+            commit: commit_anchor
+                .as_ref()
+                .map(|c| c.oid.clone())
+                .unwrap_or_default(),
+            text: vec![],
+            before: vec![],
+            after: vec![],
+            commit_anchor,
+        }
+    }
+
+    /// Start a thread on `path`'s `line` with the comment `body`.
+    pub fn start_thread(&self, path: &str, line: u32, body: &str) -> Res<Written> {
+        let lines = self.file_lines(path)?;
+        let anchor = build_anchor(&lines, path, Side::New, line, String::new());
+        self.start(anchor, Subject::Line, body)
     }
 
     /// Send an agent a message asking it to respond to `thread_id`, whose latest comment is
@@ -410,96 +433,30 @@ impl WorkspaceThreads {
         Ok(())
     }
 
-    /// Add a new file-scoped thread on `path`, and return its id.
-    pub fn add_file_comment(&self, path: &str, body: &str) -> Res<String> {
-        let anchor = Anchor {
-            path: path.to_owned(),
-            side: Side::New,
-            line: 0,
-            start_line: None,
-            commit: String::new(),
-            text: vec![],
-            before: vec![],
-            after: vec![],
-            commit_anchor: None,
-        };
-        let thread = StoredThread {
-            id: new_id(),
-            anchor,
-            subject: Subject::File,
-            resolved: false,
-            github: None,
-            comments: vec![self.new_comment(body, false)],
-        };
-        let id = thread.id.clone();
-        self.update_file(|file| file.threads.push(thread))?;
-        Ok(id)
+    /// Start a thread on the file at `path`.
+    pub fn add_file_comment(&self, path: &str, body: &str) -> Res<Written> {
+        self.start(Self::anchor_on(path, None), Subject::File, body)
     }
 
-    /// Add a new whole-workspace thread (not tied to a file), and return its id.
-    pub fn add_review_comment(&self, body: &str) -> Res<String> {
-        let anchor = Anchor {
-            path: String::new(),
-            side: Side::New,
-            line: 0,
-            start_line: None,
-            commit: String::new(),
-            text: vec![],
-            before: vec![],
-            after: vec![],
-            commit_anchor: None,
-        };
-        let thread = StoredThread {
-            id: new_id(),
-            anchor,
-            subject: Subject::Review,
-            resolved: false,
-            github: None,
-            comments: vec![self.new_comment(body, false)],
-        };
-        let id = thread.id.clone();
-        self.update_file(|file| file.threads.push(thread))?;
-        Ok(id)
+    /// Start a thread on the whole workspace (not tied to a file).
+    pub fn add_review_comment(&self, body: &str) -> Res<Written> {
+        self.start(Self::anchor_on("", None), Subject::Review, body)
     }
 
-    /// Add a new commit-level thread anchored to `oid` (with its `patch_id` and `subject` for
-    /// re-anchoring across history rewrites), and return its id.
+    /// Start a thread on the commit `oid` (with its `patch_id` and `subject` for re-anchoring
+    /// across history rewrites).
     pub fn add_commit_comment(
         &self,
         oid: &str,
         patch_id: &str,
         subject: &str,
         body: &str,
-    ) -> Res<String> {
-        let anchor = Anchor {
-            path: oid.to_owned(),
-            side: Side::New,
-            line: 0,
-            start_line: None,
-            commit: oid.to_owned(),
-            text: vec![],
-            before: vec![],
-            after: vec![],
-            commit_anchor: Some(CommitAnchor {
-                oid: oid.to_owned(),
-                patch_id: patch_id.to_owned(),
-                subject: subject.to_owned(),
-            }),
-        };
-        let thread = StoredThread {
-            id: new_id(),
-            anchor,
-            subject: Subject::Commit,
-            resolved: false,
-            github: None,
-            comments: vec![self.new_comment(body, false)],
-        };
-        let id = thread.id.clone();
-        self.update_file(|file| file.threads.push(thread))?;
-        Ok(id)
+    ) -> Res<Written> {
+        let commit = commit_anchor(oid, patch_id, subject);
+        self.start(Self::anchor_on(oid, Some(commit)), Subject::Commit, body)
     }
 
-    /// Add a new commit-scoped diff-line thread on `(path, side, line)` of commit `oid`.
+    /// Start a thread on `(path, side, line)` of the diff of commit `oid`.
     #[allow(clippy::too_many_arguments)]
     pub fn add_commit_line_comment(
         &self,
@@ -508,30 +465,16 @@ impl WorkspaceThreads {
         patch_id: &str,
         subject: &str,
         path: &str,
-        side: Side,
-        line: u32,
+        (side, line): (Side, u32),
         body: &str,
-    ) -> Res<String> {
+    ) -> Res<Written> {
         let lines = commit_file_lines(repo, oid, side, path);
         let mut anchor = build_anchor(&lines, path, side, line, oid.to_owned());
-        anchor.commit_anchor = Some(CommitAnchor {
-            oid: oid.to_owned(),
-            patch_id: patch_id.to_owned(),
-            subject: subject.to_owned(),
-        });
-        let thread = StoredThread {
-            id: new_id(),
-            anchor,
-            subject: Subject::Line,
-            resolved: false,
-            github: None,
-            comments: vec![self.new_comment(body, false)],
-        };
-        self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+        anchor.commit_anchor = Some(commit_anchor(oid, patch_id, subject));
+        self.start(anchor, Subject::Line, body)
     }
 
-    /// Add a new commit-scoped file-level thread on `path` in commit `oid`.
+    /// Start a thread on the file at `path` in commit `oid`.
     pub fn add_commit_file_comment(
         &self,
         oid: &str,
@@ -539,32 +482,9 @@ impl WorkspaceThreads {
         subject: &str,
         path: &str,
         body: &str,
-    ) -> Res<String> {
-        let anchor = Anchor {
-            path: path.to_owned(),
-            side: Side::New,
-            line: 0,
-            start_line: None,
-            commit: oid.to_owned(),
-            text: vec![],
-            before: vec![],
-            after: vec![],
-            commit_anchor: Some(CommitAnchor {
-                oid: oid.to_owned(),
-                patch_id: patch_id.to_owned(),
-                subject: subject.to_owned(),
-            }),
-        };
-        let thread = StoredThread {
-            id: new_id(),
-            anchor,
-            subject: Subject::File,
-            resolved: false,
-            github: None,
-            comments: vec![self.new_comment(body, false)],
-        };
-        self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+    ) -> Res<Written> {
+        let commit = commit_anchor(oid, patch_id, subject);
+        self.start(Self::anchor_on(path, Some(commit)), Subject::File, body)
     }
 
     /// Delete an entire thread (including any replies), used to dismiss unattached commit threads.
@@ -805,29 +725,27 @@ impl WorkspaceThreads {
         })
     }
 
-    /// Add a reply to `thread_id`, returning the new comment's id.
-    pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<String> {
+    /// Add a reply to `thread_id`. An agent's reply replaces its unfinished comment in the
+    /// thread, if it has one, taking its id.
+    pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<Written> {
         let comment = self.new_comment(body, false);
-        let mut final_id = comment.id.clone();
-        let mut found = false;
+        let mut placed = None;
         self.update_file(|file| {
             if let Some(thread) = file.threads.iter_mut().find(|t| t.id == thread_id) {
-                found = true;
                 replace_unfinished(thread, comment);
-                if let Some(last) = thread.comments.last() {
-                    final_id = last.id.clone();
-                }
+                placed = thread.comments.last().map(|c| c.id.clone());
                 if let Some(agent) = &self.agent {
                     super::store::finish_answered(&mut file.messages, thread_id, agent);
                 }
             }
         })?;
-        if !found {
-            return Err(Error::Threads(format!(
-                "Couldn't reply: no thread {thread_id}"
-            )));
-        }
-        Ok(final_id)
+        let comment = placed
+            .ok_or_else(|| Error::Threads(format!("Couldn't reply: no thread {thread_id}")))?;
+        Ok(Written {
+            status: ADDED_LOCAL.to_owned(),
+            thread: thread_id.to_owned(),
+            comment,
+        })
     }
 
     /// Record an agent's unfinished progress comment on `thread_id`.
@@ -1444,8 +1362,9 @@ pub(crate) struct ShownComment {
     pub unfinished: bool,
 }
 
-impl ThreadsBackend for WorkspaceThreads {
-    fn threads(&self) -> Res<Vec<Thread>> {
+impl WorkspaceThreads {
+    /// The threads, placed in the files as they are now.
+    pub fn threads(&self) -> Res<Vec<Thread>> {
         let file = self.read_file()?;
         let mut files: HashMap<String, Vec<String>> = HashMap::new();
         let mut threads = Vec::with_capacity(file.threads.len());
@@ -1522,91 +1441,23 @@ impl ThreadsBackend for WorkspaceThreads {
         Ok(threads)
     }
 
-    fn reply(&self, thread_id: &str, body: &str) -> Res<&'static str> {
-        self.add_reply(thread_id, body)?;
-        Ok(ADDED_LOCAL)
-    }
-
-    fn comment(&self, path: &str, (side, line): (Side, u32), body: &str) -> Res<String> {
-        if side == Side::Old {
-            return Err(Error::Threads(
-                "Can't comment on a deleted line here: comment on an added or context line, or on the file header"
-                    .to_owned(),
-            ));
-        }
-        self.add_comment(path, line, body)
-    }
-
-    fn comment_file(&self, path: &str, body: &str) -> Res<String> {
-        self.add_file_comment(path, body)?;
-        Ok(ADDED_LOCAL.to_owned())
-    }
-
-    fn comment_review(&self, body: &str) -> Res<String> {
-        self.add_review_comment(body)?;
-        Ok(ADDED_LOCAL.to_owned())
-    }
-
-    fn comment_commit(&self, oid: &str, patch_id: &str, subject: &str, body: &str) -> Res<String> {
-        self.add_commit_comment(oid, patch_id, subject, body)?;
-        Ok(ADDED_LOCAL.to_owned())
-    }
-
-    fn comment_commit_line(
-        &self,
-        repo: &git2::Repository,
-        oid: &str,
-        patch_id: &str,
-        subject: &str,
-        path: &str,
-        line: (Side, u32),
-        body: &str,
-    ) -> Res<String> {
-        self.add_commit_line_comment(repo, oid, patch_id, subject, path, line.0, line.1, body)
-    }
-
-    fn comment_commit_file(
-        &self,
-        oid: &str,
-        patch_id: &str,
-        subject: &str,
-        path: &str,
-        body: &str,
-    ) -> Res<String> {
-        self.add_commit_file_comment(oid, patch_id, subject, path, body)
-    }
-
-    fn edit_comment(
-        &self,
-        _thread_id: &str,
-        comment_id: &str,
-        body: &str,
-        _consent: Consent,
-    ) -> Res<&'static str> {
-        self.edit(comment_id, body)?;
-        Ok("Comment updated")
-    }
-
-    fn delete_comment(
-        &self,
-        _thread_id: &str,
-        comment_id: &str,
-        _consent: Consent,
-    ) -> Res<&'static str> {
-        self.delete(comment_id)?;
-        Ok("Comment deleted")
-    }
-
-    fn working(&self) -> Res<Vec<Working>> {
+    /// The messages agents are working on.
+    pub fn working(&self) -> Res<Vec<Working>> {
         Ok(working_messages(&self.read_file()?.messages))
     }
 
-    fn answers(&self) -> Res<Vec<super::Answered>> {
+    /// Agents' answers to messages about the whole workspace.
+    pub fn answers(&self) -> Res<Vec<super::Answered>> {
         Ok(super::store::answered_messages(&self.read_file()?.messages))
     }
+}
 
-    fn as_workspace(&self) -> Option<&WorkspaceThreads> {
-        Some(self)
+/// What a thread on a commit records of it, to follow it across history rewrites.
+fn commit_anchor(oid: &str, patch_id: &str, subject: &str) -> CommitAnchor {
+    CommitAnchor {
+        oid: oid.to_owned(),
+        patch_id: patch_id.to_owned(),
+        subject: subject.to_owned(),
     }
 }
 

@@ -5021,7 +5021,7 @@ fn send_message_command_sets_env_for_workspace_file_and_commit_threads() {
         )
     );
 
-    ws.add_comment("file-one", 1, "check this line").unwrap();
+    ws.start_thread("file-one", 1, "check this line").unwrap();
     let store = super::storage::workspace_store(&ctx.dir);
     let file_thread = store["threads"][1]["id"].as_str().unwrap().to_owned();
 

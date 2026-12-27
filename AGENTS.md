@@ -75,7 +75,7 @@ The owner's config, `~/src/devenv/dotfiles/delta/delta-recommended.gitconfig` (w
 
 ### The model
 
-- **Threads** ([`src/threads/`](src/threads)) are the base abstraction: line, file (`Subject::File`), whole-review/workspace (`Subject::Review`) and commit (`Subject::Commit`) threads, stored in SQLite. Line threads follow their lines by the text and context their anchor records (`CONTEXT = 3`); editing the anchored line keeps the thread with an "anchor changed" note; deleting it marks the thread outdated. `OpenThreads` holds the UI state shared by workspace views and reviews, with `pr: Option<PrState>`.
+- **Threads** ([`src/threads/`](src/threads)) are the base abstraction: line, file (`Subject::File`), whole-review/workspace (`Subject::Review`) and commit (`Subject::Commit`) threads, stored in SQLite. Line threads follow their lines by the text and context their anchor records (`CONTEXT = 3`); editing the anchored line keeps the thread with an "anchor changed" note; deleting it marks the thread outdated. `OpenThreads` holds a screen's threads and the UI state for them; whose they are is `ThreadsOf`: the workspace's (`WorkspaceThreads`) or a review's (`PrState`, holding its `LocalBackend`). Writing a comment returns `Written`: what to tell the user, and the thread's and comment's ids.
 - **Workspace threads** ([`src/threads/workspace.rs`](src/threads/workspace.rs)) are per project root (git worktree root, or `--root <dir>` / the file's directory outside git), local-only, read against the working tree. A worktree's are keyed by git's worktree id, so they survive `git worktree move`, and are not shared with other worktrees. They back the file view, uncommitted diffs and the status screen. Commit threads are workspace threads.
 - **Review**: a branch and its base, shared by all the repository's worktrees ([`src/pr/local.rs`](src/pr/local.rs)). The UI says **Review** for the local concept and **PR** only for GitHub. Base: `--base`, else the GitHub PR's base, else the default branch of the repository `gh` targets. The `github_*` tables cache what GitHub last said, so a review opened before draws without asking GitHub; any migration may empty them. Agents use the CLI, never the database.
 - **Storage** ([`src/threads/db.rs`](src/threads/db.rs)): `<git common dir>/delta/delta.sqlite3` for a repository; `$XDG_DATA_HOME/delta/delta.sqlite3` (`DELTA_THREADS_DIR` overrides the directory) outside git.
@@ -112,7 +112,7 @@ The owner's config, `~/src/devenv/dotfiles/delta/delta-recommended.gitconfig` (w
 ### Code map
 
 - [`src/threads/store.rs`](src/threads/store.rs): anchoring, quoting, markdown export, import, `@` routing.
-- [`src/pr/mod.rs`](src/pr/mod.rs): `PrBackend`, `PrState`, the `threads`/`review` CLI. [`src/pr/github.rs`](src/pr/github.rs): `GitHub` trait, `Gh` (gh + GraphQL).
+- [`src/pr/mod.rs`](src/pr/mod.rs): `PrState`, the `threads`/`review` CLI. [`src/pr/github.rs`](src/pr/github.rs): `GitHub` trait, `Gh` (gh + GraphQL).
 - [`src/screen/threads.rs`](src/screen/threads.rs): drawing threads, comment box, pulse, walkthroughs; the `comment-*` options.
 - Tests: `local_pr.rs`, `pr.rs`, `file_view.rs`, `walkthrough.rs`, `lifecycle.rs`, `busy.rs`, `github_in_background.rs` in `src/tests`.
 
