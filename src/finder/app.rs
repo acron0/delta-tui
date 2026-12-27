@@ -504,4 +504,13 @@ mod tests {
         );
         assert_eq!(fill("x {} y { z }", &fields, true).unwrap(), "x {} y { z }");
     }
+
+    #[test]
+    fn a_field_inside_other_braces_is_filled_in() {
+        let fields: HashMap<String, String> = [("id".to_owned(), "1".to_owned())].into();
+        assert_eq!(
+            fill("awk '{ print {id} }'", &fields, true).unwrap(),
+            "awk '{ print 1 }'"
+        );
+    }
 }
