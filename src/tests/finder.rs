@@ -1318,6 +1318,24 @@ fn a_command_that_fails_shows_its_error_in_the_list_and_the_finder_stays_usable(
     ctx.wait_for_finder(&mut app, |finder| finder.items() == ["a.txt"]);
 }
 
+/// A command that fails shows what it said as it said it: the command is on the line above.
+#[test]
+fn a_command_that_fails_shows_what_it_said_as_it_said_it() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(&mut ctx, "echo oops >&2; exit 3");
+
+    ctx.update(&mut app, keys("."));
+    let finder = ctx.wait_for_finder(&mut app, |finder| {
+        finder.list.iter().any(|row| row.contains("oops"))
+    });
+    let row = finder.list.iter().find(|row| row.contains("oops")).unwrap();
+    assert_eq!(
+        row.trim_start_matches(['▌', ' ']).trim_end(),
+        "oops",
+        "{finder:#?}"
+    );
+}
+
 /// A path or command wider than the terminal is cut, so that each of the finder's rows stays one
 /// row.
 #[test]
