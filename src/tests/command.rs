@@ -462,3 +462,37 @@ fn a_command_key_on_a_comment_runs_on_its_line() {
         ctx.redact_buffer()
     );
 }
+
+/// `{commit}` on a file of a commit's diff is that commit, as on its hunks.
+#[test]
+fn a_command_key_on_a_file_of_a_commit_runs_on_that_commit() {
+    let ctx = setup_clone!();
+    commit(&ctx.dir, "a", "a\n");
+    let mut ctx = with_command(ctx, "record", "echo {commit} > recorded", 't');
+    let args = crate::cli::Args {
+        command: Some(crate::cli::Commands::Show {
+            reference: "HEAD".into(),
+        }),
+        ..Default::default()
+    };
+    let mut app = ctx.init_app_with_args(ctx.dir.clone(), args);
+    ctx.update(&mut app, keys("k"));
+    assert!(
+        matches!(
+            app.screen().get_selected_item().data,
+            crate::item_data::ItemData::Delta { .. }
+        ),
+        "{}",
+        ctx.redact_buffer()
+    );
+
+    ctx.update(&mut app, keys("t"));
+
+    let head = run(&ctx.dir, &["git", "rev-parse", "HEAD"]);
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("recorded")).unwrap_or_default(),
+        head,
+        "{}",
+        ctx.redact_buffer()
+    );
+}
