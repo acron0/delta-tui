@@ -414,7 +414,7 @@ fn a_key_that_alt_edits_opens_the_alt_editor_at_the_line() {
 
 /// Whether `rg` is installed. Without it, a test that needs it checks nothing, unless
 /// `GITU_REQUIRE_RG` is set, as it is in CI.
-fn has_rg() -> bool {
+pub(super) fn has_rg() -> bool {
     let found = std::process::Command::new("rg")
         .arg("--version")
         .output()
@@ -1192,4 +1192,52 @@ fn the_filter_matches_a_rows_path() {
     ctx.update(&mut app, keys("<ctrl+u>zz-b"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(rows(finder.items()), ["zz-b.txt:1:zzneedle again"]);
+}
+
+/// enter typed with a query, before the search for it has run, opens a row of its results, not
+/// of the search before.
+#[test]
+fn enter_typed_with_a_query_opens_a_row_of_its_results() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    ctx.update(&mut app, keys(","));
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() > 2);
+
+    ctx.update(&mut app, keys("zzneedle<enter>"));
+
+    assert!(
+        cursor_row(&ctx).contains("zzneedle"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// ctrl+r replaces matches only in the files of the rows the filter leaves.
+#[test]
+fn ctrl_r_replaces_only_in_the_files_the_filter_leaves() {
+    if !has_rg() {
+        return;
+    }
+    let mut ctx = setup_clone!();
+    foos(&ctx);
+    let mut app = init_with_source(&mut ctx, "rg {query} -g '*.txt'");
+    search(&mut ctx, &mut app, "foo", 2);
+    ctx.update(&mut app, keys("<tab>sub/"));
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+
+    ctx.update(&mut app, keys("<ctrl+r>bar<enter>"));
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("sub").join("b.txt")).unwrap(),
+        "x bar",
+        "{}",
+        ctx.redact_buffer()
+    );
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("a.txt")).unwrap(),
+        "é foo ü foo\r\n"
+    );
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Replaced 1 match in 1 file"), "{screen}");
 }

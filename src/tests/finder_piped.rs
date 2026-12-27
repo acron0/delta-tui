@@ -198,3 +198,38 @@ fn grep_rows_of_any_command_are_drawn_by_delta() {
 
     ctx.wait_for_state(&mut app, |_, app| drawn(app));
 }
+
+/// ctrl+r over an rg command given in a subdirectory replaces the matches it lists there, and
+/// none elsewhere in the repository.
+#[test]
+fn ctrl_r_over_a_command_given_in_a_subdirectory_replaces_only_there() {
+    if !super::finder_search::has_rg() {
+        return;
+    }
+    let mut ctx = setup_clone!();
+    fs::create_dir_all(ctx.dir.join("sub")).unwrap();
+    fs::write(ctx.dir.join("top.txt"), "zzfoo\n").unwrap();
+    fs::write(ctx.dir.join("sub").join("in.txt"), "zzfoo\n").unwrap();
+    let mut args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        ["gitu", "--", "rg", "zzfoo"],
+    )
+    .unwrap();
+    args.dir = Some(ctx.dir.join("sub"));
+    let dir = ctx.dir.clone();
+    let mut app = ctx.init_app_with_args(dir, args);
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+
+    ctx.update(&mut app, keys("<ctrl+r>bar<enter>"));
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("sub").join("in.txt")).unwrap(),
+        "bar\n",
+        "{}",
+        ctx.redact_buffer()
+    );
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("top.txt")).unwrap(),
+        "zzfoo\n"
+    );
+}

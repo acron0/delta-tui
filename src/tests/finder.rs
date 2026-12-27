@@ -1624,3 +1624,21 @@ fn finder_exact_matches_each_term_as_it_is_written() {
         );
     }
 }
+
+/// A letter the user binds to going back, as `h` in vim, is typed in a finder, as every letter
+/// is: only left goes back, and in a finder it moves the text cursor.
+#[test]
+fn a_letter_bound_to_going_back_is_typed_in_a_finder() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    ctx.config().bindings =
+        crate::config::configured("", "[delta]\n\tbind = root.fold-or-back h\n").bindings;
+    let mut app = init_with_file_command(&mut ctx, "ls zz-*");
+    type_and_wait(&mut ctx, &mut app, ".", 2);
+
+    ctx.update(&mut app, keys("h"));
+
+    assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
+    let state = super::helpers::finder::FinderState::of(&app).unwrap();
+    assert_eq!(state.filter, "h");
+}

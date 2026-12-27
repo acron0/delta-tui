@@ -812,6 +812,45 @@ mod tests {
         assert_eq!(list.total_count(), 1);
     }
 
+    /// A command whose rows delta draws from its output fails as the command does, under any
+    /// POSIX `sh`, such as dash, which has no `pipefail`, and prints what delta drew.
+    #[test]
+    fn a_command_whose_output_delta_draws_fails_as_the_command_does() {
+        let grep = Grep {
+            // Ignoring the arguments delta is given.
+            command: "sh -c 'sed s/^/drawn:/' delta".to_owned(),
+            env: vec![],
+        };
+        let script = grep.drawing("printf 'a\\nb\\n'; exit 3");
+        let output = Command::new("sh").arg("-c").arg(&script).output().unwrap();
+        assert_eq!(output.status.code(), Some(3), "{script}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "drawn:a\ndrawn:b\n"
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    }
+
+    /// What the filter matched is marked on a row only where the row shows it: an item whose
+    /// `match` is not the start of what it shows has nothing marked.
+    #[test]
+    fn a_match_is_marked_only_where_the_row_shows_it() {
+        let runs = Runs {
+            root: std::env::temp_dir(),
+            dir: String::new(),
+            reading: Reading::Json,
+        };
+        let mut list = List::of_text(
+            "{\"display\": \"ab  cd\", \"match\": \"ab cd\"}\n{\"display\": \"ab cd\"}",
+            runs,
+        );
+        list.set_filter("cd");
+        list.tick();
+        let marked: Vec<Vec<usize>> = (0..2).map(|n| list.match_indices(n)).collect();
+        assert!(marked.contains(&vec![]), "{marked:?}");
+        assert!(marked.contains(&vec![3, 4]), "{marked:?}");
+    }
+
     #[test]
     fn exact_makes_each_plain_term_exact_and_quoted_terms_fuzzy() {
         for (filter, written) in [
