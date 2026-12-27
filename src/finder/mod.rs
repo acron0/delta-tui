@@ -1406,14 +1406,20 @@ fn wait_listed(app: &mut App, term: &mut Term) -> bool {
     );
     let deadline = Instant::now() + LISTED_WITHIN;
     let finder = finder_mut(app).unwrap();
-    while !finder.list.is_settled() {
+    // A run waiting for keys to stop or for its debounce is what the action is meant for.
+    if finder.run_due.take().is_some() {
+        finder.list.run(filled_in(&finder.command, &finder.query));
+    }
+    loop {
+        finder.list.tick();
+        if finder.list.is_settled() {
+            break;
+        }
         if Instant::now() > deadline {
             busy.finish();
             app.display_error("The list is still being made: try again when it is".to_owned());
             return false;
         }
-        finder.run_if_due();
-        finder.list.tick();
         std::thread::sleep(Duration::from_millis(5));
     }
     busy.finish();
