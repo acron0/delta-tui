@@ -232,12 +232,15 @@ pub(crate) fn build_anchor(
 ) -> Anchor {
     let i = line.saturating_sub(1) as usize;
     let text = lines.get(i).cloned().into_iter().collect();
-    let before = lines[i.saturating_sub(CONTEXT)..i.min(lines.len())].to_vec();
-    let after = if i + 1 < lines.len() {
-        lines[i + 1..(i + 1 + CONTEXT).min(lines.len())].to_vec()
-    } else {
-        vec![]
-    };
+    let end = i.min(lines.len());
+    let before = lines[i.saturating_sub(CONTEXT).min(end)..end].to_vec();
+    let after = lines
+        .get(i + 1..)
+        .unwrap_or_default()
+        .iter()
+        .take(CONTEXT)
+        .cloned()
+        .collect();
     Anchor {
         path: path.to_owned(),
         side,

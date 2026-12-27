@@ -730,24 +730,17 @@ impl LocalBackend {
     /// branched from its base), as the screen shows them; one whose line has gone goes on its
     /// file. Returns how many went on their files.
     pub fn move_drafts(&self, ids: &[String]) -> Res<usize> {
-        let head = self.head_commit()?;
-        let merge_base = self.merge_base()?;
+        let version = self.version()?;
         let mut moved: HashMap<String, Option<Anchor>> = HashMap::new();
         for thread in self.threads()? {
             if !ids.contains(&thread.id) {
                 continue;
             }
             let anchor = match thread.exact_line() {
-                Some((side, line)) => {
-                    let commit = match side {
-                        Side::New => head,
-                        Side::Old => merge_base,
-                    };
-                    Some(Anchor {
-                        start_line: thread.start_line,
-                        ..self.anchor_at(commit, &thread.path, (side, line))?
-                    })
-                }
+                Some(line) => Some(Anchor {
+                    start_line: thread.start_line,
+                    ..self.anchor_at(&version, &thread.path, line)?
+                }),
                 None => None,
             };
             moved.insert(thread.id, anchor);
@@ -862,19 +855,41 @@ impl LocalBackend {
             .collect())
     }
 
+    /// The commit whose lines `side` of `version`'s diff of the file at `path` are numbered
+    /// against, and those lines: the head's, or the merge base's, of the file under the name it
+    /// has there if the PR renamed it.
+    fn side_lines(&self, version: &Version, side: Side, path: &str) -> Res<(Oid, Vec<String>)> {
+        match side {
+            Side::New => Ok((version.head, self.file_lines(version.head, path)?)),
+            Side::Old => {
+                let error = |e: git2::Error| {
+                    Error::LocalPr(format!("Couldn't find what {path} was called: {e}"))
+                };
+                let tree = |oid| {
+                    self.repo
+                        .find_commit(oid)
+                        .and_then(|commit| commit.tree())
+                        .map_err(error)
+                };
+                let (old, new) = (tree(version.merge_base)?, tree(version.head)?);
+                let old_path = crate::git::old_path(&self.repo, &old, &new, path).map_err(error)?;
+                Ok((
+                    version.merge_base,
+                    self.file_lines(version.merge_base, &old_path)?,
+                ))
+            }
+        }
+    }
+
     /// Where a comment on `line` of the file at `path` is, with the line and the lines around
     /// it, as they are now.
     fn anchor(&self, path: &str, line: (Side, u32)) -> Res<Anchor> {
-        let commit = match line.0 {
-            Side::New => self.branch_commit(&self.head)?,
-            Side::Old => self.merge_base()?,
-        };
-        self.anchor_at(commit, path, line)
+        self.anchor_at(&self.version()?, path, line)
     }
 
-    /// Where a comment on `line` of the file at `path` is, numbered as in `commit`.
-    fn anchor_at(&self, commit: Oid, path: &str, (side, line): (Side, u32)) -> Res<Anchor> {
-        let lines = self.file_lines(commit, path)?;
+    /// Where a comment on `line` of the file at `path` is in `version`'s diff.
+    fn anchor_at(&self, version: &Version, path: &str, (side, line): (Side, u32)) -> Res<Anchor> {
+        let (commit, lines) = self.side_lines(version, side, path)?;
         Ok(build_anchor(&lines, path, side, line, commit.to_string()))
     }
 
@@ -1153,15 +1168,14 @@ impl LocalBackend {
             review_of(review)
                 .is_some_and(|r| matches!(r.state, ReviewState::Submitted | ReviewState::Dismissed))
         };
-        let Version { head, merge_base } = *version;
         let pr_body_lines = pr_body_lines(&file);
         let mut files: HashMap<(Oid, String), Vec<String>> = HashMap::new();
         let mut threads = vec![];
         for thread in &file.threads {
             let anchor = &thread.anchor;
             let commit = match anchor.side {
-                Side::New => head,
-                Side::Old => merge_base,
+                Side::New => version.head,
+                Side::Old => version.merge_base,
             };
             let (line, anchor_changed) = if thread.subject == Subject::PrBody {
                 if anchor.line == 0 || anchor.text.is_empty() {
@@ -1185,7 +1199,8 @@ impl LocalBackend {
             } else {
                 let key = (commit, anchor.path.clone());
                 if !files.contains_key(&key) {
-                    files.insert(key.clone(), self.file_lines(commit, &anchor.path)?);
+                    let (_, lines) = self.side_lines(version, anchor.side, &anchor.path)?;
+                    files.insert(key.clone(), lines);
                 }
                 match locate(anchor, &files[&key]) {
                     Some(located) => (Some(located.line), !located.exact),
@@ -1433,22 +1448,21 @@ impl LocalBackend {
                     after: vec![],
                     commit_anchor: None,
                 },
-                Some((Side::New, n)) => {
+                Some(line) => {
                     let head = commit(&pr.head_oid, &self.head, "head")?;
+                    let merge_base = match line.0 {
+                        // The new side's lines are read from the head alone.
+                        Side::New => head,
+                        Side::Old => {
+                            let base = commit(&pr.base_oid, &pr.base_ref, "base")?;
+                            self.repo.merge_base(base, head).map_err(|e| {
+                                Error::Gh(format!("Couldn't find where the PR branched: {e}"))
+                            })?
+                        }
+                    };
                     Anchor {
                         start_line: thread.start_line,
-                        ..self.anchor_at(head, &thread.path, (Side::New, n))?
-                    }
-                }
-                Some((Side::Old, n)) => {
-                    let head = commit(&pr.head_oid, &self.head, "head")?;
-                    let base = commit(&pr.base_oid, &pr.base_ref, "base")?;
-                    let merge_base = self.repo.merge_base(base, head).map_err(|e| {
-                        Error::Gh(format!("Couldn't find where the PR branched: {e}"))
-                    })?;
-                    Anchor {
-                        start_line: thread.start_line,
-                        ..self.anchor_at(merge_base, &thread.path, (Side::Old, n))?
+                        ..self.anchor_at(&Version { head, merge_base }, &thread.path, line)?
                     }
                 }
                 // Outdated on GitHub: it has no line to find.
@@ -2123,11 +2137,7 @@ impl LocalBackend {
                 after: anchor.after.clone(),
             });
         };
-        let commit = match side {
-            Side::New => version.head,
-            Side::Old => version.merge_base,
-        };
-        let lines = self.file_lines(commit, &thread.path)?;
+        let (commit, lines) = self.side_lines(version, side, &thread.path)?;
         let (start, end) = (thread.start_line.unwrap_or(line) as usize, line as usize);
         if start == 0 || start > end || end > lines.len() {
             return Err(Error::LocalPr(format!(

@@ -1097,7 +1097,8 @@ pub(crate) fn commit_metadata(repo: &Repository, rev: &str) -> Res<(String, Stri
     Ok((oid, patch_id, subject))
 }
 
-/// Lines of `path` in `oid`'s tree (`Side::New`) or its first parent's tree (`Side::Old`).
+/// Lines of `path` in `oid`'s tree (`Side::New`), or in its first parent's tree under the name
+/// the file had there (`Side::Old`).
 fn commit_file_lines(repo: &Repository, oid: &str, side: Side, path: &str) -> Vec<String> {
     let Ok(oid) = crate::git::oid(oid) else {
         return vec![];
@@ -1105,14 +1106,22 @@ fn commit_file_lines(repo: &Repository, oid: &str, side: Side, path: &str) -> Ve
     let Ok(commit) = repo.find_commit(oid) else {
         return vec![];
     };
-    let tree = match side {
-        Side::New => commit.tree().ok(),
-        Side::Old => commit.parent(0).ok().and_then(|p| p.tree().ok()),
-    };
-    let Some(tree) = tree else {
+    let Ok(new) = commit.tree() else {
         return vec![];
     };
-    let Ok(entry) = tree.get_path(Path::new(path)) else {
+    let (tree, path) = match side {
+        Side::New => (new, path.to_owned()),
+        Side::Old => {
+            let Ok(old) = commit.parent(0).and_then(|parent| parent.tree()) else {
+                return vec![];
+            };
+            let Ok(old_path) = crate::git::old_path(repo, &old, &new, path) else {
+                return vec![];
+            };
+            (old, old_path)
+        }
+    };
+    let Ok(entry) = tree.get_path(Path::new(&path)) else {
         return vec![];
     };
     let Ok(blob) = repo.find_blob(entry.id()) else {

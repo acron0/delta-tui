@@ -37,6 +37,30 @@ pub(crate) fn oid(id: &str) -> Result<git2::Oid, git2::Error> {
     git2::Oid::from_str_ext(id, format)
 }
 
+/// The path that the file at `path` in `new` has in `old`: where git's diff of the two, finding
+/// renames as it does by default, says it was renamed from, else `path`.
+pub(crate) fn old_path(
+    repo: &Repository,
+    old: &git2::Tree,
+    new: &git2::Tree,
+    path: &str,
+) -> Result<String, git2::Error> {
+    // git pairs a path that is in both trees with itself.
+    if old.get_path(Path::new(path)).is_ok() {
+        return Ok(path.to_owned());
+    }
+    let mut diff = repo.diff_tree_to_tree(Some(old), Some(new), None)?;
+    diff.find_similar(Some(git2::DiffFindOptions::new().renames(true)))?;
+    Ok(diff
+        .deltas()
+        .find(|delta| {
+            delta.status() == git2::Delta::Renamed
+                && delta.new_file().path() == Some(Path::new(path))
+        })
+        .and_then(|delta| delta.old_file().path())
+        .map_or_else(|| path.to_owned(), |old| old.to_string_lossy().into_owned()))
+}
+
 /// git options that make a diff's paths start `a/` and `b/` whatever the
 /// user's config says (`diff.noprefix`, `diff.mnemonicPrefix`,
 /// `diff.srcPrefix`, `diff.dstPrefix`). The patches gitu builds from a diff
