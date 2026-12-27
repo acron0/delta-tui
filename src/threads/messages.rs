@@ -13,6 +13,7 @@ use crate::{Res, error::Error};
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::atomic::Ordering,
 };
 
 /// A workspace's or a review's threads and messages, as stored.
@@ -254,6 +255,8 @@ impl Messages {
                         thread_id: thread.map(str::to_owned),
                         agent: to.clone(),
                         spawned,
+                        wrote: false,
+                        replied: false,
                     });
                     Some(now)
                 }
@@ -437,7 +440,7 @@ impl Messages {
 
     /// Record `agent`'s progress, written to `send-message-command`'s output, in the thread
     /// `thread_id`, if it is still there, or on the message about the whole target.
-    pub fn record_progress(&self, thread_id: Option<&str>, body: &str, agent: &str) -> Res<()> {
+    fn record_progress(&self, thread_id: Option<&str>, body: &str, agent: &str) -> Res<()> {
         match thread_id {
             Some(thread_id) => {
                 let comment = self.agent_comment(body, agent, None, true);
@@ -452,16 +455,66 @@ impl Messages {
 
     /// Record `agent`'s reply, written to `send-message-command`'s output, in the thread
     /// `thread_id`, if it is still there, and mark the message `message_id` done.
-    pub fn record_reply(
-        &self,
-        thread_id: &str,
-        body: &str,
-        agent: &str,
-        message_id: &str,
-    ) -> Res<()> {
+    fn record_reply(&self, thread_id: &str, body: &str, agent: &str, message_id: &str) -> Res<()> {
         let comment = self.agent_comment(body, agent, None, false);
         self.put_agent_comment(thread_id, comment, Some(message_id))?;
         Ok(())
+    }
+
+    /// Record `event`, from the `send-message-command` of `started`, a message sent from here:
+    /// the agent's progress and reply in the message's thread, or on the message about the whole
+    /// target, and the message done once the command exits. Plain output from a command that
+    /// succeeds without writing a reply is its reply. A command that fails without writing
+    /// anything leaves no message.
+    pub fn record(&self, started: &mut StartedMessage, event: MessageStreamEvent) -> Recorded {
+        let id = started.message_id.as_str();
+        let thread = started.thread_id.as_deref();
+        let default_agent = started.agent.as_deref().unwrap_or("agent");
+        let mut recorded = Recorded::default();
+        let stored = match event {
+            MessageStreamEvent::Progress { body, agent } => {
+                started.wrote = true;
+                self.record_progress(thread, &body, agent.as_deref().unwrap_or(default_agent))
+            }
+            MessageStreamEvent::Reply { body, agent } => match thread {
+                Some(thread) => {
+                    started.wrote = true;
+                    started.replied = true;
+                    let agent = agent.as_deref().unwrap_or(default_agent);
+                    self.record_reply(thread, &body, agent, id)
+                }
+                None => Ok(()),
+            },
+            MessageStreamEvent::Exited {
+                status,
+                stderr,
+                plain_stdout,
+            } => {
+                recorded.exited = true;
+                if started.spawned.cancelled.load(Ordering::SeqCst) {
+                    recorded.cancelled = true;
+                    self.finish(id, thread, true)
+                } else if !status.success() {
+                    recorded
+                        .errors
+                        .push(send_message_command_error(status, &stderr));
+                    if started.wrote {
+                        self.finish(id, thread, false)
+                    } else {
+                        self.discard(id)
+                    }
+                } else if let Some(thread) = thread
+                    && !started.replied
+                    && !plain_stdout.trim().is_empty()
+                {
+                    self.record_reply(thread, plain_stdout.trim(), default_agent, id)
+                } else {
+                    Ok(())
+                }
+            }
+        };
+        recorded.errors.extend(stored.err());
+        recorded
     }
 
     /// A local-only comment saying `body`, by `agent`.
@@ -515,7 +568,7 @@ impl Messages {
 
     /// Mark the message `message_id` done, removing the agent's unfinished comment in the thread
     /// `thread_id` if `remove_unfinished`.
-    pub fn finish(
+    fn finish(
         &self,
         message_id: &str,
         thread_id: Option<&str>,
@@ -537,7 +590,7 @@ impl Messages {
 
     /// Remove the message `message_id`, as when `send-message-command` fails before writing
     /// anything.
-    pub fn discard(&self, message_id: &str) -> Res<()> {
+    fn discard(&self, message_id: &str) -> Res<()> {
         self.update(|stored| stored.messages.retain(|m| m.id != message_id))
     }
 
@@ -907,6 +960,21 @@ pub(crate) struct StartedMessage {
     pub thread_id: Option<String>,
     pub agent: Option<String>,
     pub spawned: SpawnedMessageCommand,
+    /// Whether the command has written progress or a reply.
+    wrote: bool,
+    /// Whether it has written a reply.
+    replied: bool,
+}
+
+/// What [`Messages::record`] made of an event from a running `send-message-command`.
+#[derive(Default)]
+pub(crate) struct Recorded {
+    /// Whether the command has exited.
+    pub exited: bool,
+    /// Whether it exited because it was cancelled.
+    pub cancelled: bool,
+    /// What went wrong: the command failing, or what it wrote not being stored.
+    pub errors: Vec<Error>,
 }
 
 /// Parse one stdout line from `send-message-command` as a JSONL progress/reply event, if it is one.

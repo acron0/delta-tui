@@ -1070,133 +1070,49 @@ fn resolve_prompt_template(template: &str, workdir: &std::path::Path) -> Res<Str
     })
 }
 
-/// An in-flight `send-message-command` process tracked by [`App`].
+/// An in-flight `send-message-command` process tracked by [`App`], with the threads it was sent
+/// from.
 pub(crate) struct RunningMessage {
     pub(crate) threads: Rc<OpenThreads>,
-    pub(crate) message_id: String,
-    pub(crate) thread_id: Option<String>,
-    pub(crate) agent: Option<String>,
-    pub(crate) spawned: crate::threads::messages::SpawnedMessageCommand,
-    saw_output: bool,
-    replied: bool,
+    pub(crate) message: crate::threads::messages::StartedMessage,
 }
 
-/// Drain events from running `send-message-command` processes, updating threads in-band.
-/// When `wait` is true (synchronous tests), blocks until every running command exits and returns
-/// the first command error.
+/// Record what running `send-message-command` processes have written, in their threads, and show
+/// what went wrong. When `wait` is true (synchronous tests), blocks until every running command
+/// exits, and returns the first error.
 pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
-    use crate::threads::messages::{MessageStreamEvent, send_message_command_error};
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc::TryRecvError;
 
-    let mut running = std::mem::take(&mut app.state.running_messages);
+    let running = std::mem::take(&mut app.state.running_messages);
     let mut still_running = Vec::new();
     let mut changed_threads: Vec<Rc<OpenThreads>> = Vec::new();
-    let mut first_error: Option<Error> = None;
+    let mut errors = vec![];
     let mut cancelled_any = false;
 
-    for mut item in running.drain(..) {
+    for mut item in running {
         let mut exited = false;
-        let mut item_changed = false;
-        loop {
+        let mut changed = false;
+        while !exited {
             let next = if wait {
-                item.spawned.events.recv().ok()
+                item.message.spawned.events.recv().ok()
             } else {
-                match item.spawned.events.try_recv() {
-                    Ok(ev) => Some(ev),
+                match item.message.spawned.events.try_recv() {
+                    Ok(event) => Some(event),
                     Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        exited = true;
-                        break;
-                    }
+                    Err(TryRecvError::Disconnected) => None,
                 }
             };
-            let Some(ev) = next else {
+            let Some(event) = next else {
                 exited = true;
                 break;
             };
-            match ev {
-                MessageStreamEvent::Progress { body, agent } => {
-                    let label = agent
-                        .as_deref()
-                        .or(item.agent.as_deref())
-                        .unwrap_or("agent");
-                    let _ = item.threads.of.messages().record_progress(
-                        item.thread_id.as_deref(),
-                        &body,
-                        label,
-                    );
-                    item.saw_output = true;
-                    item_changed = true;
-                }
-                MessageStreamEvent::Reply { body, agent } => {
-                    if let Some(tid) = item.thread_id.as_deref() {
-                        let label = agent
-                            .as_deref()
-                            .or(item.agent.as_deref())
-                            .unwrap_or("agent");
-                        let _ = item.threads.of.messages().record_reply(
-                            tid,
-                            &body,
-                            label,
-                            &item.message_id,
-                        );
-                        item.saw_output = true;
-                        item.replied = true;
-                        item_changed = true;
-                    }
-                }
-                MessageStreamEvent::Exited {
-                    status,
-                    stderr,
-                    plain_stdout,
-                } => {
-                    exited = true;
-                    if item.spawned.cancelled.load(Ordering::SeqCst) {
-                        let _ = item.threads.of.messages().finish(
-                            &item.message_id,
-                            item.thread_id.as_deref(),
-                            true,
-                        );
-                        cancelled_any = true;
-                        item_changed = true;
-                    } else if !status.success() {
-                        if !item.saw_output {
-                            let _ = item.threads.of.messages().discard(&item.message_id);
-                        } else {
-                            let _ = item.threads.of.messages().finish(
-                                &item.message_id,
-                                item.thread_id.as_deref(),
-                                false,
-                            );
-                        }
-                        item_changed = true;
-                        let err = send_message_command_error(status, &stderr);
-                        if wait {
-                            if first_error.is_none() {
-                                first_error = Some(err);
-                            }
-                        } else {
-                            app.display_error(err.to_string());
-                        }
-                    } else if !item.replied
-                        && !plain_stdout.trim().is_empty()
-                        && let Some(tid) = item.thread_id.as_deref()
-                    {
-                        let label = item.agent.as_deref().unwrap_or("agent");
-                        let _ = item.threads.of.messages().record_reply(
-                            tid,
-                            plain_stdout.trim(),
-                            label,
-                            &item.message_id,
-                        );
-                        item_changed = true;
-                    }
-                    break;
-                }
-            }
+            let recorded = item.threads.of.messages().record(&mut item.message, event);
+            changed = true;
+            exited = recorded.exited;
+            cancelled_any |= recorded.cancelled;
+            errors.extend(recorded.errors);
         }
-        if item_changed && !changed_threads.iter().any(|t| Rc::ptr_eq(t, &item.threads)) {
+        if changed && !changed_threads.iter().any(|t| Rc::ptr_eq(t, &item.threads)) {
             changed_threads.push(Rc::clone(&item.threads));
         }
         if !exited {
@@ -1206,16 +1122,23 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
 
     app.state.running_messages = still_running;
     for threads in changed_threads {
-        let _ = threads.reread_threads();
+        if let Err(e) = threads.reread_threads() {
+            errors.push(e);
+        }
         app.redecorate_pr(&threads);
     }
     if cancelled_any {
         app.display_info("Agent cancelled");
     }
-    if let Some(err) = first_error {
-        return Err(err);
+    let mut errors = errors.into_iter();
+    let first = if wait { errors.next() } else { None };
+    for error in errors {
+        app.display_error(error.to_string());
     }
-    Ok(())
+    match first {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// Send `body` to an agent for `threads` (whether workspace files or a local PR).
@@ -1256,14 +1179,9 @@ fn send_message_with_label(
     }
     let running: Vec<RunningMessage> = started
         .into_iter()
-        .map(|s| RunningMessage {
+        .map(|message| RunningMessage {
             threads: Rc::clone(threads),
-            message_id: s.message_id,
-            thread_id: s.thread_id,
-            agent: s.agent,
-            spawned: s.spawned,
-            saw_output: false,
-            replied: false,
+            message,
         })
         .collect();
     app.start_running_messages(running)?;
@@ -1660,7 +1578,7 @@ pub(crate) fn cancel_agent(target: &ItemData) -> Option<Action> {
                 .running_messages
                 .iter()
                 .rev()
-                .find(|r| r.thread_id.as_deref() == Some(tid))
+                .find(|r| r.message.thread_id.as_deref() == Some(tid))
         } else {
             None
         }
@@ -1674,7 +1592,7 @@ pub(crate) fn cancel_agent(target: &ItemData) -> Option<Action> {
             })
         });
         if let Some(running) = target_running {
-            running.spawned.cancel();
+            running.message.spawned.cancel();
             app.display_info("Cancelling agent...");
         }
         Ok(())
