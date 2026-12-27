@@ -6180,6 +6180,45 @@ fn a_github_comment_on_a_removed_line_of_a_renamed_file_is_shown_under_it() {
     assert!(!header.contains("outdated"), "{}", ctx.redact_buffer());
 }
 
+/// GitHub takes a comment on a removed line of a renamed file, so on a PR such a comment goes into
+/// the draft review.
+#[test]
+fn a_comment_on_a_removed_line_of_a_renamed_file_is_a_draft_on_a_pr() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let github = github_at_head(&ctx);
+    let mut app = super::pr::init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("RR/-six<enter>ihello<ctrl+s>"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(!screen.contains("local-only"), "{screen}");
+    let file = review_file(&ctx);
+    let comment = &file["threads"][0]["comments"][0];
+    assert_eq!(comment["body"], "hello", "{file}");
+    assert!(!comment["review"].is_null(), "{file}");
+}
+
+/// Sync posts a comment on a removed line of a renamed file on the old side of the file under its
+/// new name, as GitHub has it.
+#[test]
+fn os_posts_a_comment_on_a_removed_line_of_a_renamed_file_on_its_old_side() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let github = github_at_head(&ctx);
+    let mut app = super::pr::init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("RR/-six<enter>ihello<ctrl+s>"));
+
+    ctx.update(&mut app, keys("Rs"));
+
+    assert_eq!(
+        *github.posted.borrow(),
+        vec![("R1 moved.txt:(Old, 6)".to_owned(), "hello".to_owned())],
+        "{}",
+        super::pr::screen_text(&ctx)
+    );
+}
+
 /// In a commit's diff, a comment on a removed line of a renamed file quotes the line.
 #[test]
 fn a_comment_on_a_removed_line_of_a_renamed_file_in_a_commit_quotes_the_line() {
