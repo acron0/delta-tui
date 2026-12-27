@@ -3115,7 +3115,6 @@ mod tests {
                 data: ItemData::Delta {
                     diff: Rc::clone(diff),
                     file_i: 0,
-                    commit: None,
                 },
                 ..Default::default()
             },
@@ -3286,7 +3285,6 @@ mod tests {
                 data: ItemData::Delta {
                     diff: Rc::clone(&diff),
                     file_i: 0,
-                    commit: None,
                 },
                 ..Default::default()
             },

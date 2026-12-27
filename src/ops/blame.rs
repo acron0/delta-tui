@@ -3,17 +3,13 @@ use std::rc::Rc;
 
 pub(crate) fn blame(target: &ItemData) -> Option<Action> {
     match target {
-        ItemData::Delta {
-            diff,
-            file_i,
-            commit,
-        } => {
+        ItemData::Delta { diff, file_i } => {
             let file_path = diff.file_diffs[*file_i]
                 .header
                 .new_file
                 .fmt(&diff.text)
                 .to_string();
-            open_blame(file_path, commit.clone(), None)
+            open_blame(file_path, diff.commit.clone(), None)
         }
         ItemData::Hunk {
             diff,

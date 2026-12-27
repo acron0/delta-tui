@@ -24,7 +24,6 @@ pub(crate) enum ItemData {
     Delta {
         diff: Rc<Diff>,
         file_i: usize,
-        commit: Option<String>,
     },
     Hunk {
         diff: Rc<Diff>,

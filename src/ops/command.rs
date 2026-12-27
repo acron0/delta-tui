@@ -217,8 +217,9 @@ fn commit_of(target: &ItemData) -> Option<String> {
         ItemData::BlameHeader { commit_hash, .. } | ItemData::BlameCodeLine { commit_hash, .. } => {
             Some(commit_hash.clone())
         }
-        ItemData::Delta { commit, .. } => commit.clone(),
-        ItemData::Hunk { diff, .. } | ItemData::HunkLine { diff, .. } => diff.commit.clone(),
+        ItemData::Delta { diff, .. }
+        | ItemData::Hunk { diff, .. }
+        | ItemData::HunkLine { diff, .. } => diff.commit.clone(),
         _ => None,
     }
 }

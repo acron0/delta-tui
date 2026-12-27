@@ -864,7 +864,6 @@ fn built(
                     !snapshot.done && !folded_to_stat_rows,
                     0,
                     fold,
-                    None,
                 );
                 if let Some(preamble) = preamble(&snapshot.text, &diff.text) {
                     items.extend(items::plain_rows(&render(config, params, &preamble)));

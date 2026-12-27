@@ -500,7 +500,6 @@ fn create_status_section_items(
         !snapshot.done && !folded_to_stat_rows,
         1,
         true,
-        None,
     );
 
     [

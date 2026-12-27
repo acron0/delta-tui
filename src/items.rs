@@ -140,7 +140,6 @@ pub(crate) fn create_diff_items(
     diff: &Rc<Diff>,
     depth: usize,
     default_collapsed: bool,
-    commit: Option<String>,
 ) -> Vec<Item> {
     let (rendered, failed) = match (!config.general.diff_renderer.command.is_empty()
         && !diff.text.is_empty())
@@ -164,7 +163,6 @@ pub(crate) fn create_diff_items(
         false,
         depth,
         default_collapsed,
-        commit,
     );
     failed
         .map(|failed| error_row(config, failed))
@@ -197,7 +195,6 @@ pub(crate) fn drawn_diff_items(
     cut_unreached: bool,
     depth: usize,
     default_collapsed: bool,
-    commit: Option<String>,
 ) -> Vec<Item> {
     let parsed = crate::diff_renderer::parse_ansi_lines(rendered.unwrap_or_default());
     let (markdown_files, markdown_failed) = render_added_markdown_files(config, params, diff);
@@ -207,7 +204,6 @@ pub(crate) fn drawn_diff_items(
         &markdown_files,
         depth,
         default_collapsed,
-        commit,
         config.general.visit_context_lines,
     );
     let mut items = if cut_unreached {
@@ -621,7 +617,6 @@ fn rendered_diff_items(
     lines: &[crate::diff_renderer::ParsedLine],
     depth: usize,
     default_collapsed: bool,
-    commit: Option<String>,
     visit_context_lines: bool,
 ) -> Vec<Item> {
     rendered_diff_items_with_markdown(
@@ -630,7 +625,6 @@ fn rendered_diff_items(
         &HashMap::new(),
         depth,
         default_collapsed,
-        commit,
         visit_context_lines,
     )
 }
@@ -644,7 +638,6 @@ fn rendered_diff_items_with_markdown(
     markdown_files: &HashMap<usize, Vec<crate::diff_renderer::ParsedLine>>,
     depth: usize,
     default_collapsed: bool,
-    commit: Option<String>,
     visit_context_lines: bool,
 ) -> Vec<Item> {
     let index = crate::diff_renderer::DiffIndex::of(diff);
@@ -702,7 +695,6 @@ fn rendered_diff_items_with_markdown(
             data: ItemData::Delta {
                 diff: Rc::clone(diff),
                 file_i,
-                commit: commit.clone(),
             },
             rendered: anchor.map(Rc::new),
             ..Default::default()
@@ -1493,7 +1485,7 @@ pub(crate) fn log_of_patches_items(
         let diff = Rc::new(Diff {
             file_diffs: gitu_diff::Parser::new(&patch).parse_diff().ok()?,
             diff_type: diff_type.clone(),
-            commit: commit.oid.clone(),
+            commit: commit.oid,
             display: None,
             text: patch,
         });
@@ -1504,7 +1496,6 @@ pub(crate) fn log_of_patches_items(
             &markdown_files,
             2,
             default_collapsed,
-            commit.oid,
             config.general.visit_context_lines,
         );
         if let Some(failed) = markdown_failed {
@@ -2014,7 +2005,7 @@ mod tests {
         ))
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(
             file_header_rows(&items),
@@ -2039,7 +2030,7 @@ mod tests {
         ))
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(
             file_header_rows(&items),
@@ -2096,7 +2087,7 @@ mod tests {
         )
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         let rows: Vec<(usize, bool, String)> = items
             .iter()
@@ -2163,14 +2154,7 @@ mod tests {
         };
 
         let alone = rendered_file_hunk_items(&diff, 0, HashMap::new(), rendered, 0, false);
-        let whole = rendered_diff_items(
-            &diff,
-            &parse_ansi_lines(rendered).lines,
-            0,
-            false,
-            None,
-            false,
-        );
+        let whole = rendered_diff_items(&diff, &parse_ansi_lines(rendered).lines, 0, false, false);
 
         assert!(matches!(whole[0].data, ItemData::Delta { .. }));
         assert_eq!(rows(&alone), rows(&whole[1..]));
@@ -2247,7 +2231,7 @@ mod tests {
         let diff = diff_from(DIFF);
         let lines = parse_ansi_lines(&format!("\x1b]1717;1\x1b\\\n{ADDED}")).lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(file_header_rows(&items), [(0, true, true, String::new())]);
     }
@@ -2266,7 +2250,7 @@ mod tests {
         ))
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         let file_rows: Vec<String> = items
             .iter()
@@ -2290,7 +2274,7 @@ mod tests {
         )
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(
             hunk_line_rows(&items),
@@ -2310,7 +2294,7 @@ mod tests {
             .map(String::from)
             .to_vec();
 
-        let items = create_diff_items(&config, &Default::default(), &diff, 0, false, None);
+        let items = create_diff_items(&config, &Default::default(), &diff, 0, false);
 
         assert!(
             !items
@@ -2333,7 +2317,7 @@ mod tests {
             ran.to_string_lossy().into_owned(),
         ];
 
-        let items = create_diff_items(&config, &Default::default(), &diff_from(""), 0, false, None);
+        let items = create_diff_items(&config, &Default::default(), &diff_from(""), 0, false);
 
         assert!(items.is_empty());
         assert!(!ran.exists(), "the renderer ran");
@@ -2347,7 +2331,7 @@ mod tests {
         let row = "\x1b]1717;1;a;2;;f.rs\x1b\\part\n";
         let lines = parse_ansi_lines(&format!("\x1b]1717;1\x1b\\\n{}", row.repeat(3))).lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(
             hunk_line_rows(&items),
@@ -2366,7 +2350,7 @@ mod tests {
         )
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         // The context row is unselectable for its own reason, but sits at the
         // same depth: it is a diff line, not a continuation.

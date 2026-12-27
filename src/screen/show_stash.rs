@@ -55,7 +55,7 @@ pub(crate) fn create(repo: Rc<Repository>, params: RenderParams, stash_ref: Stri
                 // The sections' diffs are all tree to tree, so without the
                 // section a file's id would be the same in each.
                 out.extend(
-                    items::create_diff_items(&config, &params, &diff, 1, false, None)
+                    items::create_diff_items(&config, &params, &diff, 1, false)
                         .into_iter()
                         .map(|item| Item {
                             id: hash((section, item.id)),
