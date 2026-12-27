@@ -515,7 +515,7 @@ fn show_pr_at(
 pub(crate) fn open_file(target: &ItemData) -> Option<Action> {
     let under_cursor = match target {
         ItemData::Untracked(path) => Some((path.to_string_lossy().into_owned(), None)),
-        _ => file_of(target).map(|(diff, file_i)| {
+        _ => target.diff_file().map(|(diff, file_i)| {
             let line = line_of(target).map(|(_, line)| line);
             (pr::file_path(diff, file_i), line)
         }),
@@ -877,7 +877,7 @@ pub(crate) fn toggle_viewed(target: &ItemData) -> Option<Action> {
             FileOf::Thread(thread_id.clone())
         }
         _ => {
-            let (diff, file_i) = file_of(target)?;
+            let (diff, file_i) = target.diff_file()?;
             FileOf::Path(pr::file_path(diff, file_i), file_i)
         }
     };
@@ -1348,7 +1348,9 @@ pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> R
     };
     let selected = app.screen().get_selected_item().data.clone();
     let thread = comment_of(&selected).map(|(thread_id, _)| thread_id);
-    let file_path = file_of(&selected).map(|(diff, file_i)| pr::file_path(diff, file_i));
+    let file_path = selected
+        .diff_file()
+        .map(|(diff, file_i)| pr::file_path(diff, file_i));
     let Some(body) =
         expand_prompt_placeholders(app, term, name, &template, &threads, file_path.as_deref())?
     else {
@@ -1486,7 +1488,7 @@ pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
     if thread.is_none()
         && !matches!(target, ItemData::PrSummary | ItemData::Commit { .. })
         && !on_walkthrough_header
-        && file_of(target).is_none()
+        && target.diff_file().is_none()
     {
         return None;
     }
@@ -1709,7 +1711,7 @@ pub(crate) fn show_on_github(target: &ItemData) -> Option<Action> {
             }
         }));
     }
-    let (diff, file_i) = file_of(target)?;
+    let (diff, file_i) = target.diff_file()?;
     let path = pr::file_path(diff, file_i);
     let line = line_of(target);
     Some(Rc::new(move |app, _term| {
@@ -1729,16 +1731,6 @@ pub(crate) fn show_on_github(target: &ItemData) -> Option<Action> {
             }
         }
     }))
-}
-
-/// The diff and file a file, hunk or line is in.
-fn file_of(target: &ItemData) -> Option<(&Rc<Diff>, usize)> {
-    match target {
-        ItemData::Delta { diff, file_i, .. }
-        | ItemData::Hunk { diff, file_i, .. }
-        | ItemData::HunkLine { diff, file_i, .. } => Some((diff, *file_i)),
-        _ => None,
-    }
 }
 
 /// The line of a hunk or line to open on GitHub: a hunk's first change, or the
@@ -1858,14 +1850,15 @@ pub(crate) fn write_comment(target: &ItemData, with_line_text: bool) -> Option<A
         }),
         ItemData::Commit { oid, .. } => Some(EditorTarget::Commit { oid: oid.clone() }),
         _ => {
-            let (diff, file_i) = file_of(target)?;
+            let (diff, file_i) = target.diff_file()?;
             line_of(target).map(|line| EditorTarget::Line {
                 path: pr::file_path(diff, file_i),
                 line,
             })
         }
     };
-    let staged_path = file_of(target)
+    let staged_path = target
+        .diff_file()
         .filter(|(diff, _)| diff.diff_type == crate::git::diff::DiffType::IndexToTree)
         .map(|(diff, file_i)| pr::file_path(diff, file_i));
     Some(Rc::new(move |app, term| {

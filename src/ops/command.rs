@@ -161,7 +161,7 @@ fn values_or_say_why(
         ("commit", commit_of(target)),
         (
             "file",
-            file_of(target).or_else(|| file_of_comment(app, target)),
+            target.file().or_else(|| file_of_comment(app, target)),
         ),
         (
             "line",
@@ -221,23 +221,6 @@ fn commit_of(target: &ItemData) -> Option<String> {
         ItemData::Hunk { diff, .. } | ItemData::HunkLine { diff, .. } => diff.commit.clone(),
         _ => None,
     }
-}
-
-/// The file a row is of. A deleted file is named as it was.
-fn file_of(target: &ItemData) -> Option<String> {
-    let (diff, file_i) = match target {
-        ItemData::Untracked(path) => return Some(path.to_string_lossy().into_owned()),
-        ItemData::Delta { diff, file_i, .. }
-        | ItemData::Hunk { diff, file_i, .. }
-        | ItemData::HunkLine { diff, file_i, .. } => (diff, *file_i),
-        _ => return None,
-    };
-    let header = &diff.file_diffs[file_i].header;
-    let path = match header.status {
-        crate::gitu_diff::Status::Deleted => &header.old_file,
-        _ => &header.new_file,
-    };
-    Some(path.fmt(&diff.text).into_owned())
 }
 
 /// The file the thread of the comment under the cursor is on.

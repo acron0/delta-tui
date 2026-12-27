@@ -375,7 +375,10 @@ fn files_covered(app: &App, git: &crate::calling_process::GitCommand) -> Res<Vec
 /// not in the patch. The frequent case, and the one worth a keystroke: the noise is in
 /// front of you and it goes away.
 pub(crate) fn hide_file(target: &ItemData) -> Option<Action> {
-    let path = file_of(target)?;
+    let ItemData::Delta { .. } = target else {
+        return None;
+    };
+    let path = target.file()?;
 
     Some(Rc::new(move |app: &mut App, _term: &mut Term| {
         let Some(git) = app.screen().git_command.clone() else {
@@ -406,21 +409,6 @@ fn ask_for(
     )?;
     *git.borrow_mut() = asking_for;
     app.rerender_screens()
-}
-
-/// The file a row is the header of.
-fn file_of(target: &ItemData) -> Option<String> {
-    let ItemData::Delta { diff, file_i, .. } = target else {
-        return None;
-    };
-
-    let header = &diff.file_diffs[*file_i].header;
-    let path = match header.status {
-        crate::gitu_diff::Status::Deleted => &header.old_file,
-        _ => &header.new_file,
-    };
-
-    Some(path.fmt(&diff.text).into_owned())
 }
 
 /// The git flag an answer asks for: `None` for no answer, which is to pass no
