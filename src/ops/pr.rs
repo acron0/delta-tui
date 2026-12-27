@@ -648,8 +648,15 @@ pub(crate) fn open_file_view(
     let disk_path = root.join(&path);
     // The user chose this file from within delta tui: a visit, as `delta tui <file>`, which
     // scripts and agents run, is not.
-    if let Some(command) = &app.state.config.general.visit_command {
-        run_visit_command(command, &disk_path, line, root.clone());
+    if let Some(command) = app.state.config.general.visit_command.clone() {
+        // `{location}` is quoted for the shell where it is filled in, so inside the command's own
+        // quotes a file's name could end them and run what follows.
+        match crate::template::placeholders_outside_quotes(&command, |name| name == "location") {
+            Ok(()) => run_visit_command(&command, &disk_path, line, root.clone()),
+            Err(_) => {
+                app.display_error("visit-command: {location} is inside quotes: put it outside them")
+            }
+        }
     }
     let screen = file_screen(
         app.state.repo.clone(),

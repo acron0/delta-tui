@@ -144,7 +144,8 @@ impl App {
             }))
             .transpose()?;
         if let Some(Preview::Markdown(command) | Preview::Rows(command)) = &preview {
-            fields_outside_quotes(command).map_err(|field| quoted(name, "preview", &field))?;
+            crate::template::placeholders_outside_quotes(command, |_| true)
+                .map_err(|field| quoted(name, "preview", &field))?;
         }
 
         let mut keys = vec![];
@@ -173,7 +174,8 @@ impl App {
                 )
             })?;
             let (Argument::Template(command) | Argument::Command(command)) = &action.argument;
-            fields_outside_quotes(command).map_err(|field| quoted(name, key, &field))?;
+            crate::template::placeholders_outside_quotes(command, |_| true)
+                .map_err(|field| quoted(name, key, &field))?;
             keys.push((combo, action));
         }
         Ok(Self {
@@ -199,82 +201,6 @@ impl App {
 /// What to say when the part `part` of the app `name` has `{field}` inside quotes.
 fn quoted(name: &str, part: &str, field: &str) -> String {
     format!("app {name}: {part} has {{{field}}} inside quotes: put it outside them")
-}
-
-/// `Ok` if every `{name}` in the shell command `command` is outside quotes, where the value
-/// filled in, quoted for the shell, is one word; else the first name that is not. Inside quotes,
-/// backticks or `${…}`, or after a `$`, a value could end its quotes and run what follows. A
-/// `$(…)` is a command of its own, in quotes or not, as a `(…)` is.
-fn fields_outside_quotes(command: &str) -> Result<(), String> {
-    #[derive(PartialEq)]
-    enum In {
-        Single,
-        Double,
-        Backticks,
-        /// `${…}`.
-        Braces,
-        /// `$(…)` or `(…)`.
-        Parens,
-    }
-    let chars: Vec<char> = command.chars().collect();
-    // The name of the placeholder at `at`, and where it ends, if there is one.
-    let placeholder = |at: usize| {
-        let name: String = chars[at + 1..]
-            .iter()
-            .take_while(|c| c.is_alphanumeric() || **c == '_' || **c == '-')
-            .collect();
-        let end = at + 1 + name.chars().count();
-        (chars[at] == '{' && !name.is_empty() && chars.get(end) == Some(&'}'))
-            .then_some((name, end))
-    };
-    let mut stack: Vec<In> = vec![];
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        let next = chars.get(i + 1).copied();
-        if c == '$'
-            && next == Some('{')
-            && let Some((name, _)) = placeholder(i + 1)
-        {
-            return Err(name);
-        }
-        if let Some((name, end)) = placeholder(i) {
-            if !matches!(stack.last(), None | Some(In::Parens)) {
-                return Err(name);
-            }
-            i = end + 1;
-            continue;
-        }
-        match (stack.last(), c) {
-            (Some(In::Single), '\'') => {
-                stack.pop();
-            }
-            (Some(In::Single), _) => {}
-            (Some(In::Backticks), '`') | (Some(In::Double), '"') | (Some(In::Braces), '}') => {
-                stack.pop();
-            }
-            (_, '\\') => i += 1,
-            (_, '$') if next == Some('(') => {
-                stack.push(In::Parens);
-                i += 1;
-            }
-            (_, '$') if next == Some('{') => {
-                stack.push(In::Braces);
-                i += 1;
-            }
-            (_, '`') => stack.push(In::Backticks),
-            (Some(In::Double), _) => {}
-            (_, '\'') => stack.push(In::Single),
-            (_, '"') => stack.push(In::Double),
-            (_, '(') => stack.push(In::Parens),
-            (Some(In::Parens), ')') => {
-                stack.pop();
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    Ok(())
 }
 
 /// The part `key` of the app `name`, from its `parts`, as one of `choices`, the first if it is

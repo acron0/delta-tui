@@ -24,6 +24,16 @@ pub(crate) fn run(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
         return Ok(());
     };
     let template = template.clone();
+    // A value is quoted for the shell where it is filled in, so inside the template's own quotes
+    // it would end them, and a file or branch name could run what follows.
+    if let Err(placeholder) =
+        template::placeholders_outside_quotes(&template, |name| QUOTED.contains(&name))
+    {
+        app.display_error(format!(
+            "{name}: {{{placeholder}}} is inside quotes: put it outside them"
+        ));
+        return Ok(());
+    }
     let shown = match template::uses(&template, COMMAND) {
         true => match shown_command(app) {
             Some((line, _)) => Some(line),
@@ -118,6 +128,9 @@ const COMMAND: &str = "command";
 
 /// The placeholder for what is typed at the prompt the command's key opens.
 const INPUT: &str = "input";
+
+/// The placeholders whose values a command is given quoted for the shell.
+const QUOTED: [&str; 6] = ["commit", "file", "line", "branch", "agent-session", INPUT];
 
 /// The git command the screen in view is showing, as `:` shows it, and where it
 /// was run (see [`GitCommand::prefix`]). `None` for a screen that is not a git
