@@ -653,8 +653,7 @@ impl WorkspaceThreads {
         let mut placed = None;
         self.messages.update(|file| {
             if let Some(thread) = file.threads.iter_mut().find(|t| t.id == thread_id) {
-                replace_unfinished(thread, comment);
-                placed = thread.comments.last().map(|c| c.id.clone());
+                placed = Some(replace_unfinished(thread, comment));
                 if let Some(agent) = &self.agent {
                     super::messages::finish_answered(&mut file.messages, thread_id, agent);
                 }

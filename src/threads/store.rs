@@ -417,8 +417,9 @@ pub(crate) fn find_line_for_quote(
 }
 
 /// Put `comment` after `thread`'s comments, in place of its agent's unfinished comment there, if
-/// it has one, keeping that comment's id: it goes after the comments written since.
-pub(crate) fn replace_unfinished(thread: &mut StoredThread, mut comment: StoredComment) {
+/// it has one, keeping that comment's id: it goes after the comments written since. Returns the
+/// id it has in the thread.
+pub(crate) fn replace_unfinished(thread: &mut StoredThread, mut comment: StoredComment) -> String {
     let unfinished = thread
         .comments
         .iter()
@@ -426,7 +427,9 @@ pub(crate) fn replace_unfinished(thread: &mut StoredThread, mut comment: StoredC
     if let Some(i) = unfinished {
         comment.id = thread.comments.remove(i).id;
     }
+    let id = comment.id.clone();
     thread.comments.push(comment);
+    id
 }
 
 /// Prepare imported threads from `payload`, anchoring each against `read_lines(path)`, then merge

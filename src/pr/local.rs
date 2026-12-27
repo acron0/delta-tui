@@ -2061,9 +2061,7 @@ impl LocalBackend {
         let comment = self
             .add_comment(body, local, |threads, comment| {
                 let thread = threads.iter_mut().find(|t| t.id == thread_id)?;
-                let id = comment.id.clone();
-                replace_unfinished(thread, comment);
-                Some(id)
+                Some(replace_unfinished(thread, comment))
             })?
             .ok_or_else(|| {
                 Error::LocalPr(format!("Couldn't reply: there is no thread {thread_id}"))
