@@ -233,6 +233,14 @@ fn checked(argv: &[String], rg_config: Option<Result<String, String>>) -> Result
     let model = self::model(&argv)
         .expect("rg is modelled")
         .map_err(|error| format!("With rg's config: {error}"))?;
+    // An option at the config's end that takes a value takes the line's first word.
+    if model.runs_commands || !model.unknown_options.is_empty() {
+        return Err(format!(
+            "rg's config ends with {}, which takes the line's next word as its value: remove it \
+             from the config",
+            given.last().map_or("", String::as_str),
+        ));
+    }
     Ok(Checked { argv, model })
 }
 
