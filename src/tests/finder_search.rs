@@ -502,6 +502,29 @@ fn ctrl_r_replaces_the_search_typed_just_before_it() {
     assert_eq!(fs::read_to_string(ctx.dir.join("b.txt")).unwrap(), "baz\n");
 }
 
+/// ctrl+r on a line whose search won't run replaces nothing: the list is an earlier search's.
+#[test]
+fn ctrl_r_on_a_search_that_wont_run_replaces_nothing() {
+    if !has_rg() {
+        return;
+    }
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join("a.txt"), "foo bar\n").unwrap();
+    let mut app = init_with_source(&mut ctx, "rg {query} -g '*.txt'");
+    search(&mut ctx, &mut app, "foo", 1);
+
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>rg --frob bar"));
+    settle(&mut ctx, &mut app);
+    ctx.update(&mut app, keys("<ctrl+r>baz<enter>"));
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("a.txt")).unwrap(),
+        "foo bar\n",
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
 #[test]
 fn ctrl_r_with_nothing_typed_replaces_nothing() {
     if !has_rg() {
