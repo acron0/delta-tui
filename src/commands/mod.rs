@@ -2,11 +2,11 @@
 //! prints, where its search pattern is, and whether it runs other commands or writes files.
 //!
 //! Each program has a table of its options (one module per program), read by one parser
-//! ([`parse`]). An option a table does not have is an error, since an unknown option might
-//! change what the command prints or take the next word as its value. find is the exception:
-//! its expression's primaries are open-ended, and only those that change what is printed or run
-//! commands are modelled (see [`find`]). Tests check each table against the `--help` of the
-//! program installed, where it is installed.
+//! ([`parse`]). An option a table does not have is taken as a flag
+//! ([`Model::unknown_options`]), though it might change what the command prints or take the
+//! next word as its value. find is the exception: its expression's primaries are open-ended, and
+//! only those that change what is printed or run commands are modelled (see [`find`]). Tests
+//! check each table against the `--help` of the program installed, where it is installed.
 //!
 //! Where GNU and BSD versions of a program differ, an option that could make the output not
 //! one path or match per row on either is taken to do so. Where they differ in whether an
