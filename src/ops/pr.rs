@@ -1248,7 +1248,7 @@ pub(crate) struct RunningMessage {
     pub(crate) message_id: String,
     pub(crate) thread_id: Option<String>,
     pub(crate) agent: Option<String>,
-    pub(crate) spawned: crate::threads::store::SpawnedMessageCommand,
+    pub(crate) spawned: crate::threads::messages::SpawnedMessageCommand,
     saw_output: bool,
     replied: bool,
 }
@@ -1257,7 +1257,7 @@ pub(crate) struct RunningMessage {
 /// When `wait` is true (synchronous tests), blocks until every running command exits and returns
 /// the first command error.
 pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
-    use crate::threads::store::{MessageStreamEvent, send_message_command_error};
+    use crate::threads::messages::{MessageStreamEvent, send_message_command_error};
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::TryRecvError;
 
@@ -1622,7 +1622,7 @@ fn update_mention_completions(app: &mut App, agents: &[String]) {
 
 /// Confirmation text after sending an agent message, naming recipients when directed.
 fn sent_confirmation(body: &str) -> String {
-    let mentions = crate::threads::store::parse_mentions(body);
+    let mentions = crate::threads::messages::parse_mentions(body);
     if mentions.is_empty() {
         "Message sent".to_owned()
     } else {
@@ -2581,7 +2581,7 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
         } else {
             written.status.as_str()
         };
-        let msg_body = crate::threads::store::respond_to_thread_message(&body);
+        let msg_body = crate::threads::messages::respond_to_thread_message(&body);
         send_message_for(app, &pr, &msg_body, Some(&written.thread))?;
         select_saved_comment(app, &written);
         app.display_info(format!("{status}; message sent"));

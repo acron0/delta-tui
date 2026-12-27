@@ -651,7 +651,7 @@ impl WorkspaceThreads {
                 replace_unfinished(thread, comment);
                 placed = thread.comments.last().map(|c| c.id.clone());
                 if let Some(agent) = &self.agent {
-                    super::store::finish_answered(&mut file.messages, thread_id, agent);
+                    super::messages::finish_answered(&mut file.messages, thread_id, agent);
                 }
             }
         })?;
@@ -738,7 +738,7 @@ impl WorkspaceThreads {
         command: Option<&str>,
         label: Option<&str>,
     ) -> Res<()> {
-        use super::store::{MessageStreamEvent, send_message_command_error};
+        use super::messages::{MessageStreamEvent, send_message_command_error};
         let started = self.messages.send(body, thread, None, command, label, || {
             self.threads_markdown(thread)
         })?;

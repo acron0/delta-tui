@@ -16,11 +16,11 @@ use super::{
 };
 use crate::threads::db::{self, Db, Target};
 use crate::threads::{
-    messages::{About, Messages},
+    messages::{About, Messages, finish_pr_messages},
     store::{
         ADDED_LOCAL, Anchor, HAS_REPLIES, ImportPayload, QUOTE_CONTEXT, Quote, StoredComment,
-        StoredMessage, StoredThread, build_anchor, finish_pr_messages, locate, markdown_of,
-        merge_imported, new_id, prepare_import, replace_unfinished,
+        StoredMessage, StoredThread, build_anchor, locate, markdown_of, merge_imported, new_id,
+        prepare_import, replace_unfinished,
     },
 };
 use crate::{Res, error::Error};
@@ -2066,7 +2066,7 @@ impl LocalBackend {
             })?;
         if let Some(agent) = &self.agent {
             self.store.update(|file| {
-                crate::threads::store::finish_answered(&mut file.messages, thread_id, agent)
+                crate::threads::messages::finish_answered(&mut file.messages, thread_id, agent)
             })?;
         }
         Ok(Written {

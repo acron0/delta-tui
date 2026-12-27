@@ -6,17 +6,15 @@
 use super::{
     Answered, Working,
     db::{self, Db, Target},
-    store::{
-        SendMessageContext, StartedMessage, StoredComment, StoredMessage, StoredThread,
-        answer_whole_message, answered_messages, finish_pr_messages, message_matches_listener,
-        message_recipients, new_id, replace_unfinished, respond_to_thread_message, set_pr_progress,
-        spawn_send_message_command_in, undeliver_messages, working_messages,
-    },
+    store::{StoredAnswer, StoredComment, StoredMessage, StoredThread, new_id, replace_unfinished},
 };
 use crate::pr::local::Version;
 use crate::{Res, error::Error};
 use git2::Oid;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 /// A workspace's or a review's threads and messages, as stored.
 #[derive(Default)]
@@ -623,4 +621,404 @@ pub(crate) fn wait(targets: &[&Messages], agent: Option<&str>) -> Res<Vec<(usize
         }
         commits.wait()?;
     }
+}
+
+/// The message asking an agent to respond to a thread whose latest comment is `comment`: to the
+/// agents the comment mentions, or else to any agent.
+pub(crate) fn respond_to_thread_message(comment: &str) -> String {
+    let mentions = parse_mentions(comment);
+    if mentions.is_empty() {
+        return "Please respond to this thread".to_owned();
+    }
+    let prefix = mentions
+        .iter()
+        .map(|m| format!("@{m}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("{prefix} Please respond to this thread")
+}
+
+/// Active messages agents are working on or queued waiting for an agent.
+fn working_messages(messages: &[StoredMessage]) -> Vec<Working> {
+    messages
+        .iter()
+        .filter(|message| message.done_at.is_none())
+        .map(|message| Working {
+            thread: message.thread.clone(),
+            to: message.to.clone(),
+            since: message.delivered_at.unwrap_or(message.created_at),
+            delivered: message.delivered_at.is_some(),
+            label: message.label.clone(),
+            progress: message.progress.clone(),
+        })
+        .collect()
+}
+
+/// Record a live progress line for the latest active PR-wide message, or insert one if the agent
+/// was invoked out-of-band (without `@`/`@@`).
+fn set_pr_progress(
+    messages: &mut Vec<StoredMessage>,
+    label: &str,
+    progress: &str,
+    agent: Option<&str>,
+) {
+    let now = chrono::Local::now().fixed_offset();
+    let trimmed = progress.trim();
+    if let Some(msg) = messages
+        .iter_mut()
+        .rev()
+        .find(|m| m.thread.is_none() && m.done_at.is_none())
+    {
+        msg.delivered_at.get_or_insert(now);
+        msg.label.get_or_insert_with(|| label.to_owned());
+        msg.progress = Some(trimmed.to_owned());
+        return;
+    }
+    messages.push(StoredMessage {
+        id: new_id(),
+        body: String::new(),
+        thread: None,
+        to: agent.map(str::to_owned),
+        commit: String::new(),
+        merge_base: String::new(),
+        created_at: now,
+        delivered_at: Some(now),
+        done_at: None,
+        label: Some(label.to_owned()),
+        progress: Some(trimmed.to_owned()),
+        answer: None,
+    });
+}
+
+/// Record `agent`'s answer `body` to the latest message about the whole target that is not done,
+/// and mark the message done. `what` is what the target is called in the error, when there is no
+/// such message.
+fn answer_whole_message(
+    messages: &mut [StoredMessage],
+    body: &str,
+    agent: Option<&str>,
+    what: &str,
+) -> Result<(), String> {
+    let now = chrono::Local::now().fixed_offset();
+    let Some(message) = messages
+        .iter_mut()
+        .rev()
+        .find(|m| m.thread.is_none() && m.done_at.is_none())
+    else {
+        return Err(format!(
+            "Couldn't answer: no message about the whole {what} is waiting for an answer. To \
+             answer a comment, give its thread's id."
+        ));
+    };
+    message.answer = Some(StoredAnswer {
+        body: body.trim().to_owned(),
+        agent: agent.map(str::to_owned),
+        at: now,
+    });
+    message.done_at = Some(now);
+    Ok(())
+}
+
+/// Mark done the messages about `thread_id` that `agent` could have been given, and was, now that
+/// it has replied in the thread: those addressed to it or to any agent. A message addressed to
+/// another agent stays open until that agent replies.
+pub(crate) fn finish_answered(messages: &mut [StoredMessage], thread_id: &str, agent: &str) {
+    let now = chrono::Local::now().fixed_offset();
+    for m in messages.iter_mut().filter(|m| {
+        m.thread.as_deref() == Some(thread_id)
+            && m.to.as_deref().is_none_or(|to| to == agent)
+            && m.delivered_at.is_some()
+            && m.done_at.is_none()
+    }) {
+        m.done_at = Some(now);
+    }
+}
+
+/// Agents' answers to messages about the whole target.
+fn answered_messages(messages: &[StoredMessage]) -> Vec<Answered> {
+    messages
+        .iter()
+        .filter_map(|message| {
+            let answer = message.answer.as_ref()?;
+            Some(Answered {
+                message: message.id.clone(),
+                agent: answer.agent.clone(),
+                body: answer.body.clone(),
+                at: answer.at,
+            })
+        })
+        .collect()
+}
+
+/// Mark all active PR-wide messages done (e.g. when a walkthrough chapter is saved).
+pub(crate) fn finish_pr_messages(messages: &mut [StoredMessage]) {
+    let now = chrono::Local::now().fixed_offset();
+    for msg in messages
+        .iter_mut()
+        .filter(|m| m.thread.is_none() && m.done_at.is_none())
+    {
+        msg.done_at = Some(now);
+    }
+}
+
+/// Mark `message_ids` as undelivered again (used if printing failed).
+fn undeliver_messages(messages: &mut [StoredMessage], message_ids: &[&str]) {
+    for message in messages {
+        if message_ids.iter().any(|id| *id == message.id) {
+            message.delivered_at = None;
+        }
+    }
+}
+
+/// Extract unique `@<name>` agent mentions from `text`, preserving order.
+/// A mention starts with `@` at the beginning of `text` or after whitespace, followed by one or
+/// more ASCII alphanumeric, `_`, or `-` characters.
+pub(crate) fn parse_mentions(text: &str) -> Vec<String> {
+    let mut mentions = Vec::new();
+    for (_, _, name) in mention_spans(text) {
+        if !mentions.iter().any(|m: &String| m == name) {
+            mentions.push(name.to_owned());
+        }
+    }
+    mentions
+}
+
+fn mention_spans(text: &str) -> Vec<(usize, usize, &str)> {
+    let mut spans = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let at_word_start = i == 0 || bytes[i - 1].is_ascii_whitespace();
+        if at_word_start && bytes[i] == b'@' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+            {
+                end += 1;
+            }
+            if end > start {
+                spans.push((i, end, &text[start..end]));
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    spans
+}
+
+/// Recipients for a message `body`: `vec![None]` when untargeted, a single `Some(name)` when one
+/// agent is mentioned anywhere, or one `Some(name)` per unique mention when multiple agents are
+/// mentioned — which is permitted only if every mention is at the beginning of `body`.
+fn message_recipients(body: &str) -> Res<Vec<Option<String>>> {
+    let spans = mention_spans(body);
+    let mut unique = Vec::new();
+    for (_, _, name) in &spans {
+        if !unique.iter().any(|m: &String| m == name) {
+            unique.push((*name).to_owned());
+        }
+    }
+    if unique.is_empty() {
+        return Ok(vec![None]);
+    }
+    if unique.len() > 1 {
+        let bytes = body.as_bytes();
+        let mut cursor = 0;
+        for (start, end, _) in &spans {
+            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            if *start != cursor {
+                return Err(Error::Threads(
+                    "Couldn't send the message: delta sends a copy of the whole message to every \
+                     mentioned agent; to send to multiple agents, mention them all at the \
+                     beginning of the message"
+                        .to_owned(),
+                ));
+            }
+            cursor = *end;
+        }
+    }
+    Ok(unique.into_iter().map(Some).collect())
+}
+
+/// Whether a stored message directed to `to` should be claimed/completed by a listener with
+/// `--agent` `agent`.
+fn message_matches_listener(to: Option<&str>, agent: Option<&str>) -> bool {
+    match to {
+        None => true,
+        Some(target) => agent == Some(target),
+    }
+}
+
+/// Metadata passed to `send-message-command` via `DELTA_*` environment variables.
+struct SendMessageContext<'a> {
+    pub branch: Option<&'a str>,
+    pub agent: Option<&'a str>,
+    pub commit: Option<&'a str>,
+    pub thread: Option<&'a str>,
+    pub target: &'a str,
+}
+
+/// An event streamed from a running `send-message-command`.
+pub(crate) enum MessageStreamEvent {
+    Progress {
+        body: String,
+        agent: Option<String>,
+    },
+    Reply {
+        body: String,
+        agent: Option<String>,
+    },
+    Exited {
+        status: std::process::ExitStatus,
+        stderr: String,
+        plain_stdout: String,
+    },
+}
+
+/// A running `send-message-command` subprocess.
+pub(crate) struct SpawnedMessageCommand {
+    pub pid: u32,
+    pub cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub events: std::sync::mpsc::Receiver<MessageStreamEvent>,
+}
+
+impl SpawnedMessageCommand {
+    /// Ask the running command to stop by sending `SIGTERM` to its process group.
+    pub(crate) fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(unix)]
+        unsafe {
+            // Send SIGTERM to the command's process group so both `sh` and any child receive it.
+            libc::kill(-(self.pid as libc::pid_t), libc::SIGTERM);
+        }
+    }
+}
+
+/// A message whose `send-message-command` has been spawned and is running asynchronously.
+pub(crate) struct StartedMessage {
+    pub message_id: String,
+    pub thread_id: Option<String>,
+    pub agent: Option<String>,
+    pub spawned: SpawnedMessageCommand,
+}
+
+/// Parse one stdout line from `send-message-command` as a JSONL progress/reply event, if it is one.
+fn parse_stream_line(line: &str) -> Option<MessageStreamEvent> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let obj = val.as_object()?;
+    let kind = obj.get("type")?.as_str()?;
+    let body = obj.get("body")?.as_str()?.to_owned();
+    let agent = obj
+        .get("agent")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    match kind {
+        "progress" => Some(MessageStreamEvent::Progress { body, agent }),
+        "reply" => Some(MessageStreamEvent::Reply { body, agent }),
+        _ => None,
+    }
+}
+
+/// Format an error from a failed `send-message-command`.
+pub(crate) fn send_message_command_error(status: std::process::ExitStatus, stderr: &str) -> Error {
+    let why = match stderr.trim() {
+        "" => format!("failed ({status})"),
+        stderr => format!("failed: {stderr}"),
+    };
+    Error::Threads(format!(
+        "Couldn't send the message: send-message-command {why}"
+    ))
+}
+
+/// Spawn `command`, `send-message-command`, in `dir`, with `DELTA_BRANCH`, `DELTA_AGENT`,
+/// `DELTA_COMMIT`, `DELTA_THREAD`, and `DELTA_TARGET` set in the environment and `message` written
+/// to stdin. Returns a handle streaming stdout events and completion on a background thread.
+fn spawn_send_message_command_in(
+    dir: &Path,
+    ctx: &SendMessageContext<'_>,
+    command: &str,
+    message: &str,
+) -> Res<SpawnedMessageCommand> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Command, Stdio};
+    let failed = |why: String| {
+        Error::Threads(format!(
+            "Couldn't send the message: send-message-command {why}"
+        ))
+    };
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(command)
+        .current_dir(dir)
+        .env("DELTA_BRANCH", ctx.branch.unwrap_or(""))
+        .env("DELTA_AGENT", ctx.agent.unwrap_or(""))
+        .env("DELTA_COMMIT", ctx.commit.unwrap_or(""))
+        .env("DELTA_THREAD", ctx.thread.unwrap_or(""))
+        .env("DELTA_TARGET", ctx.target)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| failed(format!("couldn't be run: {e}")))?;
+    let pid = child.id();
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    // A command that doesn't read its stdin closes it.
+    match stdin.write_all(message.as_bytes()) {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(failed(format!("couldn't be given the message: {e}")));
+        }
+        _ => drop(stdin),
+    }
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    std::thread::spawn(move || {
+        let stderr_thread = std::thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = stderr.read_to_string(&mut buf);
+            buf
+        });
+        let mut plain_stdout = String::new();
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(event) = parse_stream_line(&line) {
+                let _ = tx.send(event);
+            } else {
+                if !plain_stdout.is_empty() {
+                    plain_stdout.push('\n');
+                }
+                plain_stdout.push_str(&line);
+            }
+        }
+        let stderr_text = stderr_thread.join().unwrap_or_default();
+        if let Ok(status) = child.wait() {
+            let _ = tx.send(MessageStreamEvent::Exited {
+                status,
+                stderr: stderr_text,
+                plain_stdout,
+            });
+        }
+    });
+    Ok(SpawnedMessageCommand {
+        pid,
+        cancelled,
+        events: rx,
+    })
 }
