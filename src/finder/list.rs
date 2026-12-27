@@ -194,8 +194,11 @@ pub(crate) fn location(row: &str, root: &Path) -> Option<(String, String)> {
 }
 
 /// `path`, printed by a command run in `dir` within the project's root, as a path from the
-/// root.
+/// root, or as it is if it is absolute.
 fn from_root(dir: &str, path: &str) -> String {
+    if Path::new(path).is_absolute() {
+        return path.to_owned();
+    }
     let path = path.strip_prefix("./").unwrap_or(path);
     format!("{dir}{path}")
 }

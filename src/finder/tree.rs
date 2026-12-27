@@ -81,7 +81,13 @@ impl Tree {
                     None => ("", Some(path)),
                 },
             };
-            for part in dirs.split('/').filter(|part| !part.is_empty()) {
+            // An absolute path's first part is the empty name of `/`, its top directory.
+            let mut parts = dirs.split('/');
+            let root = path.starts_with('/').then(|| parts.next()).flatten();
+            for part in root
+                .into_iter()
+                .chain(parts.filter(|part| !part.is_empty()))
+            {
                 dir = dir.dirs.entry(part.to_owned()).or_default();
             }
             if let Some(file) = file {
@@ -230,5 +236,16 @@ mod tests {
         let tree = Tree::at("bench/bench-history", paths.into_iter());
         let rows: Vec<&str> = tree.rows().iter().map(|row| row.path.as_str()).collect();
         assert_eq!(rows, ["bench/", "bench/bench-history"]);
+    }
+
+    /// An absolute path is under `/`, the top directory, and keeps its leading `/`.
+    #[test]
+    fn an_absolute_path_is_under_the_root_directory() {
+        let paths = ["/a/x", "/y", "z"];
+        let tree = Tree::at("/a/x", paths.into_iter());
+        let rows: Vec<&str> = tree.rows().iter().map(|row| row.path.as_str()).collect();
+        assert_eq!(rows, ["/", "/a/", "/a/x", "/y", "z"]);
+        assert_eq!(tree.selected_path().as_deref(), Some("/a/x"));
+        assert_eq!(tree.rows()[0].name(), "/");
     }
 }

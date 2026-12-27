@@ -449,7 +449,10 @@ fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
         .list
         .matched_items()
         .filter_map(|item| item.fields.get("file"))
-        .filter_map(|file| file.strip_prefix(&dir))
+        .filter_map(|file| match Path::new(file).is_absolute() {
+            true => Some(file.as_str()),
+            false => file.strip_prefix(&dir),
+        })
         .map(str::to_owned)
         .collect();
     let run_in = finder.root.join(&dir);
