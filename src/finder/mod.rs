@@ -145,6 +145,9 @@ impl Remembered {
 
 /// What was typed before, while alt+up and alt+down step through it.
 struct History {
+    /// The text whose history this is, kept while alt+up and alt+down step through it, as
+    /// recalling a command can change which text the input mode remembers.
+    which: Remembered,
     entries: Vec<String>,
     position: usize,
     draft: String,
@@ -810,8 +813,17 @@ impl Finder {
 
     /// Show the entry before the one shown of `entries`, the history of what is typed in the
     /// input mode, starting from what is typed.
+    /// The text alt+up and alt+down step through the history of: the one being stepped
+    /// through, else the one the input mode remembers.
+    fn browsing(&self) -> Remembered {
+        self.history
+            .as_ref()
+            .map_or_else(|| self.remembered(), |history| history.which)
+    }
+
     fn history_previous(&mut self, entries: Vec<String>) {
-        let typed = self.remembered_text(self.remembered()).to_owned();
+        let which = self.browsing();
+        let typed = self.remembered_text(which).to_owned();
         let history = self.history.get_or_insert_with(|| {
             // Each once, where it was last.
             let mut entries: Vec<String> = entries
@@ -823,6 +835,7 @@ impl Finder {
             entries.retain(|entry| seen.insert(entry.clone()));
             entries.reverse();
             History {
+                which,
                 position: entries.len(),
                 entries,
                 draft: typed,
@@ -851,7 +864,7 @@ impl Finder {
             .get(history.position)
             .unwrap_or(&history.draft)
             .clone();
-        match self.remembered() {
+        match history.which {
             Remembered::Filter => {
                 self.input.value = value;
                 self.input.move_to(usize::MAX);
@@ -1371,7 +1384,7 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
     } else if let Some(action) = action {
         act(app, term, action)?;
     } else if (key.code, key.modifiers) == (KeyCode::Up, KeyModifiers::ALT) {
-        let kind = finder.history_kind(finder.remembered());
+        let kind = finder.history_kind(finder.browsing());
         let entries = app.state.prompt.history(&kind)?;
         finder_mut(app).unwrap().history_previous(entries);
     } else if (key.code, key.modifiers) == (KeyCode::Down, KeyModifiers::ALT) {

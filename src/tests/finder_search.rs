@@ -513,6 +513,45 @@ fn init_with_command_line(ctx: &mut TestContext, args: &[&str]) -> App {
     ctx.init_app_with_args(dir, args)
 }
 
+/// alt+up and alt+down step through one history from start to end: a command with no query
+/// whose history recalls one with a query goes on through commands, and the query is not given
+/// a command; alt+down past the newest gives back the command that was there.
+#[test]
+fn stepping_through_the_commands_history_stays_in_it() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app =
+        init_with_command_line(&mut ctx, &["git", "grep", "-n", "--untracked", "zzneedle"]);
+    let command =
+        |kind: &'static str| crate::prompt::HistoryKind::Finder("search".to_owned(), kind);
+    for (kind, value) in [
+        ("command", "git grep -n -e {query} older"),
+        ("command", "git grep -n -e {query}"),
+        ("query", "zzneedle"),
+    ] {
+        app.state.prompt.remember(&command(kind), value).unwrap();
+    }
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    ctx.update(&mut app, keys("<shift+tab>"));
+    let state = |ctx: &TestContext| {
+        let state = ctx.finder().state().clone();
+        (state.command, state.query)
+    };
+
+    ctx.update(&mut app, keys("<alt+up>"));
+    assert_eq!(state(&ctx), ("git grep -n -e {query}".into(), "".into()));
+    ctx.update(&mut app, keys("<alt+up>"));
+    assert_eq!(
+        state(&ctx),
+        ("git grep -n -e {query} older".into(), "".into())
+    );
+    ctx.update(&mut app, keys("<alt+down><alt+down>"));
+    assert_eq!(
+        state(&ctx),
+        ("git grep -n --untracked zzneedle".into(), "".into())
+    );
+}
+
 /// `delta tui git grep …` opens search with that command, its matches to be filtered.
 #[test]
 fn search_opens_with_a_git_grep_command_given_on_the_command_line() {
