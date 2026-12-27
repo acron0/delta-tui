@@ -486,12 +486,39 @@ mod tests {
         assert_eq!(fill("x {} y { z }", &fields, true).unwrap(), "x {} y { z }");
     }
 
+    /// A field inside quotes in a command could end them, as `x' ; rm -rf ~ ; '` would, so an
+    /// app with one is refused.
     #[test]
-    fn a_field_inside_other_braces_is_filled_in() {
-        let fields: HashMap<String, String> = [("id".to_owned(), "1".to_owned())].into();
-        assert_eq!(
-            fill("awk '{ print {id} }'", &fields, true).unwrap(),
-            "awk '{ print 1 }'"
-        );
+    fn a_field_inside_quotes_in_a_command_is_refused() {
+        for (part, value) in [
+            ("preview", "markdown awk '{ print {id} }'"),
+            ("preview", "rows echo \"a {id}\""),
+            ("enter", "open $(f=\"/tmp/{id}.md\" && echo \"$f\")"),
+            ("ctrl+o", "run echo `echo {id}`"),
+            ("ctrl+o", "run echo ${id}"),
+            ("ctrl+o", "run echo $'{id}'"),
+        ] {
+            let error = App::parse("x", &parts(&[("source", "x"), (part, value)])).unwrap_err();
+            assert_eq!(
+                error,
+                format!("app x: {part} has {{id}} inside quotes: put it outside them"),
+                "{value}"
+            );
+        }
+    }
+
+    /// A field outside quotes is quoted when it is filled in, and so is one in a substitution,
+    /// which the shell reads as a command of its own, though the substitution is in quotes.
+    #[test]
+    fn a_field_outside_quotes_in_a_command_is_allowed() {
+        for (part, value) in [
+            ("preview", "markdown awk '{ print $1 }' {id}"),
+            ("enter", "open $(f=\"/tmp/\"{id}\".md\" && echo \"$f\")"),
+            ("ctrl+o", "run echo \"$(echo {id})\" '{' {id} \\'"),
+            ("preview", "file '{file}' {line}"),
+        ] {
+            let parsed = App::parse("x", &parts(&[("source", "x"), (part, value)]));
+            assert!(parsed.is_ok(), "{value}: {:?}", parsed.err());
+        }
     }
 }
