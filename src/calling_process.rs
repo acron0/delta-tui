@@ -981,6 +981,20 @@ mod tests {
         );
     }
 
+    /// git takes a value of `-U` or `--unified` only when attached, so the word after a bare one
+    /// is part of the question, and stays when the context is replaced.
+    #[test]
+    fn a_word_after_a_bare_unified_is_kept() {
+        assert_eq!(
+            git(&["git", "diff", "-U", "HEAD~1"]).line(Some("-U8")),
+            "git diff -U8 HEAD~1"
+        );
+        assert_eq!(
+            git(&["git", "diff", "--unified", "main"]).line(Some("-U8")),
+            "git diff -U8 main"
+        );
+    }
+
     /// What the user is given to edit is the question as gitu is putting it,
     /// less the flags gitu forces on every ask.
     #[test]
@@ -1227,14 +1241,15 @@ mod tests {
             ]
         );
         assert_eq!(
-            rerun(&["git", "diff", "--unified", "10"], Some("-W")),
+            rerun(&["git", "diff", "--unified", "main"], Some("-W")),
             [
                 "git",
                 "-c",
                 "color.ui=always",
                 "diff",
                 "--no-ext-diff",
-                "-W"
+                "-W",
+                "main"
             ]
         );
         assert_eq!(
