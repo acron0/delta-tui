@@ -16,7 +16,7 @@ use crate::{
     diff_renderer::{Failure, Killer},
     menu::Menu,
     ops::Op,
-    prompt::HistoryKind,
+    prompt::{History, HistoryKind},
     term::Term,
 };
 
@@ -101,12 +101,16 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
         _ => match action {
             Some(action) => act(app, term, action)?,
             None if (key.code, key.modifiers) == (KeyCode::Up, KeyModifiers::ALT) => {
-                let kind = finder.history_kind();
-                let entries = app.state.prompt.history(&kind)?;
-                finder_mut(app).unwrap().history_previous(entries);
+                if finder.history.is_none() {
+                    let kind = finder.history_kind();
+                    let entries = app.state.prompt.history(&kind)?;
+                    let finder = finder_mut(app).unwrap();
+                    finder.history = Some(History::new(entries, finder.line.text()));
+                }
+                finder_mut(app).unwrap().step_history(-1);
             }
             None if (key.code, key.modifiers) == (KeyCode::Down, KeyModifiers::ALT) => {
-                finder.history_next();
+                finder.step_history(1);
             }
             None => finder.key(key),
         },
@@ -478,6 +482,8 @@ fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
 fn remember_typed(app: &mut App) -> Res<()> {
     if let Some((kind, typed)) = finder_mut(app).unwrap().typed_to_remember() {
         app.state.prompt.remember(&kind, &typed)?;
+        // Read again, with this line, at the next alt+up.
+        finder_mut(app).unwrap().history = None;
     }
     Ok(())
 }

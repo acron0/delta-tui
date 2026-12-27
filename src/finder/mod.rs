@@ -81,20 +81,13 @@ pub(crate) struct Finder {
     pub(crate) list: List,
     /// The directory the items' paths are from.
     root: PathBuf,
-    history: Option<History>,
+    /// The lines typed before, once alt+up has stepped into them.
+    history: Option<crate::prompt::History>,
     pub(crate) preview: Preview,
     /// The tree, if it is shown rather than the list.
     pub(crate) tree: Option<Tree>,
     /// The list's version the tree was last made from.
     tree_of: (u64, usize),
-}
-
-/// The lines typed before, while alt+up and alt+down step through them.
-struct History {
-    entries: Vec<String>,
-    position: usize,
-    /// The line as it was before stepping into its history.
-    draft: String,
 }
 
 /// How a finder starts.
@@ -190,7 +183,6 @@ impl Finder {
     /// Edit the line as `key` says.
     fn key(&mut self, key: crossterm::event::KeyEvent) {
         if self.line.key(key) {
-            self.history = None;
             self.line_changed();
         }
     }
@@ -198,7 +190,6 @@ impl Finder {
     /// Insert `text` at the text cursor.
     fn paste(&mut self, text: &str) {
         if self.line.paste(text) {
-            self.history = None;
             self.line_changed();
         }
     }
@@ -369,49 +360,12 @@ impl Finder {
         self.preview.is_pending() || self.list.is_busy() || self.due.is_some()
     }
 
-    /// Show the line before the one shown of `entries`, the lines typed before, starting from the
-    /// line as it is.
-    fn history_previous(&mut self, entries: Vec<String>) {
-        let typed = self.line.text().to_owned();
-        let history = self.history.get_or_insert_with(|| {
-            // Each once, where it was last.
-            let mut entries: Vec<String> = entries
-                .into_iter()
-                .rev()
-                .filter(|entry| entry != &typed)
-                .collect();
-            let mut seen = std::collections::HashSet::new();
-            entries.retain(|entry| seen.insert(entry.clone()));
-            entries.reverse();
-            History {
-                position: entries.len(),
-                entries,
-                draft: typed,
-            }
-        });
-        history.position = history.position.saturating_sub(1);
-        self.show_history_entry();
-    }
-
-    fn history_next(&mut self) {
+    /// Show the line `step` lines along the history, if stepping through it.
+    fn step_history(&mut self, step: isize) {
         let Some(history) = &mut self.history else {
             return;
         };
-        if history.position < history.entries.len() {
-            history.position += 1;
-        }
-        self.show_history_entry();
-    }
-
-    fn show_history_entry(&mut self) {
-        let Some(history) = &self.history else {
-            return;
-        };
-        let text = history
-            .entries
-            .get(history.position)
-            .unwrap_or(&history.draft)
-            .clone();
+        let text = history.step(self.line.text(), step).to_owned();
         let end = text.chars().count();
         self.line = Line::new(text, end, None);
         self.line_changed();
