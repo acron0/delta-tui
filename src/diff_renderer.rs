@@ -275,12 +275,8 @@ impl DiffIndex {
         self.lines_in(current_file, meta).into_iter().next()
     }
 
-    /// The content lines a rendered row is, as [`Self::line`]: one, or for a row drawn as
+    /// The content lines a rendered row is, as [`Self::line_in`]: one, or for a row drawn as
     /// unchanged that stands for a removed and an added line, those two.
-    pub(crate) fn lines(&self, meta: &LineMetadata) -> Vec<(usize, usize, usize)> {
-        self.lines_in(None, meta)
-    }
-
     pub(crate) fn lines_in(
         &self,
         current_file: Option<usize>,
