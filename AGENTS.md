@@ -106,12 +106,13 @@ The owner's config, `~/src/devenv/dotfiles/delta/delta-recommended.gitconfig` (w
 
 - The skill is [`src/pr/agent_instructions.md`](src/pr/agent_instructions.md), printed by `delta --agent-instructions`; a test checks its commands parse. The owner's copy is `~/.claude-personal/skills/delta/SKILL.md`. It must not name any model.
 - `@` (or `@@` in the comment box, or `--message` on `threads comment`/`reply`) sends a message about a thread or the whole review/workspace, quoting ±5 lines (`QUOTE_CONTEXT`). `@name` routes to a listener with `--agent name`; several mentions are allowed only at the start (each gets a copy); untargeted messages go to the first listener.
-- Without `send-message-command`, messages are stored and `threads listen` prints one and exits; in a repository with no target flag it listens to both the review and the worktree's workspace threads. With it, `@` runs the command under `sh -c` with the message on stdin and `DELTA_*` env vars; its JSONL stdout (`progress`, `reply`) updates the thread, and plain stdout on exit 0 is the reply.
+- Without `send-message-command`, messages are stored and `threads listen` prints one and exits; in a repository with no target flag it listens to both the review and the worktree's workspace threads. With it, `@` runs the command under `sh -c` with the message on stdin and `DELTA_*` env vars; its JSONL stdout (`progress`, `reply`) updates the thread, and plain stdout on exit 0 is the reply; what can't be stored shows in the command log.
 - What an agent is doing about a thread is derived in one function (`agent_work` in [`src/threads/mod.rs`](src/threads/mod.rs)), used by the pulse and `threads show --json`: a message waiting, or an agent working since it was given one, until an agent it could be for replies. A reply marks done only that agent's messages. The border pulses until `comment-pulse-timeout` after the latest delivery or progress; listening again does not end it.
 
 ### Code map
 
-- [`src/threads/store.rs`](src/threads/store.rs): anchoring, quoting, markdown export, import, `@` routing.
+- [`src/threads/store.rs`](src/threads/store.rs): anchoring, quoting, markdown export, import.
+- [`src/threads/messages.rs`](src/threads/messages.rs): messages to agents, one implementation for workspace threads and reviews (`Messages`, held by `WorkspaceThreads` and `LocalBackend`; they differ only in `About` and in how the caller prints their threads): `@` routing, `listen`, progress, replies and answers, running `send-message-command` and recording what it writes (`Messages::record`). It reads and writes only the threads and messages tables.
 - [`src/pr/mod.rs`](src/pr/mod.rs): `PrState`, the `threads`/`review` CLI. [`src/pr/github.rs`](src/pr/github.rs): `GitHub` trait, `Gh` (gh + GraphQL).
 - [`src/screen/threads.rs`](src/screen/threads.rs): drawing threads, comment box, pulse, walkthroughs; the `comment-*` options.
 - Tests: `local_pr.rs`, `pr.rs`, `file_view.rs`, `walkthrough.rs`, `lifecycle.rs`, `busy.rs`, `github_in_background.rs` in `src/tests`.
