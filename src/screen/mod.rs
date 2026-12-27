@@ -17,7 +17,7 @@ use super::Item;
 use regex::{Regex, RegexBuilder};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::iter::{self, successors};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -271,16 +271,11 @@ pub(crate) struct Screen {
     /// settings it chooses in-session with [`Self::render_with`]; `streaming` and
     /// `difftastic_all` are the screen's own.
     params: RenderParams,
-    /// Whether this screen defers difftastic until a file is unfolded (true when files start
-    /// folded, as on the status screen or with `start_folded = true`).
-    pub(crate) lazy_difftastic: bool,
-    /// Lazy per-file difftastic hunk items, cached by file `ItemId` until the next refresh.
-    /// `None` means difftastic does not apply to that file (added/deleted/binary/fallback).
-    difftastic_files: HashMap<ItemId, Option<Vec<Item>>>,
-    /// Background pre-renderer for folded files on a `lazy_difftastic` screen.
-    difftastic_prefetch: Option<crate::difftastic::Prefetch>,
-    /// The repository, for lazy per-file difftastic rendering on unfold.
-    pub(crate) repo: Option<Rc<git2::Repository>>,
+    /// difftastic's view of each file, rendered as the file is unfolded, on a screen whose files
+    /// start folded (as the status screen's do, or with `start_folded = true`), until all its
+    /// files are unfolded at once while it is drawn: then difftastic runs across the whole diff
+    /// as it is built (`difftastic_all`).
+    lazy_difftastic: Option<crate::difftastic::Lazy>,
     /// The command this screen is showing the output of, where it is one gitu
     /// can put again. Shared with the closure that rebuilds the screen, so that
     /// editing it is what the next rebuild asks.
@@ -353,10 +348,7 @@ impl Screen {
             scroll: Scroll::default(),
             rendered_width: params.size.0,
             params,
-            lazy_difftastic: false,
-            difftastic_files: HashMap::new(),
-            difftastic_prefetch: None,
-            repo: None,
+            lazy_difftastic: None,
             git_command: None,
             refresh_items,
             later: None,
@@ -862,12 +854,11 @@ impl Screen {
 
         if self.renderer_headers == Some(true)
             && self.params.difftastic
-            && self.lazy_difftastic
-            && !self.params.difftastic_all
+            && self.lazy_difftastic.is_some()
         {
             if self.is_drawing() {
                 self.params.difftastic_all = true;
-                self.lazy_difftastic = false;
+                self.lazy_difftastic = None;
                 let _ = self.refresh();
                 return;
             }
@@ -1073,8 +1064,9 @@ impl Screen {
         // The rebuilt items are a different diff; the lines that were selected
         // are no longer the same lines.
         self.anchor = None;
-        self.difftastic_files.clear();
-        self.difftastic_prefetch = None;
+        if let Some(lazy) = &mut self.lazy_difftastic {
+            lazy.clear();
+        }
         if !self.params.difftastic {
             self.params.difftastic_all = false;
         }
@@ -1493,8 +1485,8 @@ impl Screen {
 
     /// Make `items`, as built, the screen's, with its decoration added.
     fn take_items(&mut self, mut items: Vec<Item>) {
-        if !self.difftastic_files.is_empty() {
-            splice_difftastic_files(&mut items, &self.difftastic_files);
+        if let Some(lazy) = &self.lazy_difftastic {
+            lazy.splice(&mut items);
         }
         let items = match &self.decorate {
             Some(decorate) => {
@@ -1506,81 +1498,43 @@ impl Screen {
         self.install_items(items);
     }
 
-    /// Enable per-file lazy difftastic rendering for a folded screen and kick off background
-    /// pre-rendering for the files already on screen.
+    /// Render difftastic's view of each file as it is unfolded, starting on the files on
+    /// screen now in the background.
     pub(crate) fn enable_lazy_difftastic(&mut self, repo: Rc<git2::Repository>) {
-        self.repo = Some(repo);
-        self.lazy_difftastic = true;
+        self.lazy_difftastic = Some(crate::difftastic::Lazy::new(repo));
         self.enqueue_difftastic_prefetch();
     }
 
-    /// Queue any files on screen not yet rendered with difftastic onto the background pre-renderer.
+    /// Start rendering difftastic's view of the files not yet rendered, in the background.
     fn enqueue_difftastic_prefetch(&mut self) {
-        if !self.params.difftastic || !self.lazy_difftastic || self.params.difftastic_all {
-            return;
-        }
-        let Some(repo) = &self.repo else {
+        let params = self.render_params();
+        let Some(lazy) = self.lazy_difftastic.as_mut().filter(|_| params.difftastic) else {
             return;
         };
-        let source_items = if self.decorate.is_some() {
+        let built = if self.decorate.is_some() {
             &self.undecorated
         } else {
             &self.items
         };
-        let files: Vec<(ItemId, Option<crate::difftastic::FileInput>)> = source_items
-            .iter()
-            .filter_map(|item| {
-                if let ItemData::Delta { diff, file_i, .. } = &item.data
-                    && !self.difftastic_files.contains_key(&item.id)
-                {
-                    let input = crate::difftastic::FileInput::of(
-                        &diff.text,
-                        &diff.file_diffs[*file_i],
-                        *file_i,
-                    );
-                    Some((item.id, input))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if files.is_empty() {
-            return;
-        }
-        if self.difftastic_prefetch.is_none() {
-            let params = self.render_params();
-            let Some(renderer) = crate::diff_renderer::RendererSpec::new(
-                &self.params.config.general.diff_renderer.command,
-                &params,
-                None,
-            ) else {
-                return;
-            };
-            let options = crate::difftastic::Options {
-                repo_path: repo.path().to_owned(),
-                command: self.params.config.general.difftastic.command.clone(),
-                layout: crate::difftastic::Layout::of(&params, &self.params.config, repo),
-            };
-            self.difftastic_prefetch = Some(crate::difftastic::Prefetch::new(options, renderer));
-        }
-        if let Some(prefetch) = &self.difftastic_prefetch {
-            prefetch.enqueue(files);
-        }
+        lazy.prefetch(built, &params);
     }
 
-    /// Render difftastic's view for every currently unfolded file that has not yet been
-    /// rendered with difftastic (when lazy difftastic is active).
+    /// Splice in difftastic's view of every unfolded file not yet rendered with it.
     fn ensure_difftastic_for_unfolded(&mut self) {
-        if !self.params.difftastic || !self.lazy_difftastic || self.params.difftastic_all {
+        let Some(lazy) = self
+            .lazy_difftastic
+            .as_ref()
+            .filter(|_| self.params.difftastic)
+        else {
             return;
-        }
+        };
         let unfolded_ids: Vec<ItemId> = self
             .items
             .iter()
             .filter(|item| {
                 matches!(item.data, ItemData::Delta { .. })
                     && !self.is_collapsed(item)
-                    && !self.difftastic_files.contains_key(&item.id)
+                    && !lazy.has(item.id)
             })
             .map(|item| item.id)
             .collect();
@@ -1589,85 +1543,24 @@ impl Screen {
         }
     }
 
-    /// If lazy difftastic is active and `id` is a file not yet rendered with difftastic,
-    /// take its background-rendered difftastic output (blocking or prioritizing if still
-    /// running) and splice its hunk items in.
+    /// If `id` is a file not yet rendered with difftastic, render it, waiting for its rendering
+    /// in the background if one has started, and splice its hunk items in. Says whether it did.
     fn ensure_difftastic_for(&mut self, id: ItemId) -> bool {
-        if !self.params.difftastic
-            || !self.lazy_difftastic
-            || self.params.difftastic_all
-            || self.difftastic_files.contains_key(&id)
-        {
-            return false;
-        }
-        let Some(repo) = self.repo.clone() else {
+        let params = self.render_params();
+        let Some(lazy) = self.lazy_difftastic.as_mut().filter(|_| params.difftastic) else {
             return false;
         };
-        let source_items = if self.decorate.is_some() {
-            &self.undecorated
-        } else {
-            &self.items
-        };
-        let Some((diff, file_i, depth)) = source_items.iter().find_map(|item| {
-            if item.id == id
-                && let ItemData::Delta { diff, file_i, .. } = &item.data
-            {
-                Some((Rc::clone(diff), *file_i, item.depth))
-            } else {
-                None
-            }
-        }) else {
-            return false;
-        };
-
-        let rendered_file = if let Some(prefetch) = &self.difftastic_prefetch
-            && let Some(result) = prefetch.take_or_wait(id, &repo)
-        {
-            result
-        } else {
-            let params = self.render_params();
-            let layout = crate::difftastic::Layout::of(&params, &self.params.config, &repo);
-            crate::difftastic::display_file(
-                &repo,
-                &diff.text,
-                &diff.file_diffs[file_i],
-                file_i,
-                &self.params.config.general.difftastic.command,
-                layout,
-            )
-            .and_then(|(single_text, stands_for)| {
-                crate::diff_renderer::run(
-                    &self.params.config.general.diff_renderer.command,
-                    Some(&single_text),
-                    &params,
-                    None,
-                )
-                .ok()
-                .flatten()
-                .map(|rendered| (stands_for, rendered))
-            })
-        };
-
-        let Some((stands_for, rendered)) = rendered_file else {
-            self.difftastic_files.insert(id, None);
-            return false;
-        };
-
-        let hunk_items = crate::items::rendered_file_hunk_items(
-            &diff,
-            file_i,
-            stands_for,
-            &rendered,
-            depth,
-            self.params.config.general.visit_context_lines,
-        );
-        self.difftastic_files.insert(id, Some(hunk_items));
-
         if self.decorate.is_some() {
-            splice_difftastic_files(&mut self.undecorated, &self.difftastic_files);
+            if !lazy.render(id, &self.undecorated, &params) {
+                return false;
+            }
+            lazy.splice(&mut self.undecorated);
             self.redecorate();
         } else {
-            splice_difftastic_files(&mut self.items, &self.difftastic_files);
+            if !lazy.render(id, &self.items, &params) {
+                return false;
+            }
+            lazy.splice(&mut self.items);
             self.invalidate();
         }
         true
@@ -2732,39 +2625,6 @@ impl Screen {
 /// A view is legitimately empty — nothing staged, the last hunk staged away, a
 /// branch with no commits — and a screen still has to answer what is selected.
 /// So it gets a row, which nothing can act on.
-/// Replace the hunk subtrees of any files in `items` that have cached difftastic hunk items.
-fn splice_difftastic_files(items: &mut Vec<Item>, files: &HashMap<ItemId, Option<Vec<Item>>>) {
-    let mut i = 0;
-    while i < items.len() {
-        let replace = if matches!(items[i].data, ItemData::Delta { .. }) {
-            files.get(&items[i].id).and_then(|opt| opt.as_ref())
-        } else {
-            None
-        };
-        let Some(hunk_items) = replace else {
-            i += 1;
-            continue;
-        };
-        let delta_depth = items[i].depth;
-        // Skip any renderer header decoration rows nested immediately below the file header.
-        let mut hunks_start = i + 1;
-        while hunks_start < items.len()
-            && items[hunks_start].depth > delta_depth
-            && items[hunks_start].decorates_previous
-        {
-            hunks_start += 1;
-        }
-        // The file's hunks end at a row that isn't nested under it, or that is
-        // the file's own, as the blank row ending it is.
-        let mut end = hunks_start;
-        while end < items.len() && items[end].depth > delta_depth && items[end].id != items[i].id {
-            end += 1;
-        }
-        items.splice(hunks_start..end, hunk_items.iter().cloned());
-        i = hunks_start + hunk_items.len();
-    }
-}
-
 fn fill_empty(mut items: Vec<Item>) -> Vec<Item> {
     if items.is_empty() {
         items.push(Item {
@@ -3429,9 +3289,9 @@ mod tests {
             row(1, "delta"),
             row(1, ""),
         ];
-        let files = HashMap::from([(1, Some(vec![row(1, "difftastic")]))]);
+        let files = std::collections::HashMap::from([(1, Some(vec![row(1, "difftastic")]))]);
 
-        splice_difftastic_files(&mut items, &files);
+        crate::difftastic::splice_files(&mut items, &files);
 
         let texts: Vec<String> = items
             .iter()

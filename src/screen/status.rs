@@ -419,11 +419,7 @@ fn rendering(
     let renderer =
         crate::diff_renderer::renderer_command(&config.general.diff_renderer.command, params, None);
     let difftastic = if params.difftastic && params.difftastic_all {
-        Some(crate::difftastic::Options {
-            repo_path: repo.path().to_owned(),
-            command: config.general.difftastic.command.clone(),
-            layout: crate::difftastic::Layout::of(params, config, repo),
-        })
+        Some(crate::difftastic::Options::of(params, repo))
     } else {
         None
     };

@@ -275,12 +275,8 @@ fn of_source(
             .git_command
             .as_ref()
             .is_some_and(|git| git.borrow().stat() == Stat::Folded);
-    if let Some(screen_repo) = screen_repo {
-        if lazy_difftastic {
-            screen.enable_lazy_difftastic(screen_repo);
-        } else {
-            screen.repo = Some(screen_repo);
-        }
+    if lazy_difftastic && let Some(screen_repo) = screen_repo {
+        screen.enable_lazy_difftastic(screen_repo);
     }
     // With its files folded there is no hunk to start on; the first file is
     // where the one wanted is chosen from.
@@ -567,11 +563,7 @@ impl Source {
                     && stat == Stat::No
                     && (config.general.start_folded != StartFolded::On || params.difftastic_all)
                 {
-                    Some(crate::difftastic::Options {
-                        repo_path: repo.path().to_owned(),
-                        command: config.general.difftastic.command.clone(),
-                        layout: crate::difftastic::Layout::of(params, config, repo),
-                    })
+                    Some(crate::difftastic::Options::of(params, repo))
                 } else {
                     None
                 };
