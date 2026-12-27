@@ -18,6 +18,7 @@ use crate::{
 
 pub(crate) mod app;
 pub(crate) mod command_row;
+pub(crate) mod filter;
 mod keys;
 pub(crate) mod list;
 mod open;

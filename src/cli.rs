@@ -169,6 +169,18 @@ pub enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Print the lines of stdin that a finder's filter keeps, in the order a finder lists them.
+    /// Terms match as fzf's do: fuzzily, or exactly with `'term`, at the start with `^term`, at
+    /// the end with `term$`, and `!term` keeps lines without the term. Search results match by
+    /// their path. `Δ` in a finder's command line is this command.
+    Filter {
+        /// Match each term exactly, and `'term` fuzzily, as `fzf --exact` does.
+        #[arg(long)]
+        exact: bool,
+        /// The terms, joined by spaces: `\ ` is a space within a term.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        terms: Vec<String>,
+    },
     /// Find files with fd: `delta tui fd <pattern>` opens search with this command.
     #[command(disable_help_flag = true)]
     Fd {

@@ -109,13 +109,18 @@ fn wait_for_runs(ctx: &mut TestContext, app: &mut App, held: &Held, runs: usize)
 
 /// Type `keys`, then update until `matched` items match: the list fills from a command on another
 /// thread.
-fn type_and_wait(ctx: &mut TestContext, app: &mut App, keys_: &str, matched: usize) -> FinderFrame {
+pub(super) fn type_and_wait(
+    ctx: &mut TestContext,
+    app: &mut App,
+    keys_: &str,
+    matched: usize,
+) -> FinderFrame {
     ctx.update(app, keys(keys_));
     ctx.wait_for_finder(app, |finder| finder.matched() == matched)
 }
 
 /// Update a few times, as ticks do, for whatever is due to happen to happen.
-fn settle(ctx: &mut TestContext, app: &mut App) {
+pub(super) fn settle(ctx: &mut TestContext, app: &mut App) {
     for _ in 0..10 {
         ctx.update(app, vec![crossterm::event::Event::FocusGained]);
         std::thread::sleep(Duration::from_millis(10));
@@ -563,7 +568,7 @@ fn a_preview_the_cursor_has_left_is_killed() {
 }
 
 /// The app, listing files with the shell command `file_command`.
-fn init_with_file_command(ctx: &mut TestContext, file_command: &str) -> App {
+pub(super) fn init_with_file_command(ctx: &mut TestContext, file_command: &str) -> App {
     ctx.config()
         .general
         .apps
