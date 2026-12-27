@@ -4,6 +4,9 @@ mod calling_process;
 mod capped_input;
 pub mod cli;
 mod cmd_log;
+// The finder uses it.
+#[allow(dead_code)]
+pub(crate) mod commands;
 pub mod config;
 mod config_edit;
 mod config_git;

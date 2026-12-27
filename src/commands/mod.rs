@@ -1,0 +1,537 @@
+//! Models of common search and listing commands: from a command line alone, what the command
+//! prints, where its search pattern is, and whether it runs other commands or writes files.
+//!
+//! Each program has a table of its options (one module per program), read by one parser
+//! ([`parse`]). An option a table does not have is an error, since an unknown option might
+//! change what the command prints or take the next word as its value. find is the exception:
+//! its expression's primaries are open-ended, and only those that change what is printed or run
+//! commands are modelled (see [`find`]). Tests check each table against the `--help` of the
+//! program installed, where it is installed.
+//!
+//! Where GNU and BSD versions of a program differ, an option that could make the output not
+//! one path or match per row on either is taken to do so. Where they differ in whether an
+//! option takes a value, the GNU form is used, and said so in the program's module.
+
+mod fd;
+mod find;
+mod git_grep;
+mod git_ls_files;
+mod grep;
+mod ls;
+mod rg;
+
+use std::path::Path;
+
+/// What a command prints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Output {
+    /// One path per line.
+    Paths,
+    /// grep-style rows: `path:line:text` (and grep's context and separator lines).
+    Matches,
+    /// Something that is not one path or match per row: help, a version, counts, JSON, a long
+    /// listing, NUL-separated paths, rows without file names, and the like.
+    NotRows,
+}
+
+/// What a command line does, as far as the finder needs to know.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Model {
+    pub(crate) output: Output,
+    /// The index in argv of the search pattern, for a command that searches with one: rg's,
+    /// grep's and git grep's first positional argument, or the value of the first -e/--regexp
+    /// (the index of the value itself, whether given as `-e PAT`, `-ePAT` or `--regexp=PAT`: for
+    /// attached forms the index of that argv word, with `pattern_prefix` set), and fd's
+    /// pattern positional. None when there is none (rg -f FILE, rg --files, fd with no
+    /// pattern, find, ls, git ls-files).
+    pub(crate) pattern: Option<usize>,
+    /// For a pattern attached to its option in one word (`-ePAT`, `--regexp=PAT`), what comes
+    /// before the pattern in that word (`-e`, `--regexp=`); else empty.
+    pub(crate) pattern_prefix: String,
+    /// Whether it runs other commands or writes files (fd -x/--exec/-X/--exec-batch, find
+    /// -exec/-execdir/-ok/-okdir/-delete/-fprint/-fprint0/-fprintf/-fls, git grep
+    /// -O/--open-files-in-pager, rg --pre and --hostname-bin).
+    pub(crate) runs_commands: bool,
+    /// The directory its paths are relative to, relative to where it runs, when that is not
+    /// where it runs: `ls src` prints `main.rs` for `src/main.rs`, so Some("src").
+    pub(crate) base: Option<String>,
+}
+
+/// The model of `argv`, if its program is one modelled here (rg, grep, git grep, git ls-files,
+/// fd or fdfind, find, ls; the program matched by its file name, so `/usr/bin/rg` is rg), or
+/// what is wrong: an option the model does not know, as
+/// `Err("delta tui doesn't know rg's option --frob")`.
+/// `None` for any other program (including any git subcommand other than grep and ls-files).
+pub(crate) fn model(argv: &[String]) -> Option<Result<Model, String>> {
+    let program = Path::new(argv.first()?).file_stem()?.to_str()?;
+    Some(match program {
+        "rg" => rg::model(argv),
+        "grep" => grep::model(argv),
+        "fd" | "fdfind" => fd::model(argv),
+        "find" => find::model(argv),
+        "ls" => ls::model(argv),
+        "git" => {
+            let at = crate::calling_process::subcommand_at(argv)?;
+            match argv[at].as_str() {
+                "grep" => git_grep::model(argv, at + 1),
+                "ls-files" => git_ls_files::model(argv, at + 1),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
+}
+
+impl Model {
+    fn new(output: Output) -> Self {
+        Self {
+            output,
+            pattern: None,
+            pattern_prefix: String::new(),
+            runs_commands: false,
+            base: None,
+        }
+    }
+}
+
+/// Whether an option takes a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Value {
+    No,
+    /// Attached (`-A3`, `--context=3`) or the next word.
+    Required,
+    /// Only attached (`-O<pager>`, `--color=always`): a next word is not its value.
+    Optional,
+}
+
+/// What giving an option does to the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Effect {
+    No,
+    Paths,
+    NotRows,
+    RunsCommands,
+    /// Its value is a search pattern (`-e`).
+    Pattern,
+    /// Patterns are read from a file (`-f`), so no positional argument is a pattern.
+    PatternFile,
+    /// The rest of argv, up to a `;`, is a command it runs (fd's `-x`).
+    Command,
+}
+
+/// An option of a program: its names, space-separated (`"-e --regexp"`), whether it takes a
+/// value, and what giving it does.
+#[derive(Debug)]
+struct Opt {
+    names: &'static str,
+    value: Value,
+    effect: Effect,
+}
+
+const fn flag(names: &'static str) -> Opt {
+    Opt {
+        names,
+        value: Value::No,
+        effect: Effect::No,
+    }
+}
+
+const fn valued(names: &'static str) -> Opt {
+    Opt {
+        names,
+        value: Value::Required,
+        effect: Effect::No,
+    }
+}
+
+const fn optional(names: &'static str) -> Opt {
+    Opt {
+        names,
+        value: Value::Optional,
+        effect: Effect::No,
+    }
+}
+
+impl Opt {
+    const fn to(self, effect: Effect) -> Opt {
+        Opt { effect, ..self }
+    }
+
+    fn names(&self) -> impl Iterator<Item = &'static str> {
+        self.names.split_whitespace()
+    }
+
+    fn longs(&self) -> impl Iterator<Item = &'static str> {
+        self.names().filter_map(|name| name.strip_prefix("--"))
+    }
+
+    fn has_short(&self, c: char) -> bool {
+        self.names().any(|name| {
+            let mut chars = name.chars();
+            chars.next() == Some('-') && chars.next() == Some(c) && chars.next().is_none()
+        })
+    }
+}
+
+/// A program's options, as [`parse`] reads them.
+struct Program {
+    /// As errors say it: `rg`, `git grep`.
+    name: &'static str,
+    options: &'static [Opt],
+    /// Whether a long option may be shortened to a prefix that only it has, as getopt and git
+    /// allow.
+    abbreviations: bool,
+    /// Words that are neither options nor positional arguments (git grep's `(` and `)`).
+    operators: &'static [&'static str],
+}
+
+impl Program {
+    fn unknown(&self, option: &str) -> String {
+        format!("delta tui doesn't know {}'s option {option}", self.name)
+    }
+
+    fn short(&self, c: char) -> Result<&'static Opt, String> {
+        self.options
+            .iter()
+            .find(|opt| opt.has_short(c))
+            .ok_or_else(|| self.unknown(&format!("-{c}")))
+    }
+
+    fn long(&self, name: &str) -> Result<&'static Opt, String> {
+        if let Some(opt) = self.options.iter().find(|o| o.longs().any(|l| l == name)) {
+            return Ok(opt);
+        }
+        let mut prefixed = self
+            .options
+            .iter()
+            .filter(|opt| self.abbreviations && opt.longs().any(|l| l.starts_with(name)));
+        match (prefixed.next(), prefixed.next()) {
+            (Some(opt), None) => Ok(opt),
+            (Some(_), Some(_)) => Err(format!(
+                "{}'s option --{name} could be more than one option: write it in full",
+                self.name
+            )),
+            _ => Err(self.unknown(&format!("--{name}"))),
+        }
+    }
+
+    #[cfg(test)]
+    fn knows(&self, option: &str) -> bool {
+        match option.strip_prefix("--") {
+            Some(long) => self.options.iter().any(|o| o.longs().any(|l| l == long)),
+            None => option
+                .strip_prefix('-')
+                .and_then(|short| short.chars().next())
+                .is_some_and(|c| self.short(c).is_ok()),
+        }
+    }
+}
+
+/// What [`parse`] found in a command line.
+#[derive(Debug, Default)]
+struct Parsed {
+    /// The indexes in argv of the positional arguments.
+    positionals: Vec<usize>,
+    /// The options given, each with its value, in order.
+    given: Vec<(&'static Opt, Option<String>)>,
+    /// The first value of an option whose effect is [`Effect::Pattern`]: its index in argv and
+    /// what comes before it in that word.
+    pattern: Option<(usize, String)>,
+    pattern_file: bool,
+    paths: bool,
+    not_rows: bool,
+    runs_commands: bool,
+}
+
+impl Parsed {
+    /// Whether the option with `name` (one of its names, as `"-l"` or `"--count"`) was given.
+    fn has(&self, name: &str) -> bool {
+        self.given
+            .iter()
+            .any(|(opt, _)| opt.names().any(|n| n == name))
+    }
+
+    /// The last value given to the option with `name`.
+    fn value(&self, name: &str) -> Option<&str> {
+        self.given
+            .iter()
+            .rev()
+            .find(|(opt, _)| opt.names().any(|n| n == name))
+            .and_then(|(_, value)| value.as_deref())
+    }
+
+    /// What it prints, if not `default`: not rows if any option says so, else paths if any
+    /// option says so.
+    fn output(&self, default: Output) -> Output {
+        if self.not_rows {
+            Output::NotRows
+        } else if self.paths {
+            Output::Paths
+        } else {
+            default
+        }
+    }
+
+    /// The model of a command that searches with a pattern (rg, grep, git grep): the first
+    /// `-e`'s value, else none if patterns come from a file, else the first positional. Also
+    /// returns the positionals that are not the pattern.
+    fn searching(&self, output: Output) -> (Model, &[usize]) {
+        let mut model = Model::new(self.output(output));
+        model.runs_commands = self.runs_commands;
+        let operands = if let Some((at, prefix)) = &self.pattern {
+            model.pattern = Some(*at);
+            model.pattern_prefix = prefix.clone();
+            &self.positionals[..]
+        } else if self.pattern_file {
+            &self.positionals[..]
+        } else {
+            model.pattern = self.positionals.first().copied();
+            self.positionals.get(1..).unwrap_or_default()
+        };
+        (model, operands)
+    }
+
+    fn apply(&mut self, opt: &'static Opt, value: Option<(usize, String, String)>) {
+        match opt.effect {
+            Effect::No | Effect::Command => {}
+            Effect::Paths => self.paths = true,
+            Effect::NotRows => self.not_rows = true,
+            Effect::RunsCommands => self.runs_commands = true,
+            Effect::Pattern => {
+                if let Some((at, prefix, _)) = &value {
+                    self.pattern.get_or_insert((*at, prefix.clone()));
+                }
+            }
+            Effect::PatternFile => self.pattern_file = true,
+        }
+        self.given.push((opt, value.map(|(_, _, value)| value)));
+    }
+}
+
+/// Reads `argv` from `start` as `program`'s options and positional arguments. Options may come
+/// after positional arguments; `--` ends the options.
+fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, String> {
+    let mut parsed = Parsed::default();
+    let mut options_end = false;
+    let mut i = start;
+    while i < argv.len() {
+        let word = &argv[i];
+        i += 1;
+        if program.operators.contains(&word.as_str()) && !options_end {
+            continue;
+        }
+        if options_end || word == "-" || !word.starts_with('-') {
+            parsed.positionals.push(i - 1);
+            continue;
+        }
+        if word == "--" {
+            options_end = true;
+            continue;
+        }
+        let (opt, value) = if let Some(long) = word.strip_prefix("--") {
+            let (name, attached) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (long, None),
+            };
+            let opt = program.long(name)?;
+            let value = match (opt.value, attached) {
+                (Value::No, Some(_)) => {
+                    return Err(format!(
+                        "{}'s option --{name} takes no value: remove what follows its =",
+                        program.name
+                    ));
+                }
+                (_, Some(value)) => Some((
+                    i - 1,
+                    word[..word.len() - value.len()].to_owned(),
+                    value.to_owned(),
+                )),
+                (Value::Required, None) => Some(next_value(program, argv, &mut i, word)?),
+                (Value::No | Value::Optional, None) => None,
+            };
+            (opt, value)
+        } else {
+            let cluster = &word[1..];
+            let mut last = None;
+            for (at, c) in cluster.char_indices() {
+                let opt = program.short(c)?;
+                let rest = &cluster[at + c.len_utf8()..];
+                if opt.value == Value::No {
+                    if rest.is_empty() {
+                        last = Some((opt, None));
+                    } else {
+                        parsed.apply(opt, None);
+                    }
+                    continue;
+                }
+                let value = if !rest.is_empty() {
+                    Some((
+                        i - 1,
+                        word[..word.len() - rest.len()].to_owned(),
+                        rest.to_owned(),
+                    ))
+                } else if opt.value == Value::Required {
+                    Some(next_value(program, argv, &mut i, &format!("-{c}"))?)
+                } else {
+                    None
+                };
+                last = Some((opt, value));
+                break;
+            }
+            match last {
+                Some(last) => last,
+                None => continue,
+            }
+        };
+        parsed.apply(opt, value);
+        if opt.effect == Effect::Command {
+            parsed.runs_commands = true;
+            while i < argv.len() {
+                i += 1;
+                if argv[i - 1] == ";" {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(parsed)
+}
+
+/// The word after an option that takes it as its value, as [`Parsed::apply`] takes it.
+fn next_value(
+    program: &Program,
+    argv: &[String],
+    i: &mut usize,
+    option: &str,
+) -> Result<(usize, String, String), String> {
+    let value = argv.get(*i).ok_or_else(|| {
+        format!(
+            "{}'s option {option} needs a value: add one after it",
+            program.name
+        )
+    })?;
+    *i += 1;
+    Ok((*i - 1, String::new(), value.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The model of `command`, split as the shell splits it.
+    pub(super) fn model_of(command: &str) -> Option<Result<Model, String>> {
+        model(&shell_words::split(command).unwrap())
+    }
+
+    pub(super) fn ok(command: &str) -> Model {
+        model_of(command)
+            .unwrap_or_else(|| panic!("{command} is not modelled"))
+            .unwrap_or_else(|e| panic!("{command}: {e}"))
+    }
+
+    pub(super) fn err(command: &str) -> String {
+        model_of(command)
+            .unwrap_or_else(|| panic!("{command} is not modelled"))
+            .expect_err(command)
+    }
+
+    /// A model printing `output`, with the pattern at `pattern`.
+    pub(super) fn printing(output: Output, pattern: Option<usize>) -> Model {
+        Model {
+            pattern,
+            ..Model::new(output)
+        }
+    }
+
+    pub(super) fn with_prefix(pattern: usize, prefix: &str) -> Model {
+        Model {
+            pattern: Some(pattern),
+            pattern_prefix: prefix.to_owned(),
+            ..Model::new(Output::Matches)
+        }
+    }
+
+    /// What `program args` prints, stdout and stderr together, if it is installed. Without it,
+    /// a test that needs it checks nothing, unless `GITU_REQUIRE_COMMANDS` is set and the
+    /// program is rg or fd.
+    pub(super) fn help(program: &str, args: &[&str]) -> Option<String> {
+        match std::process::Command::new(program).args(args).output() {
+            Ok(output) => Some(
+                String::from_utf8_lossy(&output.stdout).into_owned()
+                    + &String::from_utf8_lossy(&output.stderr),
+            ),
+            Err(_) => {
+                assert!(
+                    std::env::var_os("GITU_REQUIRE_COMMANDS").is_none()
+                        || !["rg", "fd"].contains(&program),
+                    "{program} is not installed"
+                );
+                None
+            }
+        }
+    }
+
+    /// Every `--long` option in `text`.
+    pub(super) fn long_options(text: &str) -> Vec<String> {
+        let mut options: Vec<String> = text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter_map(|word| {
+                let name = word.strip_prefix("--")?;
+                let name = name.trim_end_matches('-');
+                (name.starts_with(|c: char| c.is_ascii_alphanumeric())).then(|| format!("--{name}"))
+            })
+            .collect();
+        options.sort();
+        options.dedup();
+        options
+    }
+
+    /// The options in the usage git prints for `git <subcommand> -h`: each line's leading words
+    /// that start with `-`, with `--[no-]name` as both `--name` and `--no-name`.
+    pub(super) fn git_options(help: &str) -> Vec<String> {
+        let mut options = vec![];
+        for line in help.lines() {
+            for word in line.split_whitespace() {
+                let word = word.trim_end_matches(',');
+                if !word.starts_with('-') {
+                    break;
+                }
+                let (negatable, word) = match word.strip_prefix("--[no-]") {
+                    Some(name) => (true, format!("--{name}")),
+                    None => (false, word.to_owned()),
+                };
+                let name = word.split(['[', '=']).next().unwrap();
+                if name == "-NUM" {
+                    continue;
+                }
+                if negatable {
+                    options.push(format!("--no-{}", &name[2..]));
+                }
+                options.push(name.to_owned());
+            }
+        }
+        options
+    }
+
+    /// Fails naming every one of `options` that `table` does not know.
+    pub(super) fn assert_knows(table: &Program, options: &[String]) {
+        let unknown: Vec<&String> = options.iter().filter(|o| !table.knows(o)).collect();
+        assert!(
+            unknown.is_empty(),
+            "{} options missing from its table: {unknown:?}",
+            table.name
+        );
+    }
+
+    #[test]
+    fn other_programs_are_not_modelled() {
+        assert_eq!(model_of("vim foo"), None);
+        assert_eq!(model_of("git log"), None);
+        assert_eq!(model_of("git -C sub log -p"), None);
+    }
+
+    #[test]
+    fn a_program_is_matched_by_its_file_name() {
+        assert_eq!(ok("/usr/bin/rg foo"), printing(Output::Matches, Some(1)));
+    }
+}

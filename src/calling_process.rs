@@ -692,7 +692,7 @@ fn expanded(argv: Vec<String>) -> Vec<String> {
 
 /// Where the subcommand of a git invocation is: the first word that is not one
 /// of git's own options or an option's value.
-fn subcommand_at(argv: &[String]) -> Option<usize> {
+pub(crate) fn subcommand_at(argv: &[String]) -> Option<usize> {
     let program = Path::new(argv.first()?).file_stem()?.to_str()?;
     if !program.eq_ignore_ascii_case("git") {
         return None;
