@@ -5147,6 +5147,47 @@ fn send_message_command_streams_jsonl_progress_and_reply() {
     );
 }
 
+/// A reply from `send-message-command` that can't be stored says why, rather than being lost
+/// without a word.
+#[test]
+fn a_reply_from_send_message_command_that_cant_be_stored_says_why() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_send_message_command(
+        &mut ctx,
+        "cat > /dev/null; printf '%s\\n' '{\"type\":\"reply\",\"body\":\"Looks good!\"}'",
+    );
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
+    let database =
+        crate::threads::db::repository_path(git2::Repository::open(&ctx.dir).unwrap().commondir());
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_reply BEFORE INSERT ON comments
+             WHEN NEW.body = 'Looks good!'
+             BEGIN SELECT RAISE(ABORT, 'the reply is refused'); END;",
+        )
+        .unwrap();
+
+    ctx.update(&mut app, keys("@review this<enter>"));
+
+    let errors: Vec<String> = app
+        .state
+        .current_cmd_log
+        .entries
+        .iter()
+        .filter_map(|entry| match &*entry.read().unwrap() {
+            crate::cmd_log::CmdLogEntry::Error(error) => Some(error.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        errors.iter().any(|e| e.contains("the reply is refused")),
+        "{errors:?}"
+    );
+}
+
 /// Non-JSON stdout from a succeeding `send-message-command` is posted as the thread reply.
 #[test]
 fn send_message_command_posts_plain_text_stdout_as_reply() {
