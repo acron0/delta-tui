@@ -23,6 +23,14 @@ pub struct FinderState {
     pub mode: &'static str,
     /// What is typed in the input mode.
     pub typed: String,
+    /// The command line.
+    pub line: String,
+    /// Where the text cursor is in the line, in chars.
+    pub position: usize,
+    /// Whether the line runs again as it is edited, once it is a command that only reads.
+    pub live: bool,
+    /// Whether the line, as it is, runs again as it is edited: live, and only reading.
+    pub runs_live: bool,
     pub query: String,
     pub command: String,
     pub filter: String,
@@ -46,6 +54,11 @@ impl FinderState {
             query: finder.row.query.clone(),
             command: finder.row.command.clone(),
             filter: finder.input.value.clone(),
+            // Not yet a finder's.
+            line: String::new(),
+            position: 0,
+            live: false,
+            runs_live: false,
             tree: tree.is_some(),
             matched: match tree {
                 Some(tree) => tree.rows().len(),

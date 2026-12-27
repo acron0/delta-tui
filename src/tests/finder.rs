@@ -54,7 +54,7 @@ pub(super) fn cat_args(ctx: &TestContext) -> Vec<String> {
 }
 
 /// `zz-one.txt` and `zz-two.txt`, which `.zz-` lists alone.
-fn two_files(ctx: &TestContext) {
+pub(super) fn two_files(ctx: &TestContext) {
     fs::write(ctx.dir.join("zz-one.txt"), "one contents\n").unwrap();
     fs::write(ctx.dir.join("zz-two.txt"), "two contents\n").unwrap();
 }
@@ -75,7 +75,7 @@ fn init(ctx: &mut TestContext, cat_command: Vec<String>) -> App {
 }
 
 /// The app, rendering files with [`fake_cat`].
-fn init_with_fake_cat(ctx: &mut TestContext) -> App {
+pub(super) fn init_with_fake_cat(ctx: &mut TestContext) -> App {
     let cat = fake_cat(ctx);
     init(ctx, vec!["sh".into(), slashed(&cat)])
 }

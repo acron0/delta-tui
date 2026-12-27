@@ -42,6 +42,7 @@ mod finder_apps;
 mod finder_config;
 mod finder_filter;
 mod finder_issues;
+mod finder_line;
 mod finder_output;
 mod finder_palette;
 mod finder_piped;
