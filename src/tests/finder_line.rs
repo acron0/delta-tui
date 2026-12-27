@@ -40,12 +40,12 @@ fn an_apps_line_is_its_command_and_the_filter_and_is_live() {
     two_files(&ctx);
     let _app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
     let state = state(&ctx);
-    assert_eq!(state.line, "ls zz-one.txt zz-two.txt | Δ \"\"");
+    assert_eq!(state.line, "ls zz-one.txt zz-two.txt | Δ ");
     assert!(state.live && state.runs_live, "{state:#?}");
     assert!(
         ctx.finder()
             .input
-            .contains("ls zz-one.txt zz-two.txt | Δ \""),
+            .contains("ls zz-one.txt zz-two.txt | Δ █"),
         "{}",
         ctx.redact_buffer()
     );
@@ -59,7 +59,7 @@ fn typing_at_first_filters() {
     let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
     ctx.update(&mut app, keys("two"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    assert_eq!(finder.state().line, "ls zz-one.txt zz-two.txt | Δ \"two\"");
+    assert_eq!(finder.state().line, "ls zz-one.txt zz-two.txt | Δ two");
     assert_eq!(finder.items(), ["zz-two.txt"]);
 }
 
@@ -70,10 +70,7 @@ fn finder_exact_starts_the_filter_exact() {
     two_files(&ctx);
     ctx.config().general.finder_exact = true;
     let _app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
-    assert_eq!(
-        state(&ctx).line,
-        "ls zz-one.txt zz-two.txt | Δ --exact \"\""
-    );
+    assert_eq!(state(&ctx).line, "ls zz-one.txt zz-two.txt | Δ --exact ");
 }
 
 /// The line is plain text: any of it can be edited, with readline's keys, and an edit leaving a
@@ -179,24 +176,57 @@ fn enter_opens_the_selected_item_once_the_list_is_the_lines_output() {
     );
 }
 
-/// An app's starting query is selected, between single quotes: what is typed first replaces it,
-/// and a key that deletes deletes it.
+/// An app's starting query is selected, as the shell reads it, with no quotes: what is typed
+/// first replaces it, and a key that deletes deletes it.
 #[test]
 fn the_starting_query_is_selected_and_typing_replaces_it() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let mut app = open(&mut ctx, "ls {query}", Some("zz-one.txt"), 1);
-    assert_eq!(state(&ctx).line, "ls 'zz-one.txt' | Δ \"\"");
+    assert_eq!(state(&ctx).line, "ls zz-one.txt | Δ ");
 
     ctx.update(&mut app, keys("zz-two.txt"));
     let finder = wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
-    assert_eq!(finder.state().line, "ls 'zz-two.txt' | Δ \"\"");
+    assert_eq!(finder.state().line, "ls zz-two.txt | Δ ");
 
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let mut app = open(&mut ctx, "ls {query}", Some("zz-one.txt"), 1);
     ctx.update(&mut app, keys("<backspace>"));
-    assert_eq!(state(&ctx).line, "ls '' | Δ \"\"");
+    assert_eq!(state(&ctx).line, "ls  | Δ ");
+}
+
+/// A starting query the shell would read otherwise is in single quotes, which are selected with
+/// it, so that what is typed first replaces the word as it is written.
+#[test]
+fn a_starting_query_is_quoted_only_if_the_shell_needs_it() {
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join("zz one.txt"), "one\n").unwrap();
+    two_files(&ctx);
+    let mut app = open(&mut ctx, "ls {query}", Some("zz one.txt"), 1);
+    assert_eq!(state(&ctx).line, "ls 'zz one.txt' | Δ ");
+    assert_eq!(state(&ctx).position, "ls 'zz one.txt".len());
+
+    ctx.update(&mut app, keys("zz-two.txt"));
+    let finder = wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
+    assert_eq!(finder.state().line, "ls zz-two.txt | Δ ");
+}
+
+/// A line starts with the filter's terms empty and nothing after `Δ` but a space, the text
+/// cursor after it, where terms are typed, and tab's stop there.
+#[test]
+fn the_filter_starts_with_no_terms_and_the_cursor_where_they_are_typed() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = open(&mut ctx, "ls {query} zz-two.txt", Some("zz-one.txt"), 2);
+    let line = "ls zz-one.txt zz-two.txt | Δ ";
+    assert_eq!(state(&ctx).line, line);
+
+    ctx.update(&mut app, keys("<tab>"));
+    assert_eq!(state(&ctx).position, line.chars().count());
+    ctx.update(&mut app, keys("two"));
+    let finder = wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
+    assert_eq!(finder.state().line, "ls zz-one.txt zz-two.txt | Δ two");
 }
 
 /// An app's command runs again as one word in place of its `{query}` is edited, though delta
@@ -228,15 +258,15 @@ fn tab_moves_between_the_pattern_and_the_filter_in_a_live_line() {
         Some("contents"),
         2,
     );
-    let line = "grep -rn 'contents' zz-one.txt zz-two.txt | Δ \"\"";
+    let line = "grep -rn contents zz-one.txt zz-two.txt | Δ ";
     assert_eq!(state(&ctx).line, line);
 
     ctx.update(&mut app, keys("<tab>"));
-    assert_eq!(state(&ctx).position, line.chars().count() - 1);
+    assert_eq!(state(&ctx).position, line.chars().count());
     ctx.update(&mut app, keys("<tab>"));
-    assert_eq!(state(&ctx).position, "grep -rn 'contents".len());
+    assert_eq!(state(&ctx).position, "grep -rn contents".len());
     ctx.update(&mut app, keys("<shift+tab>"));
-    assert_eq!(state(&ctx).position, line.chars().count() - 1);
+    assert_eq!(state(&ctx).position, line.chars().count());
 }
 
 /// What is wrong with a line is said on enter.

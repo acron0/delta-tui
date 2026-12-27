@@ -47,9 +47,9 @@ fn rows_piped_in_show_stdin_in_place_of_a_command() {
     for rows in ["zz-a.txt\nsub/zz-b.txt\n", "zz-a.txt:1:a contents\n"] {
         let mut app = ctx.init_app_with_patch(rows.to_owned());
         ctx.wait_for_finder(&mut app, |finder| finder.matched() > 0);
-        assert_eq!(input_row(&ctx), "<stdin> | Δ \"\"", "{rows}");
+        assert_eq!(input_row(&ctx), "<stdin> | Δ █", "{rows}");
         ctx.update(&mut app, keys("zz"));
-        assert_eq!(input_row(&ctx), "<stdin> | Δ \"zz\"", "{rows}");
+        assert_eq!(input_row(&ctx), "<stdin> | Δ zz█", "{rows}");
     }
 }
 

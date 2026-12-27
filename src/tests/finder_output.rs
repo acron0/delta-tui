@@ -102,10 +102,7 @@ fn a_search_given_on_the_command_line_has_a_tab_stop_at_its_pattern() {
         &mut app,
         keys("<tab><backspace><backspace><backspace><backspace><backspace><backspace>"),
     );
-    assert_eq!(
-        ctx.finder().state().line,
-        "git grep -n --untracked zz | Δ \"\""
-    );
+    assert_eq!(ctx.finder().state().line, "git grep -n --untracked zz | Δ ");
 }
 
 /// delta tui started over a command it can't be sure only reads, as `git grep` paged by delta tui

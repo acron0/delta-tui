@@ -95,7 +95,7 @@ fn right_moves_the_text_cursor_back_after_left() {
     assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
     assert_eq!(
         ctx.finder().state().line,
-        "git grep -n --untracked -e '.x' | Δ \"\""
+        "git grep -n --untracked -e .x | Δ "
     );
 }
 
@@ -126,7 +126,10 @@ fn moving_first_keeps_the_starting_query_and_backspace_first_clears_it() {
     assert_eq!(query(&ctx.finder()), "x.");
 
     ctx.update(&mut app, keys("<esc>,<backspace>"));
-    assert_eq!(query(&ctx.finder()), "");
+    assert_eq!(
+        ctx.finder().state().line,
+        "git grep -n --untracked -e  | Δ "
+    );
 }
 
 /// tab, and only tab, moves the text cursor to the filter: ctrl+s is not a finder's key.
@@ -152,10 +155,7 @@ fn comma_opens_search_live() {
     ctx.update(&mut app, keys(","));
 
     let finder = ctx.finder();
-    assert_eq!(
-        finder.state().line,
-        "git grep -n --untracked -e '.' | Δ \"\""
-    );
+    assert_eq!(finder.state().line, "git grep -n --untracked -e . | Δ ");
     assert!(finder.state().live, "{finder:#?}");
 }
 
@@ -375,7 +375,7 @@ fn alt_up_recalls_the_whole_line() {
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(
         finder.state().line,
-        "git grep -n --untracked -e 'zzneedle' | Δ \"zz-b\""
+        "git grep -n --untracked -e zzneedle | Δ zz-b"
     );
 }
 
@@ -587,21 +587,18 @@ fn stepping_through_the_commands_history_stays_in_it() {
         &["--", "git", "grep", "-n", "--untracked", "zzneedle"],
     );
     let history = crate::prompt::HistoryKind::Finder("search".to_owned(), "line");
-    for line in [
-        "git grep -n -e older | Δ \"\"",
-        "git grep -n -e newer | Δ \"\"",
-    ] {
+    for line in ["git grep -n -e older | Δ ", "git grep -n -e newer | Δ "] {
         app.state.prompt.remember(&history, line).unwrap();
     }
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
     let line = |ctx: &TestContext| ctx.finder().state().line.clone();
 
     ctx.update(&mut app, keys("<alt+up>"));
-    assert_eq!(line(&ctx), "git grep -n -e newer | Δ \"\"");
+    assert_eq!(line(&ctx), "git grep -n -e newer | Δ ");
     ctx.update(&mut app, keys("<alt+up>"));
-    assert_eq!(line(&ctx), "git grep -n -e older | Δ \"\"");
+    assert_eq!(line(&ctx), "git grep -n -e older | Δ ");
     ctx.update(&mut app, keys("<alt+down><alt+down>"));
-    assert_eq!(line(&ctx), "git grep -n --untracked zzneedle | Δ \"\"");
+    assert_eq!(line(&ctx), "git grep -n --untracked zzneedle | Δ ");
 }
 
 /// `delta tui git grep …` opens search with that command, its matches to be filtered.
@@ -614,10 +611,7 @@ fn search_opens_with_a_git_grep_command_given_on_the_command_line() {
         init_with_command_line(&mut ctx, &["git", "grep", "-n", "--untracked", "zzneedle"]);
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
-    assert_eq!(
-        finder.state().line,
-        "git grep -n --untracked zzneedle | Δ \"\""
-    );
+    assert_eq!(finder.state().line, "git grep -n --untracked zzneedle | Δ ");
     assert!(finder.state().live, "{finder:#?}");
     ctx.update(&mut app, keys("zz-b"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
@@ -695,10 +689,7 @@ fn git_grep_paged_by_delta_tui_opens_search_with_its_command() {
     let mut app = ctx.init_app_as_pager_of(&["git", "grep", "-n", "--untracked", "zzneedle"]);
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
-    assert_eq!(
-        finder.state().line,
-        "git grep -n --untracked zzneedle | Δ \"\""
-    );
+    assert_eq!(finder.state().line, "git grep -n --untracked zzneedle | Δ ");
 }
 
 /// `git grep` run in a directory searches only that directory, as search does when it runs it
@@ -718,7 +709,7 @@ fn git_grep_paged_by_delta_tui_in_a_directory_searches_that_directory() {
     assert_eq!(rows(finder.items()), ["sub/zz-c.txt:1:zzneedle in sub"]);
     assert_eq!(
         finder.state().line,
-        "git -C sub grep --full-name -n --untracked zzneedle | Δ \"\""
+        "git -C sub grep --full-name -n --untracked zzneedle | Δ "
     );
 }
 
@@ -734,7 +725,7 @@ fn grep_output_piped_in_opens_search_over_its_rows() {
     );
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
-    assert_eq!(finder.state().line, "<stdin> | Δ \"\"");
+    assert_eq!(finder.state().line, "<stdin> | Δ ");
     ctx.update(&mut app, keys("zz-a"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(finder.filter(), "zz-a", "{finder:#?}");
@@ -921,7 +912,7 @@ fn a_command_after_dashes_opens_search_over_what_it_prints() {
     let mut app = init_with_command_line(&mut ctx, &["--", "ls", "zz-b.txt"]);
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    assert_eq!(finder.state().line, "ls zz-b.txt | Δ \"\"");
+    assert_eq!(finder.state().line, "ls zz-b.txt | Δ ");
     ctx.update(&mut app, keys("<enter>"));
 
     assert!(
@@ -939,8 +930,8 @@ fn tab_moves_between_the_query_and_the_filter() {
     needles(&ctx);
     let mut app = init_with_git_grep(&mut ctx);
     search(&mut ctx, &mut app, "zzneedle", 2);
-    let line = "git grep -n --untracked -e 'zzneedle' | Δ \"\"";
-    let (in_query, in_filter) = (line.find("' |").unwrap(), line.chars().count() - 1);
+    let line = "git grep -n --untracked -e zzneedle | Δ ";
+    let (in_query, in_filter) = (line.find(" |").unwrap(), line.chars().count());
 
     for (key, at) in [
         ("<tab>", in_filter),
@@ -964,7 +955,7 @@ fn the_preview_highlights_the_results_line_as_the_file_view_does() {
     ctx.config().general.diff_renderer.cat_command =
         vec!["sh".into(), cat.to_str().unwrap().replace('\\', "/")];
     let mut app = init_with_git_grep(&mut ctx);
-    search(&mut ctx, &mut app, "the zzneedle", 1);
+    search(&mut ctx, &mut app, "'the zzneedle'", 1);
     ctx.wait_for_finder(&mut app, |finder| {
         finder
             .preview
@@ -990,7 +981,7 @@ fn the_preview_asks_cat_command_to_highlight_the_results_line() {
         vec!["sh".into(), cat.to_str().unwrap().replace('\\', "/")];
     let mut app = init_with_git_grep(&mut ctx);
 
-    search(&mut ctx, &mut app, "the zzneedle", 1);
+    search(&mut ctx, &mut app, "'the zzneedle'", 1);
     ctx.wait_for_finder(&mut app, |finder| {
         finder.preview_text().contains("the zzneedle line")
     });
@@ -1027,9 +1018,9 @@ fn the_input_row_is_the_command_with_the_query_in_it_above_the_results() {
         .rposition(|row| row.starts_with('╰') && row.ends_with('╯'))
         .unwrap();
     assert_eq!(
-        // The cursor, at the end of the query, is on its closing quote.
+        // The cursor, at the end of the query, is on the space after it.
         rows[separator - 1],
-        format!("│{:78}│", " git grep -n --untracked -e 'zzneedle' | Δ \"\"")
+        format!("│{:78}│", " git grep -n --untracked -e zzneedle | Δ ")
     );
     assert!(rows[separator + 1].contains("zz-a.txt:2:"), "{rows:#?}");
     assert!(rows[separator + 2].contains("zz-b.txt:1:"), "{rows:#?}");
@@ -1059,12 +1050,12 @@ fn what_is_typed_stays_still_as_more_is_typed() {
     }
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 12);
 
-    // Where the query starts, after its opening quote, in each frame with some of it typed.
+    // Where the query starts in each frame with some of it typed.
     let columns: std::collections::BTreeSet<usize> = ctx.frames()[drawn..]
         .iter()
         .filter_map(|frame| {
-            let row = frame.lines().find(|row| row.contains("-e 'z"))?;
-            Some(row[..row.find("-e 'z")?].chars().count())
+            let row = frame.lines().find(|row| row.contains("-e z"))?;
+            Some(row[..row.find("-e z")?].chars().count())
         })
         .collect();
     assert_eq!(columns.len(), 1, "{columns:?}");

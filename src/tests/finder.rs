@@ -170,8 +170,8 @@ fn files_command_is_the_one_chosen_by_what_is_installed() {
 
     let finder = ctx.finder();
     let chosen = crate::finder::app::chosen_sources(crate::finder::app::installed);
-    assert_eq!(finder.state().line, format!("{} | Δ \"\"", chosen["files"]));
-    assert_eq!(finder.input.trim(), format!("{} | Δ \"\"", chosen["files"]));
+    assert_eq!(finder.state().line, format!("{} | Δ ", chosen["files"]));
+    assert_eq!(finder.input.trim(), format!("{} | Δ █", chosen["files"]));
 }
 
 /// The input row is the line: the finder's command piped to its filter.
@@ -182,7 +182,7 @@ fn the_input_row_is_the_line() {
 
     ctx.update(&mut app, keys(".zz"));
 
-    assert_eq!(ctx.finder().input.trim(), "ls zz-* | Δ \"zz\"");
+    assert_eq!(ctx.finder().input.trim(), "ls zz-* | Δ zz█");
 }
 
 /// Every row of the list has a bar at its left edge, as a screen's selected section has, the
@@ -410,7 +410,7 @@ fn an_edit_to_a_recalled_line_is_kept_while_stepping_through_history() {
 
     ctx.update(&mut app, keys("<alt+up>"));
     assert_eq!(ctx.finder().filter(), "zz-two");
-    ctx.update(&mut app, keys("<left>x"));
+    ctx.update(&mut app, keys("x"));
     assert_eq!(ctx.finder().filter(), "zz-twox");
 
     ctx.update(&mut app, keys("<alt+up>"));
@@ -447,7 +447,7 @@ fn ctrl_b_and_ctrl_f_move_the_text_cursor() {
     assert_eq!(ctx.finder().filter(), "abc");
 
     ctx.update(&mut app, keys("<ctrl+a><ctrl+f>X"));
-    assert_eq!(ctx.finder().state().line, "lXs zz-* | Δ \"abc\"");
+    assert_eq!(ctx.finder().state().line, "lXs zz-* | Δ abc");
 }
 
 /// The style of the cells of the row showing `text`, as (fg, bg, modifier), for the cursor bar
@@ -681,7 +681,7 @@ fn the_line_starts_with_the_file_command() {
 
     ctx.update(&mut app, keys("."));
 
-    assert_eq!(ctx.finder().state().line, "printf 'one.txt\\n' | Δ \"\"");
+    assert_eq!(ctx.finder().state().line, "printf 'one.txt\\n' | Δ ");
 }
 
 /// Coming back to the finder shows the list as it was at once, and runs the command again in the
@@ -1240,7 +1240,7 @@ fn typing_in_the_line_does_not_wait_for_its_command() {
         assert!(started.elapsed() < Duration::from_secs(5), "waited at {n}");
         let line = ctx.finder().state().line.clone();
         let so_far: String = "abcde".chars().take(n + 1).collect();
-        assert!(line.ends_with(&format!(" '{so_far}' | Δ \"\"")), "{line}");
+        assert!(line.ends_with(&format!(" {so_far} | Δ ")), "{line}");
     }
 }
 
@@ -1293,7 +1293,7 @@ fn returning_to_the_finder_keeps_its_line() {
     ctx.wait_for_finder(&mut app, |finder| finder.items() == ["x-one"]);
     ctx.update(&mut app, keys("<tab>one<shift+tab>"));
     let before = ctx.finder();
-    assert_eq!(before.state().line, "printf '%s\\n' 'x-one' | Δ \"one\"");
+    assert_eq!(before.state().line, "printf '%s\\n' 'x-one' | Δ one");
 
     ctx.update(&mut app, keys("<enter><left>"));
 
@@ -1652,11 +1652,12 @@ fn the_mouse_wheel_over_the_list_moves_the_cursor() {
 /// term as it is written, unless it starts with `'`, which makes it fuzzy, as `fzf --exact` does.
 #[test]
 fn finder_exact_matches_each_term_as_it_is_written() {
-    for (exact, filter, matched) in [
-        (false, "or.rs", 2),
-        (true, "or.rs", 1),
-        (true, "'or.rs", 2),
-        (true, "ops rev", 1),
+    // What is typed, as the shell reads it: `'` is in quotes to be part of a term.
+    for (exact, typed, filter, matched) in [
+        (false, "or.rs", "or.rs", 2),
+        (true, "or.rs", "or.rs", 1),
+        (true, "\"'or.rs\"", "'or.rs", 2),
+        (true, "ops rev", "ops rev", 1),
     ] {
         let mut ctx = TestContext::setup_clone(&format!("finder_exact_{exact}_{filter}"));
         ctx.config().general.finder_exact = exact;
@@ -1664,7 +1665,7 @@ fn finder_exact_matches_each_term_as_it_is_written() {
             init_with_file_command(&mut ctx, "printf '%s\\n' src/error.rs src/ops/revert.rs");
         type_and_wait(&mut ctx, &mut app, ".", 2);
 
-        ctx.update(&mut app, keys(filter));
+        ctx.update(&mut app, keys(typed));
 
         let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == filter);
         settle(&mut ctx, &mut app);

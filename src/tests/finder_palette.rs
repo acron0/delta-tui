@@ -66,11 +66,7 @@ fn choosing_a_finders_key_does_it_in_the_finder() {
     let finder = ctx.finder();
     let state = finder.state();
     assert_eq!(state.name, "search", "{finder:#?}");
-    assert_eq!(
-        state.position,
-        state.line.chars().count() - 1,
-        "{finder:#?}"
-    );
+    assert_eq!(state.position, state.line.chars().count(), "{finder:#?}");
 }
 
 /// The keys config gives commands, views, apps and features are listed, with what each opens,
