@@ -78,6 +78,17 @@ fn given(ctx: &mut TestContext, command: &[&str]) -> crate::app::App {
     ctx.init_app_with_args(dir, args)
 }
 
+/// A command given with words the shell would read as more than they are, as a pattern with
+/// braces or a space, runs as it was given.
+#[test]
+fn a_command_given_with_braces_in_its_pattern_runs() {
+    let mut ctx = setup_clone!();
+    files(&ctx);
+    let mut app = given(&mut ctx, &["grep", "-n", "-E", "t{1}s", "zz-a.txt"]);
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert!(finder.state().runs_live, "{finder:#?}");
+}
+
 /// A row that is a path, as `rg -l` prints, opens its file at the top.
 #[test]
 fn a_row_that_is_a_path_opens_its_file() {

@@ -742,6 +742,31 @@ mod tests {
         assert_eq!(pageable_git(argv.clone()), Some(argv));
     }
 
+    /// The line search runs for a `git grep` is the words git was given, as the finder reads
+    /// them, so that a pattern with braces is not taken for the shell's syntax.
+    #[test]
+    fn git_greps_line_has_the_words_git_was_given() {
+        let argv: Vec<String> = ["git", "grep", "-n", "x{2}", "a b"]
+            .map(str::to_owned)
+            .into();
+        let line = grep(&argv, "sub/").unwrap();
+        let words = crate::finder::line::parse(&line).unwrap().words.unwrap();
+        let words: Vec<&str> = words.iter().map(|word| word.value.as_str()).collect();
+        assert_eq!(
+            words,
+            [
+                "git",
+                "-C",
+                "sub",
+                "grep",
+                "--full-name",
+                "-n",
+                "x{2}",
+                "a b"
+            ]
+        );
+    }
+
     /// The command gitu runs, less the options forcing `a/` and `b/` prefixes.
     fn rerun(args: &[&str], context: Option<&str>) -> Vec<String> {
         let mut argv = argv(&git(args).command(context));
