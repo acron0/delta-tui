@@ -2323,6 +2323,56 @@ mod tests {
         );
     }
 
+    /// A file rendered alone, as difftastic's view of one is, has the rows it
+    /// has when the whole diff is rendered: a row with no record between two
+    /// lines of a hunk, blank or not, is kept in both.
+    #[test]
+    fn a_file_rendered_alone_has_the_rows_it_has_in_the_whole_diff() {
+        let diff = diff_from(DIFF);
+        let rendered = "\x1b]1717;1\x1b\\\n\
+             \x1b]1717;1;f;;;f.rs\x1b\\f.rs\n\
+             \n\
+             \x1b]1717;1;h;1;;f.rs\x1b\\@@ 1\n\
+             \x1b]1717;1;c;1;;f.rs\x1b\\ keep\n\
+             \n\
+             ════\n\
+             \x1b]1717;1;a;2;;f.rs\x1b\\+added\n";
+        let rows = |items: &[Item]| -> Vec<(usize, bool, bool, String)> {
+            items
+                .iter()
+                .map(|item| {
+                    let text = item
+                        .rendered
+                        .iter()
+                        .flat_map(|row| row.iter())
+                        .map(|(text, _)| text.as_str())
+                        .collect();
+                    (item.depth, !item.unselectable, item.decorates_next, text)
+                })
+                .collect()
+        };
+
+        let alone = rendered_file_hunk_items(&diff, 0, HashMap::new(), rendered, 0, false);
+        let whole = rendered_diff_items(
+            &diff,
+            &parse_ansi_lines(rendered).lines,
+            0,
+            false,
+            None,
+            false,
+        );
+
+        assert!(matches!(whole[0].data, ItemData::Delta { .. }));
+        assert_eq!(rows(&alone), rows(&whole[1..]));
+        assert_eq!(
+            rows(&alone)[3..5],
+            [
+                (2, false, false, String::new()),
+                (2, false, false, "════".to_string())
+            ]
+        );
+    }
+
     #[test]
     fn rendered_file_hunk_items_keeps_blank_rows_above_hunk_headers() {
         let diff = diff_from(
