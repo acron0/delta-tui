@@ -556,8 +556,10 @@ impl Op {
         .into()
     }
 
-    /// What a menu calls the op.
+    /// What a menu calls the op on the selected item.
     pub(crate) fn label(&self, state: &State) -> Cow<'static, str> {
+        let screen = state.screens.last().unwrap();
+        let target = &screen.get_selected_item().data;
         match self {
             Op::AddRemote => "add remote",
             Op::Checkout => "Checkout branch/revision",
@@ -589,9 +591,12 @@ impl Op {
             Op::ToggleViewed => "Toggle viewed",
             Op::ToggleLocalOnly => "Toggle local-only",
             Op::ShowOnGithub => "Open in GitHub",
-            Op::WriteComment => "Write a comment",
+            Op::WriteComment => match pr::comment_of(target) {
+                Some(_) => "Reply",
+                None => "Write a comment",
+            },
             Op::WriteCommentWithLineText => "Write a comment starting with the line's text",
-            Op::EditComment => "Edit your comment",
+            Op::EditComment => "Edit comment",
             Op::CommentSubmit => "Save comment",
             Op::CommentNewline => "Insert newline",
             Op::CommentSubmitAndMessage => "Save comment and message agent",
@@ -654,8 +659,21 @@ impl Op {
             Op::Show => "Show",
             Op::ShowOrUnfold => return show::show_or_unfold_label(state).into(),
             Op::ShowInAltEditor => "Show in alt editor",
-            Op::Discard => "Discard",
-            Op::Apply => "Apply",
+            Op::Discard => match pr::comment_of(target) {
+                Some((thread_id, comment_id))
+                    if screen.threads().is_some_and(|t| {
+                        t.is_commit_thread_first_comment(&thread_id, &comment_id)
+                    }) =>
+                {
+                    "Dismiss thread"
+                }
+                Some(_) => "Delete comment",
+                None => "Discard",
+            },
+            Op::Apply => match pr::comment_of(target) {
+                Some(_) => "Reattach to commit",
+                None => "Apply",
+            },
             Op::Reverse => "Reverse",
             Op::CopyHash => "Copy hash",
             Op::DiffToHead => "Diff to HEAD",
@@ -719,6 +737,62 @@ impl Op {
             Op::MoveToScreenLine(_) => "Move to line",
         }
         .into()
+    }
+
+    /// Whether a menu lists the op for the selected item: where it has an action and, in a
+    /// read-only repository, does not write; but not where it would only fail or do nothing the
+    /// user asked for, though a key bound to it still runs it to say why.
+    pub(crate) fn listed(&self, state: &State) -> bool {
+        let screen = state.screens.last().unwrap();
+        let target = &screen.get_selected_item().data;
+        let threads = screen.threads();
+        !(state.read_only && self.writes())
+            && self.action(target, screen).is_some()
+            && (!self.is_pr_only() || threads.is_some_and(|t| t.pr().is_some()))
+            && (!self.is_comment_op(target) || threads.is_some())
+            && match self {
+                Op::CancelAgent => !state.running_messages.is_empty(),
+                Op::EditComment => pr::comment_of(target).is_some_and(|(thread_id, comment_id)| {
+                    threads
+                        .and_then(|t| t.comment(&thread_id, &comment_id))
+                        .is_some_and(|comment| comment.editable)
+                }),
+                Op::Apply => pr::comment_of(target).is_none_or(|(thread_id, _)| {
+                    threads.is_some_and(|t| t.is_commit_thread(&thread_id))
+                }),
+                Op::PrToggleWalkthrough => threads
+                    .and_then(|t| t.pr())
+                    .is_some_and(|pr| !pr.walkthroughs.borrow().is_empty()),
+                _ => true,
+            }
+    }
+
+    /// Whether the op is about comment threads, on `target`: a menu lists these apart, under
+    /// Review or Threads.
+    pub(crate) fn is_review_op(&self, target: &ItemData) -> bool {
+        self.is_comment_op(target) || self.is_pr_only()
+    }
+
+    /// Whether the op acts on comments or threads on `target`. Discard on a comment deletes it,
+    /// and apply reattaches a commit thread.
+    fn is_comment_op(&self, target: &ItemData) -> bool {
+        match self {
+            Op::WriteComment
+            | Op::WriteCommentWithLineText
+            | Op::EditComment
+            | Op::MessageAgent
+            | Op::CancelAgent => true,
+            Op::Discard | Op::Apply => pr::comment_of(target).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether the op means something only on a GitHub PR, not on a local review or a file view.
+    fn is_pr_only(&self) -> bool {
+        matches!(
+            self,
+            Op::ToggleViewed | Op::ShowOnGithub | Op::ToggleLocalOnly
+        )
     }
 
     /// Whether the op acts on the item under the cursor. A menu lists these under the item's

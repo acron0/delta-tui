@@ -20,50 +20,6 @@ enum MenuValue<'a> {
     Arg(&'a Arg),
 }
 
-/// Whether `op`, on a row with `data`, acts on comments/threads (shared by both PR views and file
-/// views). Discard on a comment deletes it.
-fn is_comment_op(op: &Op, data: &crate::item_data::ItemData) -> bool {
-    use crate::item_data::ItemData;
-    match op {
-        Op::WriteComment
-        | Op::WriteCommentWithLineText
-        | Op::EditComment
-        | Op::MessageAgent
-        | Op::CancelAgent => true,
-        Op::Discard | Op::Apply => matches!(
-            data,
-            ItemData::ReviewThread { .. } | ItemData::ReviewComment { .. }
-        ),
-        _ => false,
-    }
-}
-
-/// Whether `op` applies only to an actual PR (not a file view).
-fn is_pr_only_op(op: &Op) -> bool {
-    matches!(
-        op,
-        Op::ToggleViewed | Op::ShowOnGithub | Op::ToggleLocalOnly
-    )
-}
-
-/// Whether `op`, on a row with `data`, belongs in the review (`PR` or `Comments`) help section.
-fn is_review_op(op: &Op, data: &crate::item_data::ItemData) -> bool {
-    is_comment_op(op, data) || is_pr_only_op(op)
-}
-
-/// Whether the row is a comment on a screen with threads that the user can change: one of their own.
-fn my_comment(state: &State, data: &crate::item_data::ItemData) -> bool {
-    let Some((thread_id, comment_id)) = crate::ops::pr::comment_of(data) else {
-        return false;
-    };
-    state
-        .screens
-        .last()
-        .and_then(|screen| screen.threads())
-        .and_then(|threads| threads.comment(&thread_id, &comment_id))
-        .is_some_and(|comment| comment.editable)
-}
-
 pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (u16, u16)) {
     let (width, height) = (size.0 as usize, size.1);
     let Some(ref pending) = state.pending_menu else {
@@ -87,35 +43,16 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
     let (target_binds, non_target_binds): (Vec<_>, Vec<_>) = config
         .bindings
         .list(&pending.menu)
-        .filter(|keybind| !(state.read_only && keybind.op.writes()))
+        .filter(|keybind| keybind.op.listed(state))
         .partition(|keybind| keybind.op.is_target_op());
-    let open_threads = state.screens.last().and_then(|screen| screen.threads());
+    let open_threads = screen.threads();
     let has_review = open_threads.is_some();
     let is_pr = open_threads.is_some_and(|t| t.pr().is_some());
-    let has_walkthrough = open_threads
-        .and_then(|t| t.pr())
-        .is_some_and(|pr| !pr.walkthroughs.borrow().is_empty());
     let (review_binds, target_binds): (Vec<_>, Vec<_>) = target_binds
         .into_iter()
-        .filter(|keybind| keybind.op.action(&item.data, screen).is_some())
-        .filter(|keybind| !is_pr_only_op(&keybind.op) || is_pr)
-        .filter(|keybind| !is_comment_op(&keybind.op, &item.data) || has_review)
-        .filter(|keybind| keybind.op != Op::CancelAgent || !state.running_messages.is_empty())
-        .filter(|keybind| keybind.op != Op::EditComment || my_comment(state, &item.data))
-        .filter(|keybind| {
-            if keybind.op == Op::Apply
-                && let Some((thread_id, _)) = crate::ops::pr::comment_of(&item.data)
-            {
-                open_threads.is_some_and(|t| t.is_commit_thread(&thread_id))
-            } else {
-                true
-            }
-        })
-        .partition(|keybind| is_review_op(&keybind.op, &item.data));
+        .partition(|keybind| keybind.op.is_review_op(&item.data));
     let (menu_binds, non_menu_binds): (Vec<_>, Vec<_>) = non_target_binds
         .into_iter()
-        .filter(|keybind| keybind.op.action(&item.data, screen).is_some())
-        .filter(|keybind| keybind.op != Op::PrToggleWalkthrough || has_walkthrough)
         .chunk_by(|bind| &bind.op)
         .into_iter()
         .map(|(op, binds)| {
@@ -233,27 +170,10 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         column.push(heading(if is_pr { "Review" } else { "Threads" }.into()));
         let mut rows: Vec<(Cow<'_, str>, MenuValue<'_>)> = Vec::new();
         for bind in review_binds {
-            let display = match bind.op {
-                Op::Discard => {
-                    if let Some((thread_id, comment_id)) = crate::ops::pr::comment_of(&item.data)
-                        && open_threads.is_some_and(|t| {
-                            t.is_commit_thread_first_comment(&thread_id, &comment_id)
-                        })
-                    {
-                        "Dismiss thread".to_owned()
-                    } else {
-                        "Delete comment".to_owned()
-                    }
-                }
-                Op::Apply => "Reattach to commit".to_owned(),
-                Op::WriteComment => match crate::ops::pr::comment_of(&item.data) {
-                    Some(_) => "Reply".to_owned(),
-                    None => "Write a comment".to_owned(),
-                },
-                Op::EditComment => "Edit comment".to_owned(),
-                _ => bind.op.label(state).into_owned(),
-            };
-            rows.push((bind.raw.as_str().into(), MenuValue::Text(display.into())));
+            rows.push((
+                bind.raw.as_str().into(),
+                MenuValue::Text(bind.op.label(state)),
+            ));
             if bind.op == Op::MessageAgent && pending.menu == Menu::Help {
                 rows.push((
                     Cow::Owned(format!("{}/", bind.raw)),
