@@ -192,7 +192,7 @@ pub(crate) enum Place {
 /// A line-anchored comment thread: its first comment and its replies.
 #[derive(Clone, Debug)]
 pub(crate) struct Thread {
-    /// The id the backend knows the thread by.
+    /// The thread's id where it was read from: the database, or GitHub.
     pub id: String,
     pub path: String,
     /// The line the thread is on, or `None` for a file-level or outdated thread.
@@ -224,7 +224,7 @@ impl Thread {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Comment {
-    /// The id the backend knows the comment by.
+    /// The comment's id where it was read from: the database, or GitHub.
     pub id: String,
     /// The author's login: "ghost" for a GitHub account since deleted, as GitHub shows it.
     pub author: String,
@@ -233,7 +233,7 @@ pub(crate) struct Comment {
     /// Where the agent that wrote it runs, as it said, for a command's `{agent-session}`.
     pub session: Option<String>,
     pub body: String,
-    /// The comment's page, when the backend has pages.
+    /// The comment's page on GitHub, if it is on GitHub.
     pub url: Option<String>,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
     /// Whether the comment is in a PR draft review.
@@ -594,7 +594,7 @@ impl OpenThreads {
     }
 
     /// Read the threads, the messages agents are working on, and (for a PR) the PR's summary and
-    /// metadata from the backend again.
+    /// metadata again.
     pub fn reread_threads(&self) -> Res<()> {
         *self.threads.borrow_mut() = self.of.threads()?;
         *self.working.borrow_mut() = self.of.working()?;
