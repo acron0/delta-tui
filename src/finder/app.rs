@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
-use super::Mode;
+use super::run::QUERY;
 
 /// A key, as bindings write one: a key with modifiers.
 pub(crate) type KeyCombo = Vec<(KeyModifiers, KeyCode)>;
@@ -16,15 +16,15 @@ pub(crate) type KeyCombo = Vec<(KeyModifiers, KeyCode)>;
 const OPS: [&str; 1] = ["replace"];
 
 /// The parts of an app that are not keys.
-const PARTS: [&str; 6] = ["source", "items", "start", "query", "debounce", "preview"];
+const PARTS: [&str; 5] = ["source", "items", "query", "debounce", "preview"];
 
 #[derive(Clone, Debug)]
 pub(crate) struct App {
     pub(crate) name: String,
     pub(crate) source: String,
     pub(crate) items: Items,
-    pub(crate) start: Mode,
-    /// The query the finder starts with, selected, so that what is typed first replaces it.
+    /// The word the finder's line starts with in place of the source's `{query}`, selected, so
+    /// that what is typed first replaces it.
     pub(crate) query: String,
     pub(crate) debounce: Duration,
     pub(crate) preview: Option<Preview>,
@@ -121,18 +121,11 @@ impl App {
             "items",
             &[("rows", Items::Rows), ("json", Items::Json)],
         )?;
-        let start = one_of(
-            name,
-            parts,
-            "start",
-            &[
-                ("filter", Mode::Filter),
-                ("command", Mode::Command),
-                ("minimal", Mode::Minimal),
-            ],
-        )?;
+        if let Some(error) = super::run::source_error(&source) {
+            return Err(format!("app {name}: {error}"));
+        }
         let query = part("query").unwrap_or_default().to_owned();
-        if !query.is_empty() && !source.contains("{query}") {
+        if !query.is_empty() && !source.contains(QUERY) {
             return Err(format!(
                 "app {name}: query is '{query}', but its source has no {{query}} to fill in: add one, or remove the query"
             ));
@@ -182,7 +175,6 @@ impl App {
             name: name.to_owned(),
             source,
             items,
-            start,
             query,
             debounce,
             preview,
@@ -300,7 +292,7 @@ pub(crate) fn chosen_sources(installed: impl Fn(&str) -> bool) -> BTreeMap<Strin
     } else if cfg!(windows) {
         "git ls-files --cached --others --exclude-standard"
     } else {
-        "find . -type f -not -path './.git/*' | cut -c3-"
+        "find . -type f -not -path './.git/*'"
     };
     let search = if installed("rg") {
         "rg -e {query}"
@@ -394,10 +386,7 @@ mod tests {
     #[test]
     fn files_lists_with_find_without_fd() {
         let sources = chosen_sources(|_| false);
-        assert_eq!(
-            sources["files"],
-            "find . -type f -not -path './.git/*' | cut -c3-"
-        );
+        assert_eq!(sources["files"], "find . -type f -not -path './.git/*'");
     }
 
     #[cfg(windows)]
@@ -442,7 +431,6 @@ mod tests {
             &parts(&[
                 ("source", "notion-search --json {query}"),
                 ("items", "json"),
-                ("start", "command"),
                 ("debounce", "300ms"),
                 ("preview", "markdown notion-fetch {id}"),
                 ("enter", "open $(notion-pull {id})"),
@@ -451,7 +439,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(app.items, Items::Json);
-        assert_eq!(app.start, Mode::Command);
         assert_eq!(app.debounce, Duration::from_millis(300));
         assert!(matches!(app.preview, Some(Preview::Markdown(ref c)) if c == "notion-fetch {id}"));
         let enter = app
@@ -471,6 +458,15 @@ mod tests {
         assert_eq!(
             error,
             "app notion: query is '.', but its source has no {query} to fill in: add one, or remove the query"
+        );
+    }
+
+    #[test]
+    fn a_sources_query_is_a_word_of_its_own() {
+        let error = App::parse("x", &parts(&[("source", "rg --regexp={query}")])).unwrap_err();
+        assert_eq!(
+            error,
+            "app x: {query} must be in its source once, as a word of its own: put spaces around it"
         );
     }
 

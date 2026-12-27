@@ -70,16 +70,12 @@ visit_context_lines = true
 # when nothing is unstaged; off, it opens at the top.
 status_cursor_on_changes = true
 
-# Show a finder's input row as a shell pipeline: the app's command piped to delta tui's own
-# filter, written `Δ`, as `<command> | Δ <filter>`, the text the input mode edits in its place and
-# the rest dim. Off, the row is only what the input mode edits: the command, or the filter.
-finder_pipeline = true
-
-# How a finder's filter matches what is typed. As in fzf, a row must match every term, terms
-# being separated by spaces (`\ ` is a space in a term); `'term` matches the term exactly,
-# `^term` at the row's start, `term$` at its end, and `!term` matches rows without the term; a
-# term with a capital letter matches case. Other terms match fuzzily: their letters in order,
-# anywhere in the row. `true` makes other terms match exactly instead, and `'term` fuzzily, as
+# How a finder's filter, `Δ <terms>` at the end of its line, matches when the finder opens. As in
+# fzf, a row must match every term, terms being separated by spaces (`\ ` is a space in a term);
+# `'term` matches the term exactly, `^term` at the row's start, `term$` at its end, and `!term`
+# matches rows without the term; a term with a capital letter matches case. Other terms match
+# fuzzily: their letters in order, anywhere in the row. `true` starts the filter as
+# `Δ --exact`, which makes other terms match exactly instead, and `'term` fuzzily, as
 # `fzf --exact` does.
 finder_exact = false
 
@@ -265,31 +261,29 @@ image_commands = {}
 confirm_discard = "line"
 
 # Finder apps, by name. `.` opens `files`; `feature-key = <name> <key>` opens any app with a key.
-# In git config each part is `app = <name> <part> <value>`. The parts:
+# A finder's line is the app's command, then `| Δ ""`, its filter, `delta tui filter`; the line
+# is edited as plain text, and its command runs again as it is edited while it is the app's own
+# command, or one delta tui has checked only reads. In git config each part is
+# `app = <name> <part> <value>`. The parts:
 #   source   - a shell command, run in the project's root, whose output lines are the items,
 #              or `provider config`, a list delta tui gives: its settings, as JSON lines with
 #              the fields `name`, `description`, `default` and `value`. A `{query}` in a
-#              command is filled in with the query, typed between its quotes in the
-#              command, and while there is none, the source does not run. files and search
-#              have none here: delta tui chooses theirs by what is installed. files lists with
-#              fd, else with find (on Windows, git ls-files); search searches with rg, else
-#              with git grep.
+#              command, a word of its own, is where the line has a word to type, between
+#              single quotes; while it is empty, the command lists nothing. files and search
+#              have no source here: delta tui chooses theirs by what is installed. files lists
+#              with fd, else with find (on Windows, git ls-files); search searches with rg,
+#              else with git grep.
 #   items    - how its lines are read: `rows` (the default), read by what the command prints:
 #              paths, each with the fields `text`, `file` and an empty `line`, shown as a tree
 #              by ctrl+l; search results, drawn by delta, each with `text`, `file` and `line`;
 #              or other text, each with `text`. delta tui knows what rg, grep, git grep, git
 #              ls-files, fd, find and ls print from their options, and decides any other
-#              command's from its first rows; it won't run one that changes files or runs
-#              other commands, as a finder runs its command again on every edit. Or `json`,
-#              each line an object with `display`, optionally `match` (what the filter
-#              matches) and `id` (what keeps the cursor on the item when the list is made
-#              again), and any other fields.
-#   start    - the input mode the app starts in: `filter` (the default), `command`, where
-#              the text cursor starts at the end of the query, or `minimal`.
-#   query    - the query the app starts with, selected, so that what is typed first replaces
-#              it; none by default.
-#   debounce - how long typing in the query or the command must stop before the source runs
-#              again, e.g. `300ms`.
+#              command's from its first rows. Or `json`, each line an object with `display`,
+#              optionally `match` (what the filter matches) and `id` (what keeps the cursor on
+#              the item when the list is made again), and any other fields.
+#   query    - the word the line starts with in place of `{query}`, selected, so that what is
+#              typed first replaces it; none by default.
+#   debounce - how long typing must stop before the line's command runs again, e.g. `300ms`.
 #   preview  - `file <path> [<line>]`, `markdown <command>`, or `rows <command>`, whose output
 #              is shown as it is, colors included.
 #   <key>    - what the key, such as `enter` or `ctrl+o`, does with the selected item:
@@ -297,12 +291,13 @@ confirm_discard = "line"
 #              `alt-edit <path> [<line>]` the alt editor, `review <number or URL>` checks a
 #              GitHub PR out and opens its review, `run <command>` runs a shell command, and
 #              `op replace` replaces the matches of an rg command in the files of the rows
-#              listed with what is typed. left and right move the text cursor, so an app cannot
-#              bind them.
+#              listed with what is typed. enter does its action once the list is the line's
+#              output, and otherwise runs the line. left and right move the text cursor, so an
+#              app cannot bind them.
 # `{name}` is filled in with the selected item's field of that name, quoted for the shell. An
 # argument written `$(<command>)` is what the command prints.
-# files and search are one pipeline, a command and a filter, started differently: files listing
-# every file, to filter; search searching with a query, starting as `.`, every line.
+# files and search are one kind of line, a command and a filter, started differently: files
+# listing every file, to filter; search searching with a query, starting as `.`, every line.
 [general.apps.files]
 preview = "file {file} {line}"
 enter = "open {file} {line}"
@@ -310,7 +305,6 @@ enter = "open {file} {line}"
 
 # `,` opens search.
 [general.apps.search]
-start = "command"
 query = "."
 preview = "file {file} {line}"
 enter = "open {file} {line}"
@@ -331,7 +325,6 @@ enter = "review {number}"
 [general.apps.issues]
 source = '''gh issue list --state all --search {query} --json number,title,author,url,state --jq '.[] | {display: "#\(.number) \(.title) (\(.state | ascii_downcase), \(.author.login))", id: (.number | tostring), number: (.number | tostring), url}''''
 items = "json"
-start = "command"
 debounce = "300ms"
 preview = '''markdown gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))''''
 enter = '''open $(f="$(git rev-parse --git-common-dir)/delta/issues/{number}.md" && mkdir -p "$(dirname "$f")" && gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))' > "$f" && echo "$f")'''
@@ -362,6 +355,9 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 # The line between the screen and what is drawn under it: a menu, a prompt, or
 # the log of commands run.
 separator = { mods = "DIM" }
+# The box around a finder's line while it runs again as it is edited: dimmed, as the separator
+# is, while its command may do more than read, and runs only on enter.
+finder_live = { fg = "green" }
 
 # A message saying what was done.
 info_msg = { fg = "green", mods = "BOLD" }
@@ -552,11 +548,10 @@ picker.cancel = ["esc", "ctrl+c"]
 # In theme mode, switch between the one row showing the theme on screen and the
 # list of every theme, where typing searches them.
 picker.toggle_list = ["ctrl+l"]
-# In a finder, move to the next input mode, and back: the command, with the text cursor at the
-# end of the query; the filter; and the minimal row, which edits the query alone in its command,
-# with no filter, or, with no query, the filter alone.
-picker.switch_input = ["tab"]
-picker.switch_input_back = ["shift+tab"]
+# In a finder's live line, move the text cursor to the next place a search is changed, and back:
+# the search pattern, or the word in place of the app's `{query}`, and the filter's terms.
+picker.next_stop = ["tab"]
+picker.previous_stop = ["shift+tab"]
 # Cancel in theme mode's one row, where letters are not typed, and in the
 # `renderer_features` list, where a letter sets a key.
 picker.quit = ["q"]

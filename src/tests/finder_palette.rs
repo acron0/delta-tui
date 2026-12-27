@@ -11,7 +11,7 @@ fn alt_slash_lists_every_key_with_what_it_does() {
 
     ctx.update(&mut app, keys("<alt+/>branch"));
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "branch");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "branch");
     assert!(
         finder
             .items()
@@ -43,7 +43,7 @@ fn opened_from_search_it_lists_searchs_keys() {
 
     for key in ["enter", "ctrl+r", "tab", "shift+tab"] {
         ctx.update(&mut app, keys(&format!("<ctrl+u>{key}")));
-        let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == key);
+        let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == key);
         assert!(
             finder
                 .items()
@@ -64,9 +64,11 @@ fn choosing_a_finders_key_does_it_in_the_finder() {
     ctx.update(&mut app, keys("<alt+/>tab<enter>"));
 
     let finder = ctx.finder();
+    let state = finder.state();
+    assert_eq!(state.name, "search", "{finder:#?}");
     assert_eq!(
-        (finder.state().name.as_str(), finder.state().mode),
-        ("search", "filter"),
+        state.position,
+        state.line.chars().count() - 1,
         "{finder:#?}"
     );
 }
@@ -94,7 +96,7 @@ fn feature_keys_are_listed_with_what_they_do() {
     let mut app = ctx.init_app();
 
     ctx.update(&mut app, keys("<alt+/>record"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "record");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "record");
     assert!(
         finder
             .items()
@@ -104,7 +106,7 @@ fn feature_keys_are_listed_with_what_they_do() {
     );
 
     ctx.update(&mut app, keys("<ctrl+u>prs"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "prs");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "prs");
     assert!(
         finder
             .items()
@@ -130,11 +132,11 @@ fn the_palette_opens_with_the_key_it_is_bound_to() {
     let mut app = ctx.init_app();
 
     ctx.update(&mut app, keys("<f1>branch"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "branch");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "branch");
     assert_eq!(finder.state().name, "Keys", "{finder:#?}");
 
     ctx.update(&mut app, keys("<esc>,<f1>ctrl+s"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "ctrl+s");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "ctrl+s");
     assert_eq!(finder.state().name, "Keys", "{finder:#?}");
 }
 

@@ -3,8 +3,83 @@
 
 use std::ops::Range;
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::text_input::TextInput;
+
 /// What the line shows in place of a command for rows piped to delta tui.
 pub(crate) const STDIN: &str = "<stdin>";
+
+/// The line as it is edited, with readline's keys, as every text input in delta tui is.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Line {
+    pub(crate) input: TextInput,
+    /// The chars selected: the first key that edits replaces them, or deletes them if it
+    /// deletes, and any other key unselects them.
+    pub(crate) selected: Option<Range<usize>>,
+}
+
+impl Line {
+    /// `text`, the text cursor at `cursor`, with `selected` selected.
+    pub(crate) fn new(text: String, cursor: usize, selected: Option<Range<usize>>) -> Self {
+        let mut input = TextInput::default();
+        input.value = text;
+        input.move_to(cursor);
+        Self { input, selected }
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        &self.input.value
+    }
+
+    pub(crate) fn position(&self) -> usize {
+        self.input.position()
+    }
+
+    /// Put the text cursor at `position`, unselecting what is selected.
+    pub(crate) fn move_to(&mut self, position: usize) {
+        self.selected = None;
+        self.input.move_to(position);
+    }
+
+    /// Edit the line as `key` says; whether its text changed.
+    pub(crate) fn key(&mut self, key: KeyEvent) -> bool {
+        let inserts = matches!(
+            (key.code, key.modifiers),
+            (KeyCode::Char(_), KeyModifiers::NONE | KeyModifiers::SHIFT)
+        );
+        self.edit(|input| input.handle_key_event(key), inserts)
+    }
+
+    /// Insert `text` at the text cursor, in place of what is selected; whether the text changed.
+    pub(crate) fn paste(&mut self, text: &str) -> bool {
+        self.edit(|input| input.insert_str(text), true)
+    }
+
+    /// Edit the line as `apply` edits a text input, which `inserts` text or not: an edit takes
+    /// what is selected away first, and does no more unless it inserts.
+    fn edit(&mut self, apply: impl Fn(&mut TextInput), inserts: bool) -> bool {
+        let before = self.input.value.clone();
+        if let Some(selected) = self.selected.take() {
+            let mut edited = self.input.clone();
+            apply(&mut edited);
+            if edited.value != before {
+                let chars: Vec<char> = before.chars().collect();
+                self.input.value = chars[..selected.start]
+                    .iter()
+                    .chain(&chars[selected.end..])
+                    .collect();
+                self.input.move_to(selected.start);
+                if inserts {
+                    apply(&mut self.input);
+                }
+                return true;
+            }
+        }
+        apply(&mut self.input);
+        self.input.value != before
+    }
+}
 
 /// A word of a command line, as the shell reads it.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,8 +101,30 @@ pub(crate) enum Token {
     Word(Word),
     /// `|`, at these chars.
     Pipe(Range<usize>),
-    /// Any other of the shell's operators, such as `;`, `&&`, `>` or `(`, at these chars.
-    Operator(Range<usize>),
+    /// Any other of the shell's operators, such as `;`, `&&`, `>` or `(`, or a comment.
+    Operator {
+        text: String,
+        span: Range<usize>,
+    },
+}
+
+impl Token {
+    fn start(&self) -> usize {
+        match self {
+            Token::Word(word) => word.span.start,
+            Token::Pipe(span) | Token::Operator { span, .. } => span.start,
+        }
+    }
+
+    /// Whether the shell reads `self` as it reads `other`: the same word, or the same operator.
+    pub(crate) fn same_as(&self, other: &Token) -> bool {
+        match (self, other) {
+            (Token::Word(a), Token::Word(b)) => a.value == b.value && a.expands == b.expands,
+            (Token::Pipe(_), Token::Pipe(_)) => true,
+            (Token::Operator { text: a, .. }, Token::Operator { text: b, .. }) => a == b,
+            _ => false,
+        }
+    }
 }
 
 /// The shell's operators, longest first.
@@ -51,11 +148,17 @@ pub(crate) fn lex(line: &str) -> Result<Vec<Token>, String> {
             let span = i..i + len;
             tokens.push(match chars[i] == '|' && len == 1 {
                 true => Token::Pipe(span),
-                false => Token::Operator(span),
+                false => Token::Operator {
+                    text: chars[span.clone()].iter().collect(),
+                    span,
+                },
             });
             i += len;
         } else if chars[i] == '#' {
-            tokens.push(Token::Operator(i..chars.len()));
+            tokens.push(Token::Operator {
+                text: chars[i..].iter().collect(),
+                span: i..chars.len(),
+            });
             break;
         } else {
             let word = word_at(&chars, i)?;
@@ -213,6 +316,8 @@ fn substitution_end(chars: &[char], open: usize) -> Result<usize, String> {
 pub(crate) struct Parsed {
     /// What comes before the filter, trimmed: empty if nothing does.
     pub(crate) command: String,
+    /// The command's parts.
+    pub(crate) tokens: Vec<Token>,
     /// The command's words, if it is only words that the shell gives as they are: a program and
     /// its arguments, run without a shell.
     pub(crate) words: Option<Vec<Word>>,
@@ -266,7 +371,7 @@ pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
         .to_owned();
     let command_tokens = &tokens[..tokens
         .iter()
-        .position(|token| token_start(token) >= command_end)
+        .position(|token| token.start() >= command_end)
         .unwrap_or(tokens.len())];
     let words = command_tokens
         .iter()
@@ -278,15 +383,24 @@ pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
         .filter(|words| !words.is_empty());
     Ok(Parsed {
         command,
+        tokens: command_tokens.to_vec(),
         words,
         filter,
     })
 }
 
-fn token_start(token: &Token) -> usize {
-    match token {
-        Token::Word(word) => word.span.start,
-        Token::Pipe(span) | Token::Operator(span) => span.start,
+/// The parsed line of a finder whose line is only its filter, as a chooser's is: `line`'s terms,
+/// matched exactly if `exact`.
+pub(crate) fn filter_alone(line: &str, exact: bool) -> Parsed {
+    Parsed {
+        command: String::new(),
+        tokens: vec![],
+        words: None,
+        filter: Some(Filter {
+            terms: line.to_owned(),
+            exact,
+            stop: line.chars().count(),
+        }),
     }
 }
 
@@ -364,7 +478,7 @@ mod tests {
             .map(|token| match token {
                 Token::Word(word) => word.value,
                 Token::Pipe(_) => "|".to_owned(),
-                Token::Operator(span) => line.chars().skip(span.start).take(span.len()).collect(),
+                Token::Operator { text, .. } => text,
             })
             .collect()
     }

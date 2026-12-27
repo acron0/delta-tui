@@ -3,6 +3,7 @@
 //! at their line. Commands delta tui knows (`crate::commands`) are read as their options say;
 //! any other command by its first rows.
 
+use super::finder::settle;
 use super::*;
 use crate::app::App;
 
@@ -54,7 +55,7 @@ fn files_command_edited_to_a_search_lists_matches_that_open_at_their_line() {
     let mut app = ctx.init_app();
     ctx.update(
         &mut app,
-        keys(".<shift+tab><ctrl+u>git grep -n --untracked the.zzneedle"),
+        keys(".<ctrl+u>git grep -n --untracked the.zzneedle"),
     );
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
@@ -90,60 +91,40 @@ fn search_listing_paths_offers_the_tree() {
     assert!(ctx.finder().state().tree, "{}", ctx.redact_buffer());
 }
 
-/// A search given on the command line has its pattern as its query: the command keeps a slot
-/// for it, and the minimal row edits it.
+/// A search given on the command line has its pattern where tab stops, as its model says.
 #[test]
-fn a_search_given_on_the_command_line_has_its_pattern_as_its_query() {
+fn a_search_given_on_the_command_line_has_a_tab_stop_at_its_pattern() {
     let mut ctx = setup_clone!();
     files(&ctx);
     let mut app = given(&mut ctx, &["git", "grep", "-n", "--untracked", "zzneedle"]);
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
 
-    let state = ctx.finder().state().clone();
-    assert_eq!(
-        (state.command.as_str(), state.query.as_str()),
-        ("git grep -n --untracked {query}", "zzneedle")
-    );
-
-    // The minimal row, from the filter.
-    ctx.update(&mut app, keys("<tab>"));
-    assert_eq!(ctx.finder().state().mode, "minimal");
     ctx.update(
         &mut app,
-        keys("<backspace><backspace><backspace><backspace><backspace><backspace>"),
+        keys("<tab><backspace><backspace><backspace><backspace><backspace><backspace>"),
     );
-    let state = ctx.finder().state().clone();
-    assert_eq!(state.query, "zz");
+    assert_eq!(
+        ctx.finder().state().line,
+        "git grep -n --untracked zz | Δ \"\""
+    );
 }
 
-/// A command that changes files or runs other commands is not run, as a finder runs its command
-/// again on every edit.
+/// A command given on the command line that may do more than read runs once, as if enter were
+/// pressed on it, and is not live.
 #[test]
-fn a_command_that_changes_files_is_not_run() {
+fn a_command_given_that_may_do_more_than_read_runs_once() {
     let mut ctx = setup_clone!();
     files(&ctx);
-    let mut app = given(&mut ctx, &["find", "zz-dir", "-type", "f", "-delete"]);
+    let mut app = given(
+        &mut ctx,
+        &["sh", "-c", "echo run >> runs; echo zz-dir/bench-history"],
+    );
 
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.list.iter().any(|row| row.contains("changes files"))
-    });
-    assert!(ctx.dir.join("zz-dir/bench-history").exists());
-}
-
-/// A command whose output is not one path or match per row, such as counts, is not listed: the
-/// list says so.
-#[test]
-fn a_command_that_prints_no_rows_is_not_listed() {
-    let mut ctx = setup_clone!();
-    files(&ctx);
-    let mut app = given(&mut ctx, &["git", "grep", "-c", "--untracked", "zzneedle"]);
-
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder
-            .list
-            .iter()
-            .any(|row| row.contains("doesn't print one path or match per line"))
-    });
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert!(!finder.state().live, "{finder:#?}");
+    ctx.update(&mut app, keys("x"));
+    settle(&mut ctx, &mut app);
+    assert_eq!(fs::read_to_string(ctx.dir.join("runs")).unwrap(), "run\n");
 }
 
 /// The rows of a command delta tui has no model of are read by what they are: paths as paths,

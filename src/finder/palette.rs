@@ -111,12 +111,12 @@ fn finder_keys(app: &App, finder: &super::Finder) -> Vec<(String, String)> {
         (&bindings.next, "move the cursor down"),
         (&bindings.previous, "move the cursor up"),
         (
-            &bindings.switch_input,
-            "edit the next of the command, the filter and the minimal row",
+            &bindings.next_stop,
+            "move the text cursor to the next of the search pattern and the filter",
         ),
         (
-            &bindings.switch_input_back,
-            "edit the one before of the command, the filter and the minimal row",
+            &bindings.previous_stop,
+            "move the text cursor to the one before of the search pattern and the filter",
         ),
         (
             &bindings.toggle_list,
@@ -134,7 +134,7 @@ fn finder_keys(app: &App, finder: &super::Finder) -> Vec<(String, String)> {
             ));
         }
     }
-    keys.push(("alt+up".to_owned(), "what was typed before".to_owned()));
-    keys.push(("alt+down".to_owned(), "what was typed after".to_owned()));
+    keys.push(("alt+up".to_owned(), "the line typed before".to_owned()));
+    keys.push(("alt+down".to_owned(), "the line typed after".to_owned()));
     keys
 }

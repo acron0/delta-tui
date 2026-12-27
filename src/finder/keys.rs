@@ -1,5 +1,5 @@
-//! What is pressed in a finder: moving, switching mode or presentation, coming out, typing, the
-//! mouse, and the actions of the app's keys.
+//! What is pressed in a finder: moving, switching presentation, coming out, editing the line,
+//! enter, the mouse, and the actions of the app's keys.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -34,8 +34,8 @@ const LISTED_WITHIN: Duration = Duration::from_secs(2);
 #[derive(Clone, Copy, PartialEq)]
 enum Shared {
     ToggleTree,
-    SwitchInput,
-    SwitchInputBack,
+    NextStop,
+    PreviousStop,
     Next,
     Previous,
     Cancel,
@@ -46,8 +46,8 @@ enum Shared {
 fn shared(bindings: &PickerBindings, combo: &KeyCombo) -> Option<Shared> {
     [
         (&bindings.toggle_list, Shared::ToggleTree),
-        (&bindings.switch_input, Shared::SwitchInput),
-        (&bindings.switch_input_back, Shared::SwitchInputBack),
+        (&bindings.next_stop, Shared::NextStop),
+        (&bindings.previous_stop, Shared::PreviousStop),
         (&bindings.next, Shared::Next),
         (&bindings.previous, Shared::Previous),
         (&bindings.cancel, Shared::Cancel),
@@ -58,8 +58,8 @@ fn shared(bindings: &PickerBindings, combo: &KeyCombo) -> Option<Shared> {
     .map(|(_, shared)| shared)
 }
 
-/// What a key does in a finder: moving, switching mode or presentation, coming out, and what
-/// the app gives the key; the rest edit what is typed.
+/// What a key does in a finder: moving, switching presentation, coming out, enter, and what the
+/// app gives the key; the rest edit the line.
 pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<()> {
     if key.kind != KeyEventKind::Press {
         return Ok(());
@@ -84,31 +84,48 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
     // In the list, left and right move the text cursor, by a word with alt or ctrl, and do
     // nothing else.
     if matches!(key.code, KeyCode::Left | KeyCode::Right) {
-        finder.edit(|input| input.handle_key_event(key));
+        finder.key(key);
         return Ok(());
     }
     match shared {
         Some(Shared::ToggleTree) => finder.toggle_tree(),
-        Some(Shared::SwitchInput) => finder.switch_mode(false),
-        Some(Shared::SwitchInputBack) => finder.switch_mode(true),
+        Some(Shared::NextStop) => finder.move_to_stop(false),
+        Some(Shared::PreviousStop) => finder.move_to_stop(true),
         Some(Shared::Next) => finder.list.next(),
         Some(Shared::Previous) => finder.list.previous(),
         Some(Shared::Cancel) => close(app)?,
         Some(Shared::Done) if matches!(finder.source, Source::Chooser(_)) => {
             choose_selected(app, term)?
         }
+        Some(Shared::Done) => enter(app, term, action)?,
         _ => match action {
             Some(action) => act(app, term, action)?,
             None if (key.code, key.modifiers) == (KeyCode::Up, KeyModifiers::ALT) => {
-                let kind = finder.history_kind(finder.browsing());
+                let kind = finder.history_kind();
                 let entries = app.state.prompt.history(&kind)?;
                 finder_mut(app).unwrap().history_previous(entries);
             }
             None if (key.code, key.modifiers) == (KeyCode::Down, KeyModifiers::ALT) => {
                 finder.history_next();
             }
-            None => finder.edit(|input| input.handle_key_event(key)),
+            None => finder.key(key),
         },
+    }
+    Ok(())
+}
+
+/// enter: the app's main `action` on the selected item once the list is the line's output, and
+/// otherwise the line run.
+fn enter(app: &mut App, term: &mut Term, action: Option<Action>) -> Res<()> {
+    let finder = finder_mut(app).unwrap();
+    if finder.is_current() {
+        return match action {
+            Some(action) => act(app, term, action),
+            None => Ok(()),
+        };
+    }
+    if let Err(error) = finder.submit() {
+        app.display_error(error);
     }
     Ok(())
 }
@@ -206,7 +223,7 @@ pub(crate) fn paste(app: &mut App, text: &str) {
     if let Some(finder) = finder_mut(app) {
         // Nothing is typed in the tree.
         if finder.tree.is_none() {
-            finder.edit(|input| input.insert_str(text));
+            finder.paste(text);
         }
     }
 }
@@ -250,7 +267,7 @@ fn choose_selected(app: &mut App, term: &mut Term) -> Res<()> {
     let Source::Chooser(chooser) = &finder.source else {
         unreachable!("only a chooser chooses");
     };
-    let typed = finder.input.value.as_str();
+    let typed = finder.filter();
     let value = match finder.list.selected_item() {
         Some(item) => item.fields.get("id").cloned(),
         None if chooser.typed && !typed.is_empty() => Some(typed.to_owned()),
@@ -274,14 +291,13 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
         return Ok(());
     }
     let finder = finder_mut(app).unwrap();
-    let typed = finder.input.value.as_str().to_owned();
+    let typed = finder.filter().to_owned();
     let fields = match finder.selected_fields() {
         Some(fields) => fields,
         // A path typed in the filter of paths that matches nothing is a new file to make, by a
         // key that edits.
         None if finder.list.kind() == Some(super::Kind::Paths)
             && finder.tree.is_none()
-            && finder.edits_filter()
             && action.target == Target::Edit
             && !typed.is_empty() =>
         {
@@ -403,17 +419,17 @@ fn create(path: &Path) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-/// Replace every match of the finder's command, an rg command, in the files of the rows listed,
-/// with what the user types.
+/// Replace every match of what the list lists, an rg command's matches, in the files of the
+/// rows listed, with what the user types.
 fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
     let finder = finder_mut(app).unwrap();
-    let Some(command) = finder.row.filled_in() else {
-        return Ok(());
+    let argv = match finder.list.job().map(|job| &job.exec) {
+        Some(super::run::Exec::Argv(argv)) if replace::can_replace(argv) => argv.clone(),
+        _ => {
+            app.display_error("Replace needs rg: search with rg to replace");
+            return Ok(());
+        }
     };
-    if !replace::can_replace(&command) {
-        app.display_error("Replace needs rg: search with rg to replace");
-        return Ok(());
-    }
     if !wait_listed(app, term) {
         return Ok(());
     }
@@ -448,7 +464,7 @@ fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
         let path = path.to_string_lossy();
         listed.contains(path.strip_prefix("./").unwrap_or(&path))
     };
-    match replace::replace(&command, &replacement, &run_in, &listed) {
+    match replace::replace(&argv, &replacement, &run_in, &listed) {
         Ok(done) => app.display_info(done),
         Err(error) => app.display_error(error),
     }
@@ -458,9 +474,9 @@ fn replace_matches(app: &mut App, term: &mut Term) -> Res<()> {
     Ok(())
 }
 
-/// Remember what was typed in the finder, as it is closed or an item is gone to.
+/// Remember the line, if it was edited, as the finder is closed or an item is gone to.
 fn remember_typed(app: &mut App) -> Res<()> {
-    for (kind, typed) in finder_mut(app).unwrap().typed_to_remember() {
+    if let Some((kind, typed)) = finder_mut(app).unwrap().typed_to_remember() {
         app.state.prompt.remember(&kind, &typed)?;
     }
     Ok(())

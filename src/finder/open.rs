@@ -1,14 +1,15 @@
 //! Making finders: an app's, over what is given on the command line or piped in, and the
 //! choosers menus open.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 use crate::{Res, app::App, screen::Screen, term::Term};
 
-use super::command_row::QUERY;
-use super::{Finder, Mode, Source, app, list};
+use super::line::{self, Line};
+use super::run::{self, QUERY};
+use super::{Finder, Source, Start, app, list};
 
 /// What a finder opened to choose something does with what is chosen: the item's value, or
 /// what is typed.
@@ -42,8 +43,7 @@ pub(crate) enum Given {
 }
 
 /// A screen of the finder app `name` in a terminal of `size`, its source run in the project's
-/// root, or what is wrong. What is `given` is listed instead of the app's source, with the
-/// finder starting in its filter.
+/// root, or what is wrong. What is `given` is listed instead of the app's source.
 pub(crate) fn finder_screen(
     app: &App,
     size: (u16, u16),
@@ -53,7 +53,7 @@ pub(crate) fn finder_screen(
     let Some(parts) = app.state.config.general.apps.get(name) else {
         return Err(format!("There is no finder app called {name}"));
     };
-    let mut definition = app::App::parse(name, parts)?;
+    let definition = app::App::parse(name, parts)?;
     let root = app.state.workspace_root().map_err(|e| e.to_string())?;
     let reading = match definition.items {
         app::Items::Json => list::Reading::Json,
@@ -68,7 +68,7 @@ pub(crate) fn finder_screen(
                 ));
             };
             list::Reading::Rows(list::Grep {
-                command: shell_words::join(command),
+                argv: command.clone(),
                 env: drawing
                     .get_envs()
                     .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())))
@@ -76,63 +76,132 @@ pub(crate) fn finder_screen(
             })
         }
     };
-    // What is given starts in the filter.
-    if given.is_some() {
-        definition.start = Mode::Filter;
-        definition.query = String::new();
-    }
-    let (dir, source, rows) = match given {
-        // A provider's list is made here, and has no command.
-        None => match app::provider_of(&definition.source) {
-            Some(provider) => (
-                String::new(),
+    let exact = app.state.config.general.finder_exact;
+    let start = match given {
+        // A provider's list is made here, and the line is only its filter.
+        None if let Some(provider) = app::provider_of(&definition.source) => {
+            let rows = provided(app, provider, &root)?;
+            given_rows(
                 Source::Provider,
-                Some(provided(app, provider, &root)?),
-            ),
-            None => (String::new(), Source::Command, None),
-        },
-        Some(Given::Command { command, dir }) => {
-            // A search's pattern is its query, as `{query}` is search's.
-            match with_query(&command) {
-                Some((source, query)) => {
-                    definition.source = source;
-                    definition.query = query;
-                }
-                None => definition.source = command,
-            }
-            (dir, Source::Command, None)
+                &rows,
+                Line::default(),
+                root,
+                reading,
+                exact,
+            )
         }
-        Some(Given::Rows { text, dir }) => (dir, Source::Stdin, Some(text)),
+        None => {
+            let line = first_line(&definition.source, &definition.query, exact);
+            let parsed = line::parse(line.text()).map_err(|error| format!("{name}: {error}"))?;
+            // The app's own command, which runs without enter as its user chose it.
+            let job = run::live(&parsed, &definition.source)
+                .map_err(|error| format!("{name}: {error}"))?;
+            let runs = list::Runs {
+                root: root.clone(),
+                dir: String::new(),
+                reading,
+            };
+            Start {
+                source: Source::Line,
+                line,
+                live: true,
+                listed: job.as_ref().map(|job| job.text.clone()),
+                list: list::List::of_job(job, runs),
+                exact,
+                root,
+            }
+        }
+        // A command given on the command line runs as if enter were pressed on it.
+        Some(Given::Command { command, dir }) => {
+            let line = with_filter(&command, exact);
+            let parsed = line::parse(line.text()).map_err(|error| format!("{name}: {error}"))?;
+            let job = run::entered(&parsed, &definition.source);
+            let runs = list::Runs {
+                root: root.clone(),
+                dir,
+                reading,
+            };
+            Start {
+                source: Source::Line,
+                line,
+                live: job.as_ref().is_none_or(|job| job.live),
+                listed: job.as_ref().map(|job| job.text.clone()),
+                list: list::List::of_job(job, runs),
+                exact,
+                root,
+            }
+        }
+        Some(Given::Rows { text, dir }) => {
+            let runs = list::Runs {
+                root: root.clone(),
+                dir,
+                reading,
+            };
+            Start {
+                source: Source::Line,
+                line: with_filter(line::STDIN, exact),
+                live: false,
+                listed: Some(line::STDIN.to_owned()),
+                list: list::List::of_text(&text, runs),
+                exact,
+                root,
+            }
+        }
     };
-    let runs = list::Runs { root, dir, reading };
-    let finder = Finder::new(definition, runs, source, rows.as_deref());
-    screen_of(app, size, finder).map_err(|e| e.to_string())
+    screen_of(app, size, Finder::new(definition, start)).map_err(|e| e.to_string())
 }
 
-/// `command` with `{query}` in place of its search pattern, and the pattern, if delta tui
-/// knows where its pattern is (see [`crate::commands`]).
-fn with_query(command: &str) -> Option<(String, String)> {
-    let argv = list::simple_argv(command)?;
-    let model = crate::commands::model(&argv)?.ok()?;
-    let at = model.pattern?;
-    let pattern = argv[at].strip_prefix(&model.pattern_prefix)?.to_owned();
-    let words: Vec<String> = argv
-        .iter()
-        .enumerate()
-        .map(|(n, word)| match n == at {
-            true if model.pattern_prefix.is_empty() => QUERY.to_owned(),
-            true => format!("{}{QUERY}", shell_words::quote(&model.pattern_prefix)),
-            false => shell_words::quote(word).into_owned(),
-        })
-        .collect();
-    Some((words.join(" "), pattern))
+/// `command` followed by an empty filter, exact if `exact`, with the text cursor in its quotes:
+/// double quotes, in which fzf's `'`, `^`, `$` and `!` are what they are.
+fn with_filter(command: &str, exact: bool) -> Line {
+    let text = format!("{command} | Δ {}\"\"", if exact { "--exact " } else { "" });
+    let cursor = text.chars().count() - 1;
+    Line::new(text, cursor, None)
 }
 
-/// A screen in a terminal of `size` that is `finder`, its selected row and its filter as the
-/// config says.
+/// The line an app starts with: its source with `query` in place of `{query}`, between single
+/// quotes, in which a pattern typed there is what it is, and an empty filter. The text cursor is
+/// at the end of the query, which is selected, if the source has one; else in the filter.
+fn first_line(source: &str, query: &str, exact: bool) -> Line {
+    let Some((before, _)) = source.split_once(QUERY) else {
+        return with_filter(source, exact);
+    };
+    let quoted = format!("'{}'", query.replace('\'', "'\\''"));
+    let line = with_filter(&source.replacen(QUERY, &quoted, 1), exact);
+    let start = before.chars().count() + 1;
+    let end = start + quoted.chars().count() - 2;
+    let selected = (!query.is_empty()).then_some(start..end);
+    Line::new(line.text().to_owned(), end, selected)
+}
+
+/// How a finder over `rows`, given rather than run, starts, its line `line`.
+fn given_rows(
+    source: Source,
+    rows: &str,
+    line: Line,
+    root: PathBuf,
+    reading: list::Reading,
+    exact: bool,
+) -> Start {
+    let runs = list::Runs {
+        root: root.clone(),
+        dir: String::new(),
+        reading,
+    };
+    Start {
+        source,
+        line,
+        live: false,
+        listed: None,
+        list: list::List::of_text(rows, runs),
+        exact,
+        root,
+    }
+}
+
+/// A screen in a terminal of `size` that is `finder`, its selected row as the config says.
 fn screen_of(app: &App, size: (u16, u16), mut finder: Finder) -> Res<Screen> {
     finder.selected_background = selected_background(app);
-    finder.list.exact = app.state.config.general.finder_exact;
     let mut screen = Screen::new(
         std::sync::Arc::clone(&app.state.config),
         app.render_params(size),
@@ -241,21 +310,21 @@ pub(crate) fn choose(
         name: prompt.to_owned(),
         source: String::new(),
         items: app::Items::Json,
-        start: Mode::Filter,
         query: String::new(),
         debounce: Duration::ZERO,
         preview: None,
         keys: vec![],
     };
-    let runs = list::Runs {
-        root: app.state.workspace_root().unwrap_or_default(),
-        dir: String::new(),
-        reading: list::Reading::Json,
-    };
     let size = term.size().map_err(crate::error::Error::Term)?;
-    let source = Source::Chooser(Chooser { chosen, typed });
-    let finder = Finder::new(definition, runs, source, Some(&rows.join("\n")));
-    let screen = screen_of(app, size, finder)?;
+    let start = given_rows(
+        Source::Chooser(Chooser { chosen, typed }),
+        &rows.join("\n"),
+        Line::default(),
+        app.state.workspace_root().unwrap_or_default(),
+        list::Reading::Json,
+        app.state.config.general.finder_exact,
+    );
+    let screen = screen_of(app, size, Finder::new(definition, start))?;
     app.state.screens.push(screen);
     Ok(())
 }

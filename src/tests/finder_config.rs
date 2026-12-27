@@ -50,7 +50,9 @@ fn a_setting_is_found_by_what_it_does() {
 
     ctx.update(&mut app, keys(&format!("{KEY}besides the one enter")));
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "besides the one enter");
+    let finder = ctx.wait_for_finder(&mut app, |finder| {
+        finder.filter() == "besides the one enter"
+    });
     assert!(
         finder.selected().unwrap().starts_with("alt-editor"),
         "{finder:#?}"

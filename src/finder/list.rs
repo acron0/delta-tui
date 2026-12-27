@@ -11,6 +11,8 @@ use std::sync::{Arc, OnceLock};
 use nucleo::pattern::{CaseMatching, Normalization};
 use nucleo::{Matcher, Nucleo, Utf32Str};
 
+use super::run::{Exec, Job};
+use crate::commands::{Model, Output};
 use crate::diff_renderer::{Killer, LineKind};
 use crate::items::RenderedRow;
 use std::collections::HashMap;
@@ -389,47 +391,47 @@ impl Drop for Run {
     }
 }
 
-/// How a source whose items are grep rows is run, so that delta draws its rows: the command
-/// that runs delta drawing grep rows, and the environment delta draws in.
+/// How delta draws search results: delta drawing grep rows, and the environment it draws in.
 #[derive(Clone)]
 pub(crate) struct Grep {
-    pub(crate) command: String,
+    pub(crate) argv: Vec<String>,
     pub(crate) env: Vec<(OsString, OsString)>,
 }
 
 impl Grep {
-    /// delta drawing the grep rows on its input, told that `from` wrote them.
-    fn reading(&self, from: &str) -> String {
-        format!(
-            "{} --grep-input-from {}",
-            self.command,
-            shell_words::quote(from)
-        )
+    fn delta(&self) -> Command {
+        let mut delta = Command::new(&self.argv[0]);
+        delta
+            .args(&self.argv[1..])
+            .envs(self.env.iter().map(|(name, value)| (name, value)));
+        delta
     }
 
-    /// `command` run so that delta draws its rows: rg and git as delta's own subcommands, which
-    /// tell it most about what they print; any other command's output handed to delta, told what
-    /// wrote it.
-    fn drawing(&self, command: &str) -> String {
-        let program = command.split_whitespace().next();
-        if program.is_some_and(|program| DRAWN_BY_DELTA.contains(&program)) {
-            format!("{} {command}", self.command)
-        } else {
-            // Failing as the command does, not as delta does, in POSIX sh, which has no
-            // `pipefail`: the command's status goes out on fd 3 to the pipeline's last process,
-            // which exits with it, while delta draws on fd 4, the script's stdout. The command is
-            // a subshell, ended on a line of its own, so that `;`, `&&`, `exit` or a comment in
-            // it is all of it.
-            format!(
-                "{{ {{ {{ ( {command}\n) 3>&- 4>&-; echo $? >&3; }} | {} >&4 3>&- 4>&-; }} 3>&1 | {{ read s; exit \"${{s:-1}}\"; }}; }} 4>&1",
-                self.reading(command)
-            )
-        }
+    /// delta drawing the grep rows on its input, told that `from` wrote them.
+    fn reading(&self, from: &str) -> Command {
+        let mut delta = self.delta();
+        delta.arg("--grep-input-from").arg(from);
+        delta
+    }
+
+    /// `argv`, rg or git, run by delta as its own subcommand, which tells delta most about what
+    /// it prints.
+    fn running(&self, argv: &[String]) -> Command {
+        let mut delta = self.delta();
+        delta.args(argv);
+        delta
     }
 }
 
 /// The programs delta runs as its own subcommands, knowing what their output is.
 const DRAWN_BY_DELTA: [&str; 2] = ["rg", "git"];
+
+fn drawn_by_delta(argv: &[String]) -> bool {
+    Path::new(&argv[0])
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|program| DRAWN_BY_DELTA.contains(&program))
+}
 
 /// How a list's lines are read (an app's `items`).
 #[derive(Clone)]
@@ -459,7 +461,7 @@ pub(crate) struct Runs {
 
 pub(crate) struct List {
     /// What is run, if anything is.
-    command: Option<String>,
+    job: Option<Job>,
     runs: Runs,
     nucleo: Nucleo<Item>,
     run: Option<Run>,
@@ -474,8 +476,8 @@ pub(crate) struct List {
     /// the cursor back on once the new list is matched.
     returning_to: Option<(String, usize)>,
     filter: String,
-    /// Whether the filter matches each term as it is written (`finder-exact`, see [`exact`]).
-    pub(crate) exact: bool,
+    /// Whether the filter matches each term as it is written (see [`exact`]).
+    exact: bool,
     /// Whether, at the last tick, the run had finished before it and nucleo had matched everything.
     settled: bool,
     /// How many times the list has been replaced by a run of the command again.
@@ -505,15 +507,12 @@ fn nucleo<T: Send + Sync + 'static>() -> Nucleo<T> {
 }
 
 impl List {
-    /// The lines `command` prints, run under `sh -c` as `runs` says; none if there is no
-    /// command.
-    pub(crate) fn of_command(command: Option<String>, runs: Runs) -> Self {
+    /// The lines `job` prints, run as `runs` says; none if there is no job.
+    pub(crate) fn of_job(job: Option<Job>, runs: Runs) -> Self {
         let nucleo = nucleo();
-        let run = command
-            .as_ref()
-            .map(|command| start(command, &runs, &nucleo));
+        let run = job.as_ref().map(|job| start(job, &runs, &nucleo));
         Self {
-            command,
+            job,
             runs,
             nucleo,
             run,
@@ -532,7 +531,7 @@ impl List {
 
     /// The rows of `text`, read as `runs` says, with no command to run again.
     pub(crate) fn of_text(text: &str, runs: Runs) -> Self {
-        let mut list = Self::of_command(None, runs);
+        let mut list = Self::of_job(None, runs);
         let rows: Vec<&str> = text.lines().collect();
         let in_dir = list.runs.root.join(&list.runs.dir);
         let run = match &list.runs.reading {
@@ -547,7 +546,7 @@ impl List {
                 // Search results are drawn by delta, as a command's are, told that grep wrote
                 // them.
                 Kind::Matches => spawn(
-                    &grep.reading("grep"),
+                    grep.reading("grep"),
                     Some(text.to_owned()),
                     "grep",
                     Plan::Known(How::Kind(Kind::Matches), list.runs.dir.clone()),
@@ -576,22 +575,21 @@ impl List {
         self.run.as_ref().and_then(|run| run.kind.get().copied())
     }
 
-    /// Run `command` in place of the command before: the run before is killed, and this one's
-    /// lines replace the list as they arrive. With no command, the list is empty.
+    /// Run `job` in place of the job before: the run before is killed, and this one's lines
+    /// replace the list as they arrive.
     ///
     /// As in fzf, the list shown stays until the new run lists something or is done, so that the
     /// list does not empty and fill again on each key.
-    pub(crate) fn run(&mut self, command: Option<String>) {
+    pub(crate) fn run(&mut self, job: Job) {
         // The run before is killed, its list kept on screen.
         self.run = None;
-        match &command {
-            Some(command) => self.start_next(command, false),
-            None => {
-                self.next = None;
-                self.swap_in(nucleo(), None, false);
-            }
-        }
-        self.command = command;
+        self.start_next(&job, false);
+        self.job = Some(job);
+    }
+
+    /// What was run last, if anything was.
+    pub(crate) fn job(&self) -> Option<&Job> {
+        self.job.as_ref()
     }
 
     /// What the last run said when it failed.
@@ -599,18 +597,19 @@ impl List {
         self.failure.as_deref()
     }
 
-    /// Run the command again, keeping the list shown until the new run is done.
+    /// Run the job again if it runs without enter, keeping the list shown until the new run is
+    /// done.
     pub(crate) fn rerun(&mut self) {
-        if let Some(command) = self.command.clone() {
-            self.start_next(&command, true);
+        if let Some(job) = self.job.clone().filter(|job| job.live) {
+            self.start_next(&job, true);
         }
     }
 
-    /// Start a run of `command` whose list is to replace the one shown, as `returning` says
-    /// (see [`Next`]).
-    fn start_next(&mut self, command: &str, returning: bool) {
+    /// Start a run of `job` whose list is to replace the one shown, as `returning` says (see
+    /// [`Next`]).
+    fn start_next(&mut self, job: &Job, returning: bool) {
         let nucleo = nucleo();
-        let run = start(command, &self.runs, &nucleo);
+        let run = start(job, &self.runs, &nucleo);
         self.next = Some(Next {
             nucleo,
             run,
@@ -685,13 +684,14 @@ impl List {
             .map_or(row, |n| n as usize);
     }
 
-    /// Filter the list by `filter`.
-    pub(crate) fn set_filter(&mut self, filter: &str) {
-        if filter == self.filter {
+    /// Filter the list by `filter`, matching each term exactly if `exact`.
+    pub(crate) fn set_filter(&mut self, filter: &str, exact: bool) {
+        if filter == self.filter && exact == self.exact {
             return;
         }
-        let append = filter.starts_with(self.filter.as_str());
+        let append = filter.starts_with(self.filter.as_str()) && exact == self.exact;
         self.filter = filter.to_owned();
+        self.exact = exact;
         self.reparse(append);
         self.cursor = 0;
         self.settled = self.runs_done() && !self.nucleo.tick(TICK_MS).running;
@@ -811,114 +811,89 @@ impl List {
 }
 
 /// How a run's rows are to be read: as known before it runs, its paths from a directory within
-/// the project's root; or as its first rows decide, its search results drawn by delta as the
-/// `Grep` says.
+/// the project's root; as search results drawn by delta as the `Grep` says; or as its first rows
+/// decide, drawn by delta as the `Grep` says if they are search results.
 enum Plan {
     Known(How, String),
+    Draw(Grep),
     Decide(Grep),
 }
 
-/// Run `command` as `runs` says, adding each line it prints to `nucleo`: as its model says, if
-/// delta tui has one of it (see [`plan`]), else as its first rows decide. A command its model
-/// says changes files, or prints no rows, is not run.
-fn start(command: &str, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
+/// The process that runs `exec`.
+fn process(exec: &Exec) -> Command {
+    match exec {
+        Exec::Argv(argv) => {
+            let mut process = Command::new(&argv[0]);
+            // grep before 3.6 takes options from GREP_OPTIONS, which a command's check doesn't
+            // see.
+            process.args(&argv[1..]).env_remove("GREP_OPTIONS");
+            process
+        }
+        Exec::Script {
+            shell,
+            script,
+            args,
+        } => {
+            let mut process = Command::new(shell);
+            process.arg("-c").arg(script).arg(shell).args(args);
+            process
+        }
+        Exec::Nothing => unreachable!("nothing is run"),
+    }
+}
+
+/// Run `job` as `runs` says, adding each line it prints to `nucleo`: as its model says, if
+/// delta tui has one of it, else as its first rows decide.
+fn start(job: &Job, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
+    if job.exec == Exec::Nothing {
+        return Run::finished(None);
+    }
     let grep = match &runs.reading {
         Reading::Json => {
             let plan = Plan::Known(How::Json, runs.dir.clone());
-            return spawn(command, None, command, plan, runs, nucleo);
+            return spawn(process(&job.exec), None, &job.text, plan, runs, nucleo);
         }
         Reading::Rows(grep) => grep,
     };
-    match plan(command, &runs.root.join(&runs.dir)) {
-        Err(message) => Run::finished(Some(message)),
-        Ok(Some((Kind::Matches, _))) => {
-            let plan = Plan::Known(How::Kind(Kind::Matches), runs.dir.clone());
-            spawn(&grep.drawing(command), None, command, plan, runs, nucleo)
-        }
-        Ok(Some((kind, base))) => {
-            let plan = Plan::Known(How::Kind(kind), format!("{}{base}", runs.dir));
-            spawn(command, None, command, plan, runs, nucleo)
-        }
-        Ok(None) => spawn(
-            command,
-            None,
-            command,
-            Plan::Decide(grep.clone()),
-            runs,
-            nucleo,
+    let known = job
+        .model
+        .as_ref()
+        .and_then(|model| known(model, &runs.root.join(&runs.dir)));
+    let (process, plan) = match (&job.exec, known) {
+        (Exec::Argv(argv), Some((Kind::Matches, _))) if drawn_by_delta(argv) => (
+            grep.running(argv),
+            Plan::Known(How::Kind(Kind::Matches), runs.dir.clone()),
         ),
-    }
+        (exec, Some((Kind::Matches, _))) => (process(exec), Plan::Draw(grep.clone())),
+        (exec, Some((kind, base))) => (
+            process(exec),
+            Plan::Known(How::Kind(kind), format!("{}{base}", runs.dir)),
+        ),
+        (exec, None) => (process(exec), Plan::Decide(grep.clone())),
+    };
+    spawn(process, None, &job.text, plan, runs, nucleo)
 }
 
-/// What `command`, run in `in_dir`, prints, and the directory within `in_dir` its paths are
-/// from (empty, or ending in `/`), by its model, if delta tui has one of it: none for a command
-/// it has no model of, or one in the shell's syntax beyond a program and its arguments. What is
-/// wrong with running it in a finder, which runs its command again on every edit: an option the
-/// model does not know, output that is not one path or match per row, or changing files or
-/// running other commands.
-fn plan(command: &str, in_dir: &Path) -> Result<Option<(Kind, String)>, String> {
-    let Some(argv) = simple_argv(command) else {
-        return Ok(None);
-    };
-    let Some(model) = crate::commands::model(&argv) else {
-        return Ok(None);
-    };
-    let model = model.map_err(|error| format!("{error}: run {command} without delta tui"))?;
-    if model.runs_commands {
-        return Err(
-            "Won't run a command that changes files or runs other commands, as a finder runs its \
-             command again on every edit: run it without delta tui"
-                .to_owned(),
-        );
+/// What a command `model` is of prints, run in `in_dir`, and the directory within `in_dir` its
+/// paths are from (empty, or ending in `/`), if the model knows: not if it has options the model
+/// doesn't know, which may change what it prints, nor if it prints something other than rows.
+fn known(model: &Model, in_dir: &Path) -> Option<(Kind, String)> {
+    if !model.unknown_options.is_empty() {
+        return None;
     }
     let kind = match model.output {
-        crate::commands::Output::Paths => Kind::Paths,
-        crate::commands::Output::Matches => Kind::Matches,
-        crate::commands::Output::NotRows => {
-            return Err(
-                "This command doesn't print one path or match per line, so a finder can't list \
-                 it: remove the option that changes what it prints"
-                    .to_owned(),
-            );
-        }
+        Output::Paths => Kind::Paths,
+        Output::Matches => Kind::Matches,
+        Output::NotRows => return None,
     };
-    // An option the model doesn't know may change what the command prints: its rows say.
-    if !model.unknown_options.is_empty() {
-        return Ok(None);
-    }
     // ls prints the names in the directory it lists; a file it is given, as it is.
     let base = model
         .base
+        .as_ref()
         .filter(|base| in_dir.join(base).is_dir())
         .map(|base| format!("{}/", base.trim_end_matches('/')))
         .unwrap_or_default();
-    Ok(Some((kind, base)))
-}
-
-/// The words of `command` if it is a program and its arguments, quoted as the shell quotes
-/// them, and nothing else of the shell's: no pipe, list, redirection, substitution, variable,
-/// glob or grouping outside quotes. A glob such as `*.rs` would be expanded by the shell, so its
-/// words are not what the program is given.
-pub(crate) fn simple_argv(command: &str) -> Option<Vec<String>> {
-    let mut quote = None;
-    let mut escaped = false;
-    for c in command.chars() {
-        match (quote, c) {
-            _ if escaped => escaped = false,
-            (None, '\\') | (Some('"'), '\\') => escaped = true,
-            (None, '\'' | '"') => quote = Some(c),
-            (Some(open), _) if c == open => quote = None,
-            (
-                None,
-                '|' | '&' | ';' | '<' | '>' | '$' | '`' | '(' | ')' | '*' | '?' | '[' | '{' | '~',
-            )
-            | (Some('"'), '$' | '`') => return None,
-            _ => {}
-        }
-    }
-    shell_words::split(command)
-        .ok()
-        .filter(|argv| !argv.is_empty())
+    Some((kind, base))
 }
 
 /// Add the item each of `lines` is, read as `how` says, to `injector`, skipping blank lines;
@@ -961,11 +936,8 @@ fn draw(
     dir: &str,
     injector: &nucleo::Injector<Item>,
 ) -> Option<String> {
-    let mut delta = Command::new("sh");
+    let mut delta = grep.reading(command);
     delta
-        .arg("-c")
-        .arg(grep.reading(command))
-        .envs(grep.env.iter().map(|(name, value)| (name, value)))
         .current_dir(root.join(dir))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -996,10 +968,10 @@ fn draw(
     unreadable
 }
 
-/// Run `script` under `sh -c`, given `input`, as `runs` says, adding each line it prints to
-/// `nucleo`, read as `plan` says; `command` is what it runs, as messages say.
+/// Run `process`, given `input`, as `runs` says, adding each line it prints to `nucleo`, read as
+/// `plan` says; `command` is what it runs, as messages say.
 fn spawn(
-    script: &str,
+    mut process: Command,
     input: Option<String>,
     command: &str,
     plan: Plan,
@@ -1007,13 +979,6 @@ fn spawn(
     nucleo: &Nucleo<Item>,
 ) -> Run {
     let (root, dir) = (runs.root.clone(), runs.dir.clone());
-    let mut sh = Command::new("sh");
-    sh.arg("-c").arg(script);
-    // A script drawing search results runs delta, in the environment it draws in.
-    if let (Reading::Rows(grep), Plan::Known(How::Kind(Kind::Matches), _)) = (&runs.reading, &plan)
-    {
-        sh.envs(grep.env.iter().map(|(name, value)| (name, value)));
-    }
     let killer = Killer::default();
     let run = Run {
         killer: killer.clone(),
@@ -1022,7 +987,7 @@ fn spawn(
     };
     let (outcome, kind) = (Arc::clone(&run.outcome), Arc::clone(&run.kind));
     let injector = nucleo.injector();
-    let child = sh
+    let child = process
         .current_dir(root.join(&dir))
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -1067,6 +1032,10 @@ fn spawn(
                     let _ = kind.set(known);
                 }
                 add(lines, how, &root, &paths_from, &injector)
+            }
+            Plan::Draw(grep) => {
+                let _ = kind.set(Kind::Matches);
+                draw(&grep, &command, lines, &root, &dir, &injector)
             }
             // Decided by the first row that is not blank, so that a command that prints a row
             // and goes on running shows it: a command's rows are all of one kind.
@@ -1114,17 +1083,20 @@ mod tests {
     use super::*;
 
     /// A command with an option its model doesn't know is read by its rows, as that option may
-    /// change what it prints; one its known options say changes files, or prints no rows, is
-    /// still not run.
+    /// change what it prints, and so is one that prints something other than rows.
     #[test]
     fn a_command_with_an_unknown_option_is_read_by_its_rows() {
         let dir = std::env::temp_dir();
-        assert_eq!(plan("rg --frob foo", &dir), Ok(None));
-        assert!(plan("rg --frob -c foo", &dir).is_err());
-        assert!(plan("fd --frob -x rm", &dir).is_err());
+        let model = |command: &str| {
+            crate::commands::model(&shell_words::split(command).unwrap())
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(known(&model("rg --frob foo"), &dir), None);
+        assert_eq!(known(&model("rg -c foo"), &dir), None);
         assert_eq!(
-            plan("rg -i foo", &dir),
-            Ok(Some((Kind::Matches, String::new())))
+            known(&model("rg -i foo"), &dir),
+            Some((Kind::Matches, String::new()))
         );
     }
 
@@ -1154,25 +1126,6 @@ mod tests {
         assert_eq!(list.total_count(), 1);
     }
 
-    /// A command whose rows delta draws from its output fails as the command does, under any
-    /// POSIX `sh`, such as dash, which has no `pipefail`, and prints what delta drew.
-    #[test]
-    fn a_command_whose_output_delta_draws_fails_as_the_command_does() {
-        let grep = Grep {
-            // Ignoring the arguments delta is given.
-            command: "sh -c 'sed s/^/drawn:/' delta".to_owned(),
-            env: vec![],
-        };
-        let script = grep.drawing("printf 'a\\nb\\n'; exit 3");
-        let output = Command::new("sh").arg("-c").arg(&script).output().unwrap();
-        assert_eq!(output.status.code(), Some(3), "{script}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            "drawn:a\ndrawn:b\n"
-        );
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
-    }
-
     /// What the filter matched is marked on a row only where the row shows it: an item whose
     /// `match` is not the start of what it shows has nothing marked.
     #[test]
@@ -1186,7 +1139,7 @@ mod tests {
             "{\"display\": \"ab  cd\", \"match\": \"ab cd\"}\n{\"display\": \"ab cd\"}",
             runs,
         );
-        list.set_filter("cd");
+        list.set_filter("cd", false);
         list.tick();
         let marked: Vec<Vec<usize>> = (0..2).map(|n| list.match_indices(n)).collect();
         assert!(marked.contains(&vec![]), "{marked:?}");

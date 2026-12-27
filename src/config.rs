@@ -58,9 +58,9 @@ pub(crate) struct PickerBindingsConfig {
     #[serde(default)]
     pub toggle_list: Vec<String>,
     #[serde(default)]
-    pub switch_input: Vec<String>,
+    pub next_stop: Vec<String>,
     #[serde(default)]
-    pub switch_input_back: Vec<String>,
+    pub previous_stop: Vec<String>,
     #[serde(default)]
     pub quit: Vec<String>,
 }
@@ -118,11 +118,8 @@ pub struct GeneralConfig {
     /// file, or the first staged one when nothing is unstaged.
     #[serde(default)]
     pub status_cursor_on_changes: bool,
-    /// Whether a finder's input row is a shell pipeline: its command piped to delta's filter.
-    #[serde(default)]
-    pub finder_pipeline: bool,
-    /// Whether a finder's filter matches each term as it is written, unless it starts with
-    /// `'`, rather than fuzzily, as `fzf --exact` does.
+    /// Whether a finder's line starts with its filter matching each term as it is written,
+    /// unless it starts with `'`, rather than fuzzily, as `fzf --exact` does.
     #[serde(default)]
     pub finder_exact: bool,
     #[serde(default)]
@@ -670,6 +667,7 @@ pub enum ConfirmDiscardOption {
 #[derive(Default, Debug, Deserialize)]
 pub struct StyleConfig {
     pub separator: StyleConfigEntry,
+    pub finder_live: StyleConfigEntry,
 
     pub info_msg: StyleConfigEntry,
     pub error_msg: StyleConfigEntry,
@@ -805,8 +803,8 @@ pub struct PickerBindings {
     pub done: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub cancel: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub toggle_list: Vec<Vec<(KeyModifiers, KeyCode)>>,
-    pub switch_input: Vec<Vec<(KeyModifiers, KeyCode)>>,
-    pub switch_input_back: Vec<Vec<(KeyModifiers, KeyCode)>>,
+    pub next_stop: Vec<Vec<(KeyModifiers, KeyCode)>>,
+    pub previous_stop: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub quit: Vec<Vec<(KeyModifiers, KeyCode)>>,
 }
 
@@ -820,9 +818,8 @@ impl PickerBindings {
         let done = parse_picker_keys(&config.done, "done", bad_bindings);
         let cancel = parse_picker_keys(&config.cancel, "cancel", bad_bindings);
         let toggle_list = parse_picker_keys(&config.toggle_list, "toggle_list", bad_bindings);
-        let switch_input = parse_picker_keys(&config.switch_input, "switch_input", bad_bindings);
-        let switch_input_back =
-            parse_picker_keys(&config.switch_input_back, "switch_input_back", bad_bindings);
+        let next_stop = parse_picker_keys(&config.next_stop, "next_stop", bad_bindings);
+        let previous_stop = parse_picker_keys(&config.previous_stop, "previous_stop", bad_bindings);
         let quit = parse_picker_keys(&config.quit, "quit", bad_bindings);
 
         Self {
@@ -831,8 +828,8 @@ impl PickerBindings {
             done,
             cancel,
             toggle_list,
-            switch_input,
-            switch_input_back,
+            next_stop,
+            previous_stop,
             quit,
         }
     }

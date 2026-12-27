@@ -88,13 +88,7 @@ pub(crate) fn layout_finder_list<'a>(
 ) {
     let list = &finder.list;
     let tree = finder.tree.as_ref();
-    // The input row between two lines, apart from the preview above and the list below.
-    repeat_chars(layout, width, DASHES, Style::from(&config.style.separator));
-    layout.row(opts(), |layout| match finder_input_row(finder, config) {
-        Some(row) => layout_input_row(layout, &row, width),
-        None => layout_span(layout, (" ".into(), Style::new())),
-    });
-    repeat_chars(layout, width, DASHES, Style::from(&config.style.separator));
+    layout_finder_line(layout, finder, config, width);
 
     let (cursor, matched) = match tree {
         Some(tree) => (tree.cursor(), tree.rows().len()),
@@ -158,15 +152,13 @@ pub(crate) fn layout_finder_list<'a>(
     layout_blank_rows(layout, rows - shown.len());
 }
 
-/// A row of text being edited, a char and its style at a time: a label, then a lead, which are
-/// not edited, then the text being edited, then a trail, which follows it.
+/// A row of text being edited, a char and its style at a time: a label, which is not edited,
+/// then the text being edited.
 #[derive(Default)]
 struct InputRow {
     chars: Vec<(char, Style)>,
-    /// Where the label ends.
+    /// Where the label ends and the text starts.
     label: usize,
-    /// Where the text being edited is.
-    text: std::ops::Range<usize>,
     /// The char the text cursor is on, or the end of the text.
     cursor: usize,
 }
@@ -180,13 +172,6 @@ impl InputRow {
     fn label(&mut self, text: &str, style: Style) {
         self.push(text, style);
         self.label = self.chars.len();
-        self.lead("", style);
-    }
-
-    /// Append `text` in `style` to the lead.
-    fn lead(&mut self, text: &str, style: Style) {
-        self.push(text, style);
-        self.text = self.chars.len()..self.chars.len();
         self.cursor = self.chars.len();
     }
 
@@ -194,132 +179,98 @@ impl InputRow {
     fn typed(&mut self, input: &crate::text_input::TextInput, style: Style) {
         let start = self.chars.len();
         self.push(&input.value, style);
-        self.text = start..self.chars.len();
         self.cursor = start + input.position();
-    }
-
-    /// Append `text` in `style` to the trail.
-    fn trail(&mut self, text: &str, style: Style) {
-        self.push(text, style);
     }
 }
 
-/// A finder's row of what is typed, and nothing that is always the same. In the command mode
-/// the command, each query in it between `dim` quotes, `''` when empty, a selected query in the
-/// style of the list's selected row; in the filter the filter; with `finder-pipeline`,
-/// `<command> | Δ '<filter>'`, the filter between quotes as the query is, the part the input mode
-/// does not edit `dim`, the command `<stdin>` for rows piped in. In the minimal row, the command
-/// with only its query bright, or the filter alone, with nothing else. In the tree, where
-/// nothing is typed, none.
+/// A finder's line, apart from the preview above and the list below: between two lines, or, while
+/// it is live, in a box, in `finder_live` while it runs again as it is edited, and as the lines
+/// are while it runs only on enter.
+fn layout_finder_line<'a>(
+    layout: &mut UiTree<'a>,
+    finder: &'a crate::finder::Finder,
+    config: &Config,
+    width: usize,
+) {
+    let separator = Style::from(&config.style.separator);
+    if !finder.live {
+        repeat_chars(layout, width, DASHES, separator);
+        layout.row(opts(), |layout| match finder_input_row(finder, config) {
+            Some(row) => {
+                layout_input_row(layout, &row, width);
+            }
+            None => layout_span(layout, (" ".into(), Style::new())),
+        });
+        repeat_chars(layout, width, DASHES, separator);
+        return;
+    }
+    let style = match finder.runs_live {
+        true => Style::from(&config.style.finder_live),
+        false => separator,
+    };
+    let border =
+        |left: char, right: char| format!("{left}{}{right}", "─".repeat(width.saturating_sub(2)));
+    layout.row(opts(), |layout| {
+        layout_span(layout, (border('╭', '╮').into(), style))
+    });
+    layout.row(opts(), |layout| {
+        layout_span(layout, ("│".into(), style));
+        let room = width.saturating_sub(2);
+        let drawn = match finder_input_row(finder, config) {
+            Some(row) => layout_input_row(layout, &row, room),
+            None => 0,
+        };
+        let padding = " ".repeat(room.saturating_sub(drawn));
+        layout_span(layout, (padding.into(), Style::new()));
+        layout_span(layout, ("│".into(), style));
+    });
+    layout.row(opts(), |layout| {
+        layout_span(layout, (border('╰', '╯').into(), style))
+    });
+}
+
+/// A finder's line as a row being edited, its selected text in the style of the list's selected
+/// row. In the tree, where nothing is typed, none.
 fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<InputRow> {
-    use crate::finder::Mode;
     if finder.tree.is_some() {
         return None;
     }
-    let dim: Style = (&config.style.picker.info).into();
     let mut row = InputRow::default();
     row.label(" ", Style::new());
-    use crate::finder::Source;
-    let stdin = matches!(finder.source(), Source::Stdin);
-    let pipeline = config.general.finder_pipeline
-        && matches!(finder.source(), Source::Command | Source::Stdin);
-    use crate::finder::MinimalEdits;
-    // The command row, the quotes of its query's slots `dim`.
-    let command = |row: &mut InputRow| {
-        let (_, slots) = finder.row.slots();
-        let quote = |at: usize| {
-            slots
-                .iter()
-                .any(|slot| at + 1 == slot.start || at == slot.end)
-        };
-        let selected = finder.selected_style(config);
-        let in_query =
-            |at: usize| finder.row.query_selected && slots.iter().any(|slot| slot.contains(&at));
-        row.typed(&finder.row.input(), Style::new());
-        let text = row.text.clone();
-        for (at, (_, style)) in row.chars[text].iter_mut().enumerate() {
-            if quote(at) {
-                *style = dim;
-            } else if in_query(at) {
-                *style = selected;
+    row.typed(&finder.line.input, Style::new());
+    if let Some(selected) = &finder.line.selected {
+        let style = finder.selected_style(config);
+        let label = row.label;
+        for (at, (_, char_style)) in row.chars[label..].iter_mut().enumerate() {
+            if selected.contains(&at) {
+                *char_style = style;
             }
         }
-    };
-    match finder.mode {
-        Mode::Command => {
-            command(&mut row);
-            if pipeline {
-                row.trail(&format!(" | Δ '{}'", finder.input.value), dim);
-            }
-        }
-        Mode::Filter => {
-            if pipeline {
-                let command = match stdin {
-                    true => "<stdin>".to_owned(),
-                    false => finder.row.slots().0,
-                };
-                row.lead(&format!("{command} | Δ '"), dim);
-                row.typed(&finder.input, Style::new());
-                row.trail("'", dim);
-            } else {
-                row.typed(&finder.input, Style::new());
-            }
-        }
-        // The command with its query, the rest `dim`, as only the query is edited.
-        Mode::Minimal if finder.minimal_edits() == MinimalEdits::Command => command(&mut row),
-        Mode::Minimal if finder.minimal_edits() == MinimalEdits::Query => {
-            let (text, slots) = finder.row.slots();
-            let slot = slots[0].clone();
-            let chars: Vec<char> = text.chars().collect();
-            row.lead(&chars[..slot.start].iter().collect::<String>(), dim);
-            let mut query = crate::text_input::TextInput::default();
-            query.value = finder.row.query.clone();
-            query.move_to(finder.row.input().position().saturating_sub(slot.start));
-            let style = match finder.row.query_selected {
-                true => finder.selected_style(config),
-                false => Style::new(),
-            };
-            row.typed(&query, style);
-            row.trail(&chars[slot.end..].iter().collect::<String>(), dim);
-        }
-        Mode::Minimal => row.typed(&finder.input, Style::new()),
     }
     Some(row)
 }
 
-/// `row`, cut to `width` so that it stays one row with the text cursor in view: its lead, if
-/// wider than half of what its label leaves, then what is before the cursor, are cut at their
-/// start, and what is after the cursor at its end, each with `…` where it was cut. So what is
-/// typed does not move as more is typed, nor its trail as the cursor moves, while the row has
-/// room. At the end of the text the cursor is on the char its trail starts with, if it has one.
-fn layout_input_row(layout: &mut UiTree<'_>, row: &InputRow, width: usize) {
+/// `row`, cut to `width` so that it stays one row with the text cursor in view: what is before
+/// the cursor is cut at its start, and what is after it at its end, each with `…` where it was
+/// cut, so that what is typed does not move as more is typed while the row has room. The
+/// columns it takes.
+fn layout_input_row(layout: &mut UiTree<'_>, row: &InputRow, width: usize) -> usize {
     use unicode_width::UnicodeWidthChar;
     let chars = &row.chars;
     let ellipsis = |cut: bool| usize::from(cut);
     let label = &chars[..row.label];
-    let room = width.saturating_sub(width_of(label));
-    let (lead, lead_cut) = cut_start(&chars[row.label..row.text.start], room / 2);
-    let room = room.saturating_sub(width_of(lead) + ellipsis(lead_cut));
-    // At the end of the text the cursor is drawn on its trail's first char, or, a space, in its
-    // place.
-    let at_cursor = chars
-        .get(row.cursor)
-        .map(|&(c, _)| c)
-        .filter(|&c| row.cursor < row.text.end || c != ' ');
-    let room = room.saturating_sub(at_cursor.map_or(1, |c| c.width().unwrap_or(0)));
-    let (before, before_cut) = cut_start(&chars[row.text.start..row.cursor], room);
+    let at_cursor = chars.get(row.cursor).map(|&(c, _)| c);
+    let cursor_width = at_cursor.map_or(1, |c| c.width().unwrap_or(0));
+    let room = width.saturating_sub(width_of(label) + cursor_width);
+    let (before, before_cut) = cut_start(&chars[row.label..row.cursor], room);
     let room = room.saturating_sub(width_of(before) + ellipsis(before_cut));
     let after_start = row.cursor + usize::from(row.cursor < chars.len());
     let (after, after_cut) = cut_end(&chars[after_start..], room);
 
     let mut spans = Spans::default();
     spans.extend(label);
-    if lead_cut {
-        spans.push('…', chars[row.label].1);
-    }
-    spans.extend(lead);
     if before_cut {
-        spans.push('…', chars[row.text.start].1);
+        spans.push('…', chars[row.label].1);
     }
     spans.extend(before);
     spans.layout(layout);
@@ -329,6 +280,12 @@ fn layout_input_row(layout: &mut UiTree<'_>, row: &InputRow, width: usize) {
         spans.push('…', chars[after_start + after.len()].1);
     }
     spans.layout(layout);
+    width_of(label)
+        + ellipsis(before_cut)
+        + width_of(before)
+        + cursor_width
+        + width_of(after)
+        + ellipsis(after_cut)
 }
 
 fn width_of(chars: &[(char, Style)]) -> usize {
@@ -835,16 +792,14 @@ mod tests {
         insta::assert_snapshot!(render_to_string(layout.compute([20, 15]), 20, 15));
     }
 
-    /// The row `lead`, `typed` with the cursor at `position`, then `trail`, drawn `width` wide.
-    fn input_row(lead: &str, typed: &str, position: usize, trail: &str, width: usize) -> String {
+    /// The row of `typed` with the cursor at `position`, drawn `width` wide.
+    fn input_row(typed: &str, position: usize, width: usize) -> String {
         let mut input = crate::text_input::TextInput::default();
         input.value = typed.to_owned();
         input.move_to(position);
         let mut row = InputRow::default();
         row.label(" ", Style::new());
-        row.lead(lead, Style::new());
         row.typed(&input, Style::new());
-        row.trail(trail, Style::new());
         let mut layout = LayoutTree::new();
         layout.row(crate::ui::layout::opts(), |layout| {
             layout_input_row(layout, &row, width);
@@ -853,24 +808,15 @@ mod tests {
     }
 
     #[test]
-    fn a_lead_wider_than_half_the_row_is_cut_at_its_start() {
-        let lead = "abcdefghijklmnopqrstuvwxyz | Δ ";
-        assert_eq!(input_row(lead, "x", 1, "", 20), " …xyz | Δ x█");
-        // What is typed does not move as more is typed.
-        assert_eq!(input_row(lead, "xyz", 3, "", 20), " …xyz | Δ xyz█");
-    }
-
-    #[test]
     fn text_too_long_for_the_row_is_cut_before_the_cursor_at_its_start() {
-        assert_eq!(input_row("", "abcdefghijklmnop", 16, "", 10), " …jklmnop█");
-        assert_eq!(input_row("", "abcdefghijklmnop", 0, "", 10), " abcdefgh…");
+        assert_eq!(input_row("abcdefghijklmnop", 16, 10), " …jklmnop█");
+        assert_eq!(input_row("abcdefghijklmnop", 0, 10), " abcdefgh…");
     }
 
     #[test]
-    fn a_trail_stays_put_as_the_cursor_moves_and_is_cut_at_its_end() {
-        let trail = " | Δ longfilter";
-        assert_eq!(input_row("", "abc", 0, trail, 12), " abc | Δ lo…");
-        // At the end of the text, the cursor is on the trail's space.
-        assert_eq!(input_row("", "abc", 3, trail, 12), " abc█| Δ lo…");
+    fn text_after_the_cursor_stays_put_as_the_cursor_moves_and_is_cut_at_its_end() {
+        let line = "abc | Δ longfilter";
+        assert_eq!(input_row(line, 0, 12), " abc | Δ lo…");
+        assert_eq!(input_row(line, 3, 12), " abc | Δ lo…");
     }
 }

@@ -160,48 +160,29 @@ fn moving_the_cursor_previews_the_selected_file_above_the_list() {
 }
 
 /// files' command, which delta tui chooses by what is installed, is one command, and is what the
-/// command mode shows.
+/// line shows.
 #[test]
 fn files_command_is_the_one_chosen_by_what_is_installed() {
     let mut ctx = setup_clone!();
     let mut app = init_with_fake_cat(&mut ctx);
 
-    ctx.update(&mut app, keys(".<shift+tab>"));
+    ctx.update(&mut app, keys("."));
 
     let finder = ctx.finder();
     let chosen = crate::finder::app::chosen_sources(crate::finder::app::installed);
-    assert_eq!(finder.state().mode, "command", "{finder:#?}");
-    assert_eq!(finder.state().command, chosen["files"], "{finder:#?}");
-    assert_eq!(finder.input.trim(), format!("{}█| Δ ''", chosen["files"]));
+    assert_eq!(finder.state().line, format!("{} | Δ \"\"", chosen["files"]));
+    assert_eq!(finder.input.trim(), format!("{} | Δ \"\"", chosen["files"]));
 }
 
-/// In files' minimal row there is only the filter, with no command and no quotes; tab goes from
-/// the filter to the minimal row, then to the command.
+/// The input row is the line: the finder's command piped to its filter.
 #[test]
-fn files_minimal_row_is_the_filter_alone() {
-    let mut ctx = setup_clone!();
-    let mut app = init_with_file_command(&mut ctx, "ls zz-*");
-    ctx.update(&mut app, keys(".zz"));
-
-    ctx.update(&mut app, keys("<tab>"));
-    assert_eq!(ctx.finder().state().mode, "minimal");
-    assert_eq!(ctx.finder().input.trim(), "zz█");
-    ctx.update(&mut app, keys("-o"));
-    assert_eq!(ctx.finder().state().filter, "zz-o");
-
-    ctx.update(&mut app, keys("<tab>"));
-    assert_eq!(ctx.finder().state().mode, "command");
-}
-
-/// By default the input row is the pipeline the finder runs: its command piped to its filter.
-#[test]
-fn the_input_row_is_a_pipeline_by_default() {
+fn the_input_row_is_the_line() {
     let mut ctx = setup_clone!();
     let mut app = init_with_file_command(&mut ctx, "ls zz-*");
 
     ctx.update(&mut app, keys(".zz"));
 
-    assert_eq!(ctx.finder().input.trim(), "ls zz-* | Δ 'zz'");
+    assert_eq!(ctx.finder().input.trim(), "ls zz-* | Δ \"zz\"");
 }
 
 /// Every row of the list has a bar at its left edge, as a screen's selected section has, the
@@ -240,7 +221,7 @@ fn typing_does_not_wait_for_the_preview() {
         started.elapsed() < Duration::from_secs(5),
         "the finder waited for the preview"
     );
-    assert_eq!(finder.typed(), "zz-two", "{finder:#?}");
+    assert_eq!(finder.filter(), "zz-two", "{finder:#?}");
     assert_eq!(finder.list.len(), 1, "{finder:#?}");
     assert!(finder.list[0].contains("zz-two.txt"), "{finder:#?}");
 
@@ -413,10 +394,10 @@ fn esc_closes_the_finder_and_alt_up_recalls_what_was_typed() {
     assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
 
     ctx.update(&mut app, keys("."));
-    assert_eq!(ctx.finder().typed(), "");
+    assert_eq!(ctx.finder().filter(), "");
 
     ctx.update(&mut app, keys("<alt+up>"));
-    assert_eq!(ctx.finder().typed(), "zz-one");
+    assert_eq!(ctx.finder().filter(), "zz-one");
 }
 
 /// left never closes the finder: esc and ctrl+c do.
@@ -428,7 +409,7 @@ fn left_at_the_start_does_not_close_the_finder_and_esc_and_ctrl_c_do() {
 
     ctx.update(&mut app, keys(".zz-one<ctrl+a><left><left>"));
     assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
-    assert_eq!(ctx.finder().typed(), "zz-one");
+    assert_eq!(ctx.finder().filter(), "zz-one");
 
     ctx.update(&mut app, keys("<esc>"));
     assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
@@ -437,15 +418,17 @@ fn left_at_the_start_does_not_close_the_finder_and_esc_and_ctrl_c_do() {
     assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
 }
 
-/// The text cursor also moves with readline's keys.
+/// The text cursor also moves with readline's keys, across the whole line.
 #[test]
 fn ctrl_b_and_ctrl_f_move_the_text_cursor() {
     let mut ctx = setup_clone!();
-    let mut app = init_with_fake_cat(&mut ctx);
+    let mut app = init_with_file_command(&mut ctx, "ls zz-*");
 
-    ctx.update(&mut app, keys(".ac<ctrl+b>b<ctrl+a><ctrl+f>X"));
+    ctx.update(&mut app, keys(".ac<ctrl+b>b"));
+    assert_eq!(ctx.finder().filter(), "abc");
 
-    assert_eq!(ctx.finder().typed(), "aXbc");
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+f>X"));
+    assert_eq!(ctx.finder().state().line, "lXs zz-* | Δ \"abc\"");
 }
 
 /// The style of the cells of the row showing `text`, as (fg, bg, modifier), for the cursor bar
@@ -673,13 +656,13 @@ fn the_finder_does_not_wait_for_file_command_to_finish() {
 }
 
 #[test]
-fn the_command_is_the_file_command() {
+fn the_line_starts_with_the_file_command() {
     let mut ctx = setup_clone!();
     let mut app = init_with_file_command(&mut ctx, "printf 'one.txt\\n'");
 
     ctx.update(&mut app, keys("."));
 
-    assert_eq!(ctx.finder().state().command, "printf 'one.txt\\n'");
+    assert_eq!(ctx.finder().state().line, "printf 'one.txt\\n' | Δ \"\"");
 }
 
 /// Coming back to the finder shows the list as it was at once, and runs the command again in the
@@ -753,9 +736,12 @@ fn a_filter_of_several_words_matches_items_each_word_matches() {
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 1);
     assert_eq!(finder.items(), ["chasm/lib/activity.go"]);
 
-    ctx.update(&mut app, keys("<ctrl+u>act cha"));
+    ctx.update(
+        &mut app,
+        keys(&format!("{}act cha", "<backspace>".repeat(11))),
+    );
     // Its letters are in "service/history/activity.go" too, but scattered.
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "act cha");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "act cha");
     assert_eq!(finder.items()[0], "chasm/lib/activity.go");
 }
 
@@ -771,7 +757,7 @@ fn the_best_matches_come_first() {
 
     ctx.update(&mut app, keys("feat"));
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "feat");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "feat");
     let items = finder.items();
     assert_eq!(items.len(), 4, "{items:?}");
     assert_eq!(items[0], "feat");
@@ -787,7 +773,7 @@ fn lower_case_letters_match_either_case() {
 
     ctx.update(&mut app, keys("fea"));
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "fea");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "fea");
     assert_eq!(finder.items().len(), 3);
 }
 
@@ -967,7 +953,7 @@ fn ctrl_l_goes_back_to_the_list_with_its_filter() {
     ctx.update(&mut app, keys("<ctrl+l>"));
 
     let finder = ctx.finder();
-    assert_eq!(finder.typed(), "a/z.txt");
+    assert_eq!(finder.filter(), "a/z.txt");
     assert_eq!(finder.selected().unwrap(), "a/z.txt");
 }
 
@@ -1024,7 +1010,8 @@ fn a_directory_in_the_list_has_no_preview() {
     type_and_wait(&mut ctx, &mut app, ".zz-file", 1);
     wait_for_preview(&mut ctx, &mut app, "zz-file contents");
 
-    type_and_wait(&mut ctx, &mut app, "<ctrl+u>zz-dir", 1);
+    let retyped = format!("{}zz-dir", "<backspace>".repeat(7));
+    type_and_wait(&mut ctx, &mut app, &retyped, 1);
     settle(&mut ctx, &mut app);
 
     let finder = ctx.finder();
@@ -1090,51 +1077,18 @@ fn finder_of(app: &mut App) -> &mut crate::finder::Finder {
         .unwrap()
 }
 
-#[test]
-fn shift_tab_and_tab_move_between_the_command_and_the_filter_each_keeping_its_text() {
-    let mut ctx = setup_clone!();
-    let mut app = init_with_file_command(&mut ctx, "printf 'a.txt\\nb.txt\\n'");
-    type_and_wait(&mut ctx, &mut app, ".a", 1);
-
-    ctx.update(&mut app, keys("<shift+tab>"));
-    let finder = ctx.finder();
-    assert_eq!(finder.typed(), "printf 'a.txt\\nb.txt\\n'");
-    assert_eq!(finder.state().filter, "a", "{finder:#?}");
-
-    ctx.update(&mut app, keys("<tab>"));
-    let finder = ctx.finder();
-    assert_eq!(finder.typed(), "a");
-    assert_eq!(
-        finder.state().command,
-        "printf 'a.txt\\nb.txt\\n'",
-        "{finder:#?}"
-    );
-}
-
-/// In a command with `{query}` in it, the cursor starts in the query: typing fills it in and runs
-/// the command again, and the rest of the command stays as it was.
-#[test]
-fn in_the_command_typing_changes_only_the_query() {
-    let mut ctx = setup_clone!();
-    let mut app = init_with_file_command(&mut ctx, "printf '%s\\n' {query}-one {query}-two");
-    ctx.update(&mut app, keys("."));
-
-    ctx.update(&mut app, keys("<shift+tab>x"));
-
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items() == ["x-one", "x-two"]);
-    assert_eq!(finder.state().query, "x");
-    assert_eq!(
-        finder.state().command,
-        "printf '%s\\n' {query}-one {query}-two",
-        "{finder:#?}"
-    );
-}
-
-/// The finder in its command mode, over a held command that echoes `words`.
-fn in_command_mode(ctx: &mut TestContext, held: &Held, words: &str) -> App {
-    let command = shell(&held.command(&["echo"])) + " " + words;
+/// The finder over a held command that echoes its query, starting as `query`, selected, so that
+/// what is typed first replaces it.
+fn over_held_query(ctx: &mut TestContext, held: &Held, query: &str) -> App {
+    let command = shell(&held.command(&["echo"])) + " {query}";
+    ctx.config()
+        .general
+        .apps
+        .get_mut("files")
+        .unwrap()
+        .insert("query".to_owned(), query.to_owned());
     let mut app = init_with_file_command(ctx, &command);
-    ctx.update(&mut app, keys(".<shift+tab>"));
+    ctx.update(&mut app, keys("."));
     app
 }
 
@@ -1142,7 +1096,7 @@ fn in_command_mode(ctx: &mut TestContext, held: &Held, words: &str) -> App {
 fn each_change_to_the_command_runs_it_again_and_kills_the_run_before() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
-    let mut app = in_command_mode(&mut ctx, &held, "a");
+    let mut app = over_held_query(&mut ctx, &held, "a");
     wait_for_runs(&mut ctx, &mut app, &held, 1);
 
     ctx.update(&mut app, keys("b"));
@@ -1151,7 +1105,7 @@ fn each_change_to_the_command_runs_it_again_and_kills_the_run_before() {
     wait_for_runs(&mut ctx, &mut app, &held, 3);
 
     held.release();
-    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["abc"]);
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["bc"]);
     settle(&mut ctx, &mut app);
     let runs = held.runs();
     assert!(!runs[0].finished && !runs[1].finished, "{runs:#?}");
@@ -1162,7 +1116,7 @@ fn each_change_to_the_command_runs_it_again_and_kills_the_run_before() {
 fn rows_of_a_run_that_was_superseded_never_show() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
-    let mut app = in_command_mode(&mut ctx, &held, "first");
+    let mut app = over_held_query(&mut ctx, &held, "first");
     wait_for_runs(&mut ctx, &mut app, &held, 1);
 
     ctx.update(&mut app, keys("<ctrl+w>second"));
@@ -1184,7 +1138,7 @@ fn rows_of_a_run_show_while_it_runs_filtered_by_the_filter() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
     held.release();
-    let mut app = in_command_mode(&mut ctx, &held, "x");
+    let mut app = over_held_query(&mut ctx, &held, "x");
     ctx.update(&mut app, keys("<tab>an<shift+tab>"));
     held.hold();
     held.print_first("apple\nbanana\n");
@@ -1197,18 +1151,18 @@ fn rows_of_a_run_show_while_it_runs_filtered_by_the_filter() {
 }
 
 #[test]
-fn typing_in_the_command_does_not_wait_for_it() {
+fn typing_in_the_line_does_not_wait_for_its_command() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
-    let mut app = in_command_mode(&mut ctx, &held, "x");
+    let mut app = over_held_query(&mut ctx, &held, "x");
 
     for (n, c) in "abcde".chars().enumerate() {
         let started = Instant::now();
         ctx.update(&mut app, keys(&c.to_string()));
         assert!(started.elapsed() < Duration::from_secs(5), "waited at {n}");
-        let typed = ctx.finder().typed();
+        let line = ctx.finder().state().line.clone();
         let so_far: String = "abcde".chars().take(n + 1).collect();
-        assert!(typed.ends_with(&format!("x{so_far}")), "{typed}");
+        assert!(line.ends_with(&format!(" '{so_far}' | Δ \"\"")), "{line}");
     }
 }
 
@@ -1216,7 +1170,7 @@ fn typing_in_the_command_does_not_wait_for_it() {
 fn keys_that_arrive_together_run_the_command_once() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
-    let mut app = in_command_mode(&mut ctx, &held, "x");
+    let mut app = over_held_query(&mut ctx, &held, "x");
     wait_for_runs(&mut ctx, &mut app, &held, 1);
 
     ctx.update(&mut app, keys("abc"));
@@ -1225,14 +1179,14 @@ fn keys_that_arrive_together_run_the_command_once() {
 
     let runs = held.runs();
     assert_eq!(runs.len(), 2, "{runs:#?}");
-    assert!(runs[1].args.ends_with("xabc"), "{runs:#?}");
+    assert!(runs[1].args.ends_with("abc"), "{runs:#?}");
 }
 
 #[test]
 fn keys_typed_within_the_debounce_run_the_command_once() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
-    let mut app = in_command_mode(&mut ctx, &held, "x");
+    let mut app = over_held_query(&mut ctx, &held, "x");
     wait_for_runs(&mut ctx, &mut app, &held, 1);
     finder_of(&mut app).app.debounce = Duration::from_secs(1);
 
@@ -1248,23 +1202,20 @@ fn keys_typed_within_the_debounce_run_the_command_once() {
 
     let runs = held.runs();
     assert_eq!(runs.len(), 2, "{runs:#?}");
-    assert!(runs[1].args.ends_with("xab"), "{runs:#?}");
+    assert!(runs[1].args.ends_with("ab"), "{runs:#?}");
 }
 
 #[test]
-fn returning_to_the_finder_keeps_its_input_mode_and_every_text() {
+fn returning_to_the_finder_keeps_its_line() {
     let mut ctx = setup_clone!();
     fs::write(ctx.dir.join("x-one"), "one\n").unwrap();
-    let mut app = init_with_file_command(&mut ctx, "printf '%s\\n' {query}-one {query}-two");
+    let mut app = init_with_file_command(&mut ctx, "printf '%s\\n' {query}");
     ctx.update(&mut app, keys("."));
-    ctx.update(&mut app, keys("<shift+tab>x"));
-    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["x-one", "x-two"]);
+    ctx.update(&mut app, keys("x-one"));
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["x-one"]);
     ctx.update(&mut app, keys("<tab>one<shift+tab>"));
     let before = ctx.finder();
-    assert_eq!(
-        (before.state().mode, before.state().query.as_str()),
-        ("command", "x")
-    );
+    assert_eq!(before.state().line, "printf '%s\\n' 'x-one' | Δ \"one\"");
 
     ctx.update(&mut app, keys("<enter><left>"));
 
@@ -1284,7 +1235,7 @@ fn a_command_that_fails_shows_its_error_in_the_list_and_the_finder_stays_usable(
     });
     assert!(finder.selected().is_none(), "{finder:#?}");
 
-    ctx.update(&mut app, keys("<shift+tab><ctrl+u>printf 'a.txt\\n'"));
+    ctx.update(&mut app, keys("<ctrl+u>printf 'a.txt\\n'<enter>"));
     ctx.wait_for_finder(&mut app, |finder| finder.items() == ["a.txt"]);
 }
 
@@ -1294,15 +1245,13 @@ fn a_command_that_fails_shows_its_error_in_the_list_and_the_finder_stays_usable(
 fn rows_wider_than_the_terminal_are_cut() {
     let mut ctx = setup_clone!();
     let long = "d/".repeat(60) + "file.txt";
-    let command = format!("printf '{long}\\nshort.txt\\n' # {}", "x".repeat(100));
+    let command = format!("printf '{long}\\nshort.txt\\n'");
     let mut app = init_with_file_command(&mut ctx, &command);
 
     let finder = type_and_wait(&mut ctx, &mut app, ".", 2);
 
     assert_eq!(finder.items().len(), 2, "{finder:#?}");
     assert!(finder.items()[1] == "short.txt", "{finder:#?}");
-    ctx.update(&mut app, keys("<shift+tab>"));
-    let finder = ctx.finder();
     assert!(finder.input.chars().count() <= 80, "{finder:#?}");
 }
 
@@ -1338,7 +1287,7 @@ fn a_key_that_alt_edits_opens_the_file_in_the_alt_editor() {
     );
 }
 
-/// tab moves between the parts of the input row, and never moves the list's cursor.
+/// tab moves the text cursor between the line's tab stops, and never moves the list's cursor.
 #[test]
 fn tab_does_not_move_the_finders_cursor() {
     let mut ctx = setup_clone!();
@@ -1361,7 +1310,7 @@ fn left_and_right_move_the_text_cursor_within_what_is_typed() {
     ctx.update(&mut app, keys(".ac<left>b<left><left><right>X"));
 
     assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
-    assert_eq!(ctx.finder().typed(), "aXbc");
+    assert_eq!(ctx.finder().filter(), "aXbc");
 }
 
 /// enter opens the selected file in the file view, with a filter typed as without.
@@ -1394,7 +1343,7 @@ fn right_never_opens_the_item() {
 
     ctx.update(&mut app, keys("<left><right><right><right>"));
     assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
-    assert_eq!(ctx.finder().typed(), "zz-two");
+    assert_eq!(ctx.finder().filter(), "zz-two");
 
     ctx.update(&mut app, keys("<ctrl+u>"));
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
@@ -1402,14 +1351,14 @@ fn right_never_opens_the_item() {
     assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
 }
 
-/// Moving the text cursor, by a character or a word, does not run the source again: only a
-/// change to what is typed does.
+/// Moving the text cursor, by a character or a word, does not run the line's command again: only
+/// a change to the line does.
 #[test]
 fn moving_the_text_cursor_does_not_run_the_command_again() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
     held.release();
-    let mut app = in_command_mode(&mut ctx, &held, "a");
+    let mut app = over_held_query(&mut ctx, &held, "a");
     wait_for_runs(&mut ctx, &mut app, &held, 1);
     ctx.update(&mut app, keys("<space>bc"));
     wait_for_runs(&mut ctx, &mut app, &held, 2);
@@ -1437,7 +1386,7 @@ fn alt_left_and_alt_right_move_the_text_cursor_by_a_word() {
         keys(".ab cd<alt+left>X<alt+left><alt+left><alt+right>Y"),
     );
 
-    assert_eq!(ctx.finder().typed(), "abY Xcd");
+    assert_eq!(ctx.finder().filter(), "abY Xcd");
 }
 
 /// The preview takes the same rows whatever it shows, so the input row stays where it is as the
@@ -1469,7 +1418,7 @@ fn the_list_shows_what_it_listed_until_a_new_run_lists_something() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-files"));
     held.release();
-    let mut app = in_command_mode(&mut ctx, &held, "old");
+    let mut app = over_held_query(&mut ctx, &held, "old");
     ctx.wait_for_finder(&mut app, |finder| finder.items() == ["old"]);
     held.hold();
     let drawn = ctx.frames().len();
@@ -1620,7 +1569,7 @@ fn finder_exact_matches_each_term_as_it_is_written() {
 
         ctx.update(&mut app, keys(filter));
 
-        let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == filter);
+        let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == filter);
         settle(&mut ctx, &mut app);
         assert_eq!(
             ctx.finder().matched(),

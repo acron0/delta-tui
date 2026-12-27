@@ -101,8 +101,8 @@ fn prs_lists_the_prs_and_the_filter_matches_titles_and_authors() {
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(finder.items(), ["#8 Fix a bug (bob)"]);
 
-    ctx.update(&mut app, keys("<ctrl+u>feature"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "feature");
+    ctx.update(&mut app, keys("<backspace><backspace><backspace>feature"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "feature");
     assert_eq!(finder.items(), ["#7 Add a feature (alice)"]);
 }
 

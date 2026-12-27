@@ -106,14 +106,7 @@ fn an_apps_debounce_runs_the_source_once_for_keys_typed_within_it() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-source"));
     let source = shell_words::join(held.command(&["echo"])) + " {query}";
-    let mut app = init_with_app(
-        &mut ctx,
-        &[
-            ("source", &source),
-            ("start", "command"),
-            ("debounce", "1s"),
-        ],
-    );
+    let mut app = init_with_app(&mut ctx, &[("source", &source), ("debounce", "1s")]);
     ctx.update(&mut app, keys(&KEY.to_string()));
 
     ctx.update(&mut app, keys("a"));
@@ -190,11 +183,14 @@ fn a_json_items_display_is_shown_and_its_match_is_what_the_filter_matches() {
     assert_eq!(finder.items(), ["Page one", "Page two"]);
 
     ctx.update(&mut app, keys("beta"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "beta");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "beta");
     assert_eq!(finder.items(), ["Page two"]);
 
-    ctx.update(&mut app, keys("<ctrl+u>page"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.typed() == "page");
+    ctx.update(
+        &mut app,
+        keys("<backspace><backspace><backspace><backspace>page"),
+    );
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "page");
     assert_eq!(finder.items(), Vec::<String>::new());
 }
 
@@ -307,7 +303,7 @@ fn typing_does_not_wait_for_a_markdown_preview() {
         ctx.update(&mut app, keys(&c.to_string()));
         assert!(started.elapsed() < Duration::from_secs(5), "waited at {n}");
         let so_far: String = "tw".chars().take(n + 1).collect();
-        assert_eq!(ctx.finder().typed(), so_far);
+        assert_eq!(ctx.finder().filter(), so_far);
     }
     assert!(held.runs().iter().all(|run| !run.finished));
 }
@@ -574,17 +570,6 @@ fn each_app(test: &str, source: impl Fn(&Held) -> String) -> Vec<EachApp> {
         .collect()
 }
 
-/// Switch to the input mode `mode`.
-fn to_mode(ctx: &mut TestContext, app: &mut App, mode: &str) {
-    for _ in 0..3 {
-        if ctx.finder().state().mode == mode {
-            return;
-        }
-        ctx.update(app, keys("<tab>"));
-    }
-    panic!("no input mode {mode}:\n{}", ctx.redact_buffer());
-}
-
 #[test]
 fn no_app_waits_for_its_source_to_finish() {
     for EachApp {
@@ -603,7 +588,6 @@ fn no_app_waits_for_its_source_to_finish() {
         let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
         assert_eq!(finder.items(), ["zz-a.txt", "zz-b.txt"], "{name}");
 
-        to_mode(&mut ctx, &mut app, "filter");
         let started = Instant::now();
         ctx.update(&mut app, keys("b"));
         assert!(started.elapsed() < Duration::from_secs(5), "{name} waited");
@@ -612,8 +596,8 @@ fn no_app_waits_for_its_source_to_finish() {
     }
 }
 
-/// In its command mode, each app's source is run again as it changes, and what a run that was
-/// superseded prints never shows.
+/// Each app's source is run again as the word in place of its query changes, and what a run that
+/// was superseded prints never shows.
 #[test]
 fn no_app_shows_what_a_superseded_run_of_its_source_printed() {
     for EachApp {
@@ -623,13 +607,16 @@ fn no_app_shows_what_a_superseded_run_of_its_source_printed() {
         mut app,
         held,
     } in each_app(function_name!(), |held| {
-        shell_words::join(held.command(&["echo"])) + " first"
+        shell_words::join(held.command(&["echo"])) + " {query}"
     }) {
         ctx.update(&mut app, keys(&key));
-        to_mode(&mut ctx, &mut app, "command");
+        ctx.update(&mut app, keys("first"));
         wait_for_runs(&mut ctx, &mut app, &held, 1);
 
-        ctx.update(&mut app, keys("<ctrl+w>second"));
+        ctx.update(
+            &mut app,
+            keys(&format!("{}second", "<backspace>".repeat(5))),
+        );
         wait_for_runs(&mut ctx, &mut app, &held, 2);
         held.release_run(&held.runs()[1]);
         ctx.wait_for_finder(&mut app, |finder| finder.items() == ["second"]);
@@ -693,7 +680,7 @@ fn a_source_is_not_run_while_its_query_is_empty() {
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-source"));
     held.release();
     let source = shell_words::join(held.command(&["echo"])) + " found {query}";
-    let mut app = init_with_app(&mut ctx, &[("source", &source), ("start", "command")]);
+    let mut app = init_with_app(&mut ctx, &[("source", &source)]);
     ctx.update(&mut app, keys(&KEY.to_string()));
     settle(&mut ctx, &mut app);
     assert_eq!(held.runs().len(), 0);
@@ -725,7 +712,7 @@ fn blank_rows_in_a_preview_keep_the_finder_at_the_bottom() {
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.preview_text().contains("bottom"));
 
-    assert_eq!(finder.state().command, "printf '%s\\n' one");
+    assert_eq!(finder.state().line, "printf '%s\\n' one | Δ \"\"");
     assert_eq!(finder.preview[..4], ["top", "", "", "bottom"]);
 }
 
@@ -811,158 +798,17 @@ fn input_row(ctx: &TestContext) -> String {
     ctx.finder().input.trim().to_owned()
 }
 
-/// With `finder-pipeline`, the input row is the app's command piped to delta's filter, `Δ`, as a
-/// shell pipeline reads, with the text the input mode edits in its place, and the filter between
-/// quotes, as the query is, `''` with none, so that it is there to see.
+/// An app's query is in its line between quotes, so that it is there to see and to type in with
+/// nothing in it, and the text cursor starts there.
 #[test]
-fn with_finder_pipeline_the_input_row_is_a_pipeline() {
-    let mut ctx = setup_clone!();
-    ctx.config().general.finder_pipeline = true;
-    let mut app = init_with_app(
-        &mut ctx,
-        &[("source", "echo zz {query}"), ("start", "command")],
-    );
-    ctx.update(&mut app, keys(&KEY.to_string()));
-
-    ctx.update(&mut app, keys("a b"));
-    assert_eq!(input_row(&ctx), "echo zz 'a b' | Δ ''");
-    assert_eq!(ctx.finder().state().query, "a b");
-
-    // To the filter.
-    ctx.update(&mut app, keys("<tab>"));
-    assert_eq!(input_row(&ctx), "echo zz 'a b' | Δ ''");
-    ctx.update(&mut app, keys("x y"));
-    assert_eq!(input_row(&ctx), "echo zz 'a b' | Δ 'x y'");
-
-    // Back to the command, the cursor at the end of the query.
-    ctx.update(&mut app, keys("<shift+tab>z"));
-    assert_eq!(input_row(&ctx), "echo zz 'a bz' | Δ 'x y'");
-}
-
-/// Only the text the input mode edits is typed into: the rest of the pipeline is not.
-#[test]
-fn with_finder_pipeline_only_the_text_of_the_input_mode_is_edited() {
-    let mut ctx = setup_clone!();
-    ctx.config().general.finder_pipeline = true;
-    let mut app = init_with_app(
-        &mut ctx,
-        &[("source", "echo zz {query}"), ("start", "command")],
-    );
-    ctx.update(&mut app, keys(&KEY.to_string()));
-    ctx.update(&mut app, keys("ab<tab>xy"));
-
-    ctx.update(
-        &mut app,
-        keys("<left><left><left><left><backspace><backspace>"),
-    );
-
-    let state = ctx.finder().state().clone();
-    assert_eq!((state.query.as_str(), state.filter.as_str()), ("ab", "xy"));
-    assert_eq!(input_row(&ctx), "echo zz 'ab' | Δ 'xy'");
-}
-
-/// The query's slot in the command is the query between quotes, in every input mode, so that
-/// it is there to see with nothing in it.
-#[test]
-fn the_querys_slot_shows_the_query_between_quotes_in_every_mode() {
+fn the_querys_word_is_between_quotes_and_typed_in_first() {
     let mut ctx = setup_clone!();
     let mut app = init_with_app(&mut ctx, &[("source", "echo zz {query}")]);
     ctx.update(&mut app, keys(&KEY.to_string()));
+    assert_eq!(input_row(&ctx), "echo zz '' | Δ \"\"");
 
-    // The filter, then the command, with no query.
-    assert_eq!(input_row(&ctx), "echo zz '' | Δ ''");
-    ctx.update(&mut app, keys("<shift+tab>"));
-    assert_eq!(input_row(&ctx), "echo zz '' | Δ ''");
-
-    // The filter, with a query.
-    ctx.update(&mut app, keys("ab<tab>"));
-    assert_eq!(input_row(&ctx), "echo zz 'ab' | Δ ''");
-}
-
-/// The command and the query are edited in one row: between the query's quotes typing edits the
-/// query, outside them the command; an edit that would remove a quote does nothing, so the
-/// query is always there.
-#[test]
-fn in_the_command_typing_between_the_querys_quotes_edits_the_query() {
-    let mut ctx = setup_clone!();
-    let mut app = init_with_app(
-        &mut ctx,
-        &[("source", "echo zz {query}"), ("start", "command")],
-    );
-    ctx.update(&mut app, keys(&KEY.to_string()));
-    let state = |ctx: &TestContext| {
-        let state = ctx.finder().state().clone();
-        (state.command, state.query)
-    };
-
-    ctx.update(&mut app, keys("foo"));
-    assert_eq!(state(&ctx), ("echo zz {query}".into(), "foo".into()));
-
-    // Past the closing quote, typing goes into the command; backspace there would take the
-    // quote.
-    ctx.update(&mut app, keys("<right>x"));
-    assert_eq!(state(&ctx), ("echo zz {query}x".into(), "foo".into()));
-    ctx.update(&mut app, keys("<left><backspace>"));
-    assert_eq!(state(&ctx), ("echo zz {query}x".into(), "foo".into()));
-
-    // On the opening quote, typing goes into the command; delete there would take the quote.
-    ctx.update(&mut app, keys("<left><left><left><left><left>y"));
-    assert_eq!(state(&ctx), ("echo zz y{query}x".into(), "foo".into()));
-    assert_eq!(input_row(&ctx), "echo zz y'foo'x | Δ ''");
-    ctx.update(&mut app, keys("<delete>"));
-    assert_eq!(state(&ctx), ("echo zz y{query}x".into(), "foo".into()));
-
-    // Within the query, ctrl+u takes the query and only the query.
-    ctx.update(&mut app, keys("<right><right><ctrl+u>"));
-    assert_eq!(state(&ctx), ("echo zz y{query}x".into(), "".into()));
-    assert_eq!(input_row(&ctx), "echo zz y''x | Δ ''");
-}
-
-/// A kill in the command takes text only from the part of the row the cursor is in, the
-/// query or the part of the command around it, up to that part's edge, so that the query's
-/// quotes stay.
-#[test]
-fn in_the_command_a_kill_stops_at_the_edge_of_the_part_the_cursor_is_in() {
-    let mut ctx = setup_clone!();
-    let mut app = init_with_app(
-        &mut ctx,
-        &[("source", "echo zz {query}"), ("start", "command")],
-    );
-    ctx.update(&mut app, keys(&KEY.to_string()));
-    let state = |ctx: &TestContext| {
-        let state = ctx.finder().state().clone();
-        (state.command, state.query)
-    };
-    ctx.update(&mut app, keys("foo<right>xy"));
-    assert_eq!(state(&ctx), ("echo zz {query}xy".into(), "foo".into()));
-
-    // After the closing quote, ctrl+w takes the command's text back to the quote.
-    ctx.update(&mut app, keys("<ctrl+w>"));
-    assert_eq!(state(&ctx), ("echo zz {query}".into(), "foo".into()));
-
-    // On the opening quote, ctrl+u takes the command's text before it.
-    ctx.update(&mut app, keys("<left><left><left><left><left><ctrl+u>"));
-    assert_eq!(state(&ctx), ("{query}".into(), "foo".into()));
-    assert_eq!(input_row(&ctx), "'foo' | Δ ''");
-}
-
-/// `start = query`, of an input mode the finder no longer has, is refused with what to set.
-#[test]
-fn an_app_starting_in_the_query_is_refused() {
-    let mut ctx = setup_clone!();
-    let mut app = init_with_app(
-        &mut ctx,
-        &[("source", "echo zz {query}"), ("start", "query")],
-    );
-
-    ctx.update(&mut app, keys(&KEY.to_string()));
-
-    assert!(
-        ctx.redact_buffer()
-            .contains("app test: start is 'query', which is not filter, command or minimal"),
-        "{}",
-        ctx.redact_buffer()
-    );
+    ctx.update(&mut app, keys("ab"));
+    assert_eq!(input_row(&ctx), "echo zz 'ab' | Δ \"\"");
 }
 
 /// What follows what is typed stays where it is as the text cursor moves: at the end of the
@@ -970,10 +816,7 @@ fn an_app_starting_in_the_query_is_refused() {
 #[test]
 fn what_follows_the_text_does_not_move_with_the_cursor() {
     let mut ctx = setup_clone!();
-    let mut app = init_with_app(
-        &mut ctx,
-        &[("source", "echo zz {query}"), ("start", "command")],
-    );
+    let mut app = init_with_app(&mut ctx, &[("source", "echo zz {query}")]);
     ctx.update(&mut app, keys(&KEY.to_string()));
     ctx.update(&mut app, keys("foo"));
 

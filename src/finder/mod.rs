@@ -1,23 +1,24 @@
 //! The finder: a screen for finding something and going to it, with a preview of the selected
-//! item above a filtered list. What it lists, previews and does with an item is a finder app,
-//! defined in config ([`app`]). It is a screen on the stack, so what it opens goes on top of it,
-//! and coming back finds it as it was.
+//! item above a filtered list, and a command line between them. What it lists, previews and
+//! does with an item is a finder app, defined in config ([`app`]). It is a screen on the stack,
+//! so what it opens goes on top of it, and coming back finds it as it was.
 //!
-//! [`open`] makes finders, [`keys`] handles what is pressed in them, [`list`] runs the source
-//! into the list, [`command_row`] edits the command, [`preview`] renders the selected item's
-//! preview, and [`tree`] shows the list's paths as a tree.
+//! The line ([`line`]) is a command and `| Δ <terms>`, the filter, edited as plain text. A
+//! command runs again as the line is edited while the line is live and the command may run
+//! without enter ([`run`]); any other runs when enter is pressed.
+//!
+//! [`open`] makes finders, [`keys`] handles what is pressed in them, [`list`] runs the line's
+//! command into the list, [`preview`] renders the selected item's preview, and [`tree`] shows
+//! the list's paths as a tree.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::{
-    Res, app::App, items::RenderParams, prompt::HistoryKind, term::Term, text_input::TextInput,
-};
+use crate::{Res, app::App, items::RenderParams, prompt::HistoryKind, term::Term};
 
 pub(crate) mod app;
-pub(crate) mod command_row;
 pub(crate) mod filter;
 mod keys;
 pub(crate) mod line;
@@ -26,15 +27,17 @@ mod open;
 pub(crate) mod palette;
 pub(crate) mod preview;
 mod replace;
+pub(crate) mod run;
 pub(crate) mod tree;
 
-use command_row::CommandRow;
 pub(crate) use keys::{handle_key, handle_mouse, paste};
+use line::{Line, Parsed};
 use list::{Kind, List};
 use open::Chooser;
 pub(crate) use open::{Chosen, Given, choose, finder_screen, open_app};
 pub(crate) use preview::View;
 use preview::{Preview, Wanted};
+use run::Job;
 use tree::Tree;
 
 /// The rows the list takes, as a share of the terminal's: the rest is the preview's.
@@ -43,13 +46,11 @@ const LIST_MIN_ROWS: u16 = 3;
 
 /// Where a finder's items come from.
 pub(crate) enum Source {
-    /// Its command, run again as the command or its query changes.
-    Command,
-    /// Rows piped to delta tui, which the input row shows as `<stdin>` in place of a command.
-    Stdin,
-    /// A provider's list, given by delta tui.
+    /// The line's command, or rows piped in, which the line shows as [`line::STDIN`].
+    Line,
+    /// A provider's list, given by delta tui: the line is only the filter.
     Provider,
-    /// The items a menu asks to choose one of.
+    /// The items a menu asks to choose one of: the line is only the filter.
     Chooser(Chooser),
 }
 
@@ -59,13 +60,24 @@ pub(crate) struct Finder {
     source: Source,
     /// The background of the selected row, if any: that of the line `cat-command` highlights.
     selected_background: Option<crate::style::Color>,
-    /// The filter: what is typed in the filter mode.
-    pub(crate) input: TextInput,
-    /// The command, with its query.
-    pub(crate) row: CommandRow,
-    pub(crate) mode: Mode,
-    /// When the command, filled in, is to run again, after the query or the command changed.
-    run_due: Option<Instant>,
+    pub(crate) line: Line,
+    /// The line as the finder opened with it, which is not remembered as typed.
+    first_line: String,
+    /// The line as it is, read: what it runs and filters with, or what is wrong with it.
+    parsed: Result<Parsed, String>,
+    /// Whether the line's command runs again as the line is edited, once it may run without
+    /// enter. Only enter, or the app's own command, makes a line live.
+    pub(crate) live: bool,
+    /// Whether the line, as it is, runs again as it is edited: live, and with a command that may
+    /// run without enter, or none.
+    pub(crate) runs_live: bool,
+    /// What the line runs once no key is waiting, or after the app's debounce, and when.
+    due: Option<(Job, Instant)>,
+    /// The command whose output the list is: what a job ran, or [`line::STDIN`] for rows piped
+    /// in.
+    listed: Option<String>,
+    /// Whether a filter alone is matched exactly, as `finder-exact` says.
+    exact: bool,
     pub(crate) list: List,
     /// The directory the items' paths are from.
     root: PathBuf,
@@ -77,172 +89,196 @@ pub(crate) struct Finder {
     tree_of: (u64, usize),
 }
 
-/// What the row of what is typed edits.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum Mode {
-    /// The command, with the query in it, which runs again as either changes.
-    Command,
-    /// What filters the items the command last listed.
-    Filter,
-    /// The minimal row: only what is searched for (see [`Finder::minimal_edits`]).
-    Minimal,
-}
-
-/// What the minimal row edits.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum MinimalEdits {
-    /// The query alone, the rest of the command shown around it.
-    Query,
-    /// The whole command, with no filter.
-    Command,
-    /// The filter alone, with no command.
-    Filter,
-}
-
-impl Mode {
-    #[cfg(test)]
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Mode::Command => "command",
-            Mode::Filter => "filter",
-            Mode::Minimal => "minimal",
-        }
-    }
-}
-
-/// A text typed in a finder that is remembered, each in its own history.
-#[derive(Clone, Copy, PartialEq)]
-enum Remembered {
-    Query,
-    Command,
-    Filter,
-}
-
-impl Remembered {
-    fn name(self) -> &'static str {
-        match self {
-            Remembered::Query => "query",
-            Remembered::Command => "command",
-            Remembered::Filter => "filter",
-        }
-    }
-}
-
-/// What was typed before, while alt+up and alt+down step through it.
+/// The lines typed before, while alt+up and alt+down step through them.
 struct History {
-    /// The text whose history this is, kept while alt+up and alt+down step through it, as
-    /// recalling a command can change which text the input mode remembers.
-    which: Remembered,
     entries: Vec<String>,
     position: usize,
+    /// The line as it was before stepping into its history.
     draft: String,
 }
 
+/// How a finder starts.
+pub(crate) struct Start {
+    pub(crate) source: Source,
+    pub(crate) line: Line,
+    pub(crate) live: bool,
+    pub(crate) list: List,
+    pub(crate) listed: Option<String>,
+    pub(crate) exact: bool,
+    pub(crate) root: PathBuf,
+}
+
 impl Finder {
-    /// The finder `app` is, from `source`, listing `rows` if given, else running its source as
-    /// `runs` says, with its starting query.
-    pub(crate) fn new(app: app::App, runs: list::Runs, source: Source, rows: Option<&str>) -> Self {
-        let root = runs.root.clone();
-        let (command, list) = match rows {
-            Some(text) => (String::new(), List::of_text(text, runs)),
-            None => (
-                app.source.clone(),
-                List::of_command(command_row::filled_in(&app.source, &app.query), runs),
-            ),
-        };
-        Self {
-            source,
+    /// The finder `app` is, starting as `start` says.
+    pub(crate) fn new(app: app::App, start: Start) -> Self {
+        let mut finder = Self {
+            source: start.source,
             selected_background: None,
-            input: TextInput::default(),
-            row: CommandRow::new(command, app.query.clone()),
-            mode: app.start,
-            run_due: None,
-            list,
-            preview: Preview::new(root.clone()),
-            root,
+            first_line: start.line.text().to_owned(),
+            parsed: Err(String::new()),
+            line: start.line,
+            live: start.live,
+            runs_live: false,
+            due: None,
+            listed: start.listed,
+            exact: start.exact,
+            list: start.list,
+            preview: Preview::new(start.root.clone()),
+            root: start.root,
             history: None,
             tree: None,
             tree_of: (0, 0),
             app,
-        }
+        };
+        finder.line_changed();
+        finder
     }
 
     pub(crate) fn name(&self) -> &str {
         &self.app.name
     }
 
-    pub(crate) fn source(&self) -> &Source {
-        &self.source
+    /// The filter's terms, as the line has them.
+    pub(crate) fn filter(&self) -> &str {
+        self.parsed
+            .as_ref()
+            .ok()
+            .and_then(|parsed| parsed.filter.as_ref())
+            .map_or("", |filter| filter.terms.as_str())
     }
 
-    /// What the minimal row edits: what is searched for. With search results, or before the
-    /// command has printed anything, the query if the command has one; with search results and
-    /// no query, the whole command; with paths, other text, or no command, the filter.
-    pub(crate) fn minimal_edits(&self) -> MinimalEdits {
-        let kind = self.list.kind();
+    /// The line read: a command and its filter, or, where the items are given, the filter alone.
+    fn parse(&self) -> Result<Parsed, String> {
         match self.source {
-            Source::Command if matches!(kind, Some(Kind::Paths | Kind::Text)) => {
-                MinimalEdits::Filter
+            Source::Line => line::parse(self.line.text()),
+            Source::Provider | Source::Chooser(_) => {
+                Ok(line::filter_alone(self.line.text(), self.exact))
             }
-            Source::Command if self.row.has_query() => MinimalEdits::Query,
-            Source::Command if kind == Some(Kind::Matches) => MinimalEdits::Command,
-            _ => MinimalEdits::Filter,
         }
     }
 
-    /// The text alt+up steps through the history of in the input mode the finder is in: in the
-    /// command, the query if the command has one, else the command.
-    fn remembered(&self) -> Remembered {
-        let in_command = match self.mode {
-            Mode::Command => true,
-            Mode::Filter => false,
-            Mode::Minimal => self.minimal_edits() != MinimalEdits::Filter,
+    /// The line's text changed: read it again, filter the list by its filter, and run its
+    /// command once it is due, if it runs live.
+    fn line_changed(&mut self) {
+        self.parsed = self.parse();
+        if let Ok(parsed) = &self.parsed {
+            let (terms, exact) = parsed
+                .filter
+                .as_ref()
+                .map_or(("", false), |filter| (filter.terms.as_str(), filter.exact));
+            self.list.set_filter(terms, exact);
+        }
+        self.runs_live = false;
+        self.due = None;
+        if !self.live || !matches!(self.source, Source::Line) {
+            return;
+        }
+        let Ok(parsed) = &self.parsed else {
+            return;
         };
-        match in_command {
-            true if self.row.has_query() => Remembered::Query,
-            true => Remembered::Command,
-            false => Remembered::Filter,
+        // The filter alone changed.
+        if self.listed.as_deref() == Some(parsed.command.as_str()) {
+            self.runs_live = true;
+            return;
+        }
+        if let Ok(job) = run::live(parsed, &self.app.source) {
+            self.runs_live = true;
+            self.due = job.map(|job| (job, Instant::now() + self.app.debounce));
         }
     }
 
-    /// Whether what is typed edits the filter: in the filter, and in a minimal row that edits
-    /// it.
-    fn edits_filter(&self) -> bool {
-        match self.mode {
-            Mode::Filter => true,
-            Mode::Minimal => self.minimal_edits() == MinimalEdits::Filter,
-            Mode::Command => false,
+    /// Edit the line as `key` says.
+    fn key(&mut self, key: crossterm::event::KeyEvent) {
+        if self.line.key(key) {
+            self.history = None;
+            self.line_changed();
         }
     }
 
-    fn remembered_text(&self, which: Remembered) -> &str {
-        match which {
-            Remembered::Query => &self.row.query,
-            Remembered::Command => &self.row.command,
-            Remembered::Filter => &self.input.value,
+    /// Insert `text` at the text cursor.
+    fn paste(&mut self, text: &str) {
+        if self.line.paste(text) {
+            self.history = None;
+            self.line_changed();
         }
     }
 
-    fn history_kind(&self, which: Remembered) -> HistoryKind {
-        HistoryKind::Finder(self.app.name.clone(), which.name())
+    /// Run the line's command if it is due to, or, with `now`, if it is to run at all.
+    fn run_if_due(&mut self, now: bool) {
+        if self
+            .due
+            .as_ref()
+            .is_some_and(|(_, due)| now || Instant::now() >= *due)
+            && let Some((job, _)) = self.due.take()
+        {
+            self.start(job);
+        }
     }
 
-    /// What to remember of what was typed: the query and the command if they were edited, and
-    /// the filter, each in its own history.
-    fn typed_to_remember(&self) -> Vec<(HistoryKind, String)> {
-        let edited = [
-            (Remembered::Query, self.row.query != self.app.query),
-            (Remembered::Command, self.row.command != self.app.source),
-            (Remembered::Filter, true),
-        ];
-        edited
-            .into_iter()
-            .filter(|&(which, edited)| edited && !self.remembered_text(which).is_empty())
-            .map(|(which, _)| {
-                let text = self.remembered_text(which).to_owned();
-                (self.history_kind(which), text)
-            })
-            .collect()
+    fn start(&mut self, job: Job) {
+        self.listed = Some(job.text.clone());
+        self.list.run(job);
+    }
+
+    /// Whether the list is the output of the line's command as it is, or is to be once a run
+    /// that is due has run.
+    fn is_current(&self) -> bool {
+        match &self.parsed {
+            Ok(parsed) => {
+                self.listed.as_deref() == Some(parsed.command.as_str())
+                    || self.due.is_some()
+                    || !matches!(self.source, Source::Line)
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Run the line's command, as enter does: without enter from then on if it may, making the
+    /// line live; else by the user's shell, the line no longer live. What is wrong with the
+    /// line, if it is.
+    fn submit(&mut self) -> Result<(), String> {
+        let parsed = self.parsed.clone()?;
+        if parsed.command == line::STDIN && self.listed.as_deref() == Some(line::STDIN) {
+            return Ok(());
+        }
+        let job = run::entered(&parsed, &self.app.source);
+        self.live = job.as_ref().is_none_or(|job| job.live);
+        if let Some(job) = job {
+            self.start(job);
+        }
+        self.line_changed();
+        Ok(())
+    }
+
+    /// Move the text cursor to the line's next tab stop, or with `back` the one before, going
+    /// round: in a live line, the search pattern and the filter's terms (see [`run::stops`]).
+    fn move_to_stop(&mut self, back: bool) {
+        let Ok(parsed) = &self.parsed else {
+            return;
+        };
+        if !self.live {
+            return;
+        }
+        let stops = run::stops(parsed, &self.app.source);
+        let at = self.line.position();
+        let to = match back {
+            false => stops.iter().find(|&&stop| stop > at).or(stops.first()),
+            true => stops.iter().rev().find(|&&stop| stop < at).or(stops.last()),
+        };
+        if let Some(&to) = to {
+            self.line.move_to(to);
+        }
+    }
+
+    fn history_kind(&self) -> HistoryKind {
+        HistoryKind::Finder(self.app.name.clone(), "line")
+    }
+
+    /// The line to remember as typed, if it was edited.
+    fn typed_to_remember(&self) -> Option<(HistoryKind, String)> {
+        let text = self.line.text();
+        (text != self.first_line && !text.trim().is_empty())
+            .then(|| (self.history_kind(), text.to_owned()))
     }
 
     /// The fields of the selected item: in the tree, a file's path as `text` and as `file`, with
@@ -300,84 +336,10 @@ impl Finder {
         }
     }
 
-    /// The input modes tab goes through, in order: rows piped in have no command, and a
-    /// provider's list and a chooser show only what is typed already, so have only the filter.
-    fn modes(&self) -> &'static [Mode] {
-        match self.source {
-            Source::Command => &[Mode::Command, Mode::Filter, Mode::Minimal],
-            Source::Stdin => &[Mode::Filter, Mode::Minimal],
-            Source::Provider | Source::Chooser(_) => &[Mode::Filter],
-        }
-    }
-
-    /// Switch to the next input mode, as tab does, or with `back` the one before, as shift+tab
-    /// does: where the query is edited, with the text cursor at its end.
-    fn switch_mode(&mut self, back: bool) {
-        let modes = self.modes();
-        let at = modes
-            .iter()
-            .position(|&mode| mode == self.mode)
-            .unwrap_or(0);
-        let to = match back {
-            false => (at + 1) % modes.len(),
-            true => (at + modes.len() - 1) % modes.len(),
-        };
-        self.mode = modes[to];
-        self.history = None;
-        self.row.query_selected = false;
-        if !self.edits_filter() {
-            self.row.cursor_to_query_end();
-        }
-    }
-
-    /// What is typed in the mode the finder is in: in the command, the command row.
-    #[cfg(test)]
-    pub(crate) fn typed(&self) -> TextInput {
-        match self.edits_filter() {
-            false => self.row.input(),
-            true => self.input.clone(),
-        }
-    }
-
-    /// Edit what is typed as `apply` edits a text input, and if it changed run the command or
-    /// filter again.
-    fn edit(&mut self, apply: impl Fn(&mut TextInput)) {
-        let changed = if self.edits_filter() {
-            let before = self.input.value.clone();
-            apply(&mut self.input);
-            self.input.value != before
-        } else if self.mode == Mode::Minimal && self.minimal_edits() == MinimalEdits::Query {
-            self.row.edit_query(apply)
-        } else {
-            self.row.edit(apply)
-        };
-        if changed {
-            self.typed_changed();
-        }
-    }
-
-    /// What was typed changed: filter the list, or run the command again once the debounce
-    /// is over.
-    fn typed_changed(&mut self) {
-        if self.edits_filter() {
-            self.list.set_filter(self.input.value.as_str());
-        } else {
-            self.run_due = Some(Instant::now() + self.app.debounce);
-        }
-    }
-
-    /// Run the command, filled in, again if it is due to, or, with `now`, if it is to run at
-    /// all.
-    fn run_if_due(&mut self, now: bool) {
-        if self.run_due.is_some_and(|due| now || Instant::now() >= due) {
-            self.run_due = None;
-            self.list.run(self.row.filled_in());
-        }
-    }
-
     /// What was done while away may have changed what the list lists, and what the selected
-    /// item's preview shows: the list is made again, and a command's preview of the selected
-    /// item rendered again. A file's preview is rendered again only if the file changed.
+    /// item's preview shows: a live line's command runs again, and a command's preview of the
+    /// selected item is rendered again. A file's preview is rendered again only if the file
+    /// changed.
     pub(crate) fn came_back(&mut self) {
         self.list.rerun();
         if let Some(wanted @ Wanted::Command { .. }) = self.wanted() {
@@ -401,25 +363,16 @@ impl Finder {
         self.app.preview.is_some()
     }
 
-    /// Whether a preview is being rendered, the list is being filled, or the command is to run
-    /// again.
+    /// Whether a preview is being rendered, the list is being filled, or the line's command is
+    /// to run.
     fn is_waiting(&self) -> bool {
-        self.preview.is_pending() || self.list.is_busy() || self.run_due.is_some()
+        self.preview.is_pending() || self.list.is_busy() || self.due.is_some()
     }
 
-    /// The text alt+up and alt+down step through the history of: the one being stepped
-    /// through, else the one the input mode remembers.
-    fn browsing(&self) -> Remembered {
-        self.history
-            .as_ref()
-            .map_or_else(|| self.remembered(), |history| history.which)
-    }
-
-    /// Show the entry before the one shown of `entries`, the history of what is typed in the
-    /// input mode, starting from what is typed.
+    /// Show the line before the one shown of `entries`, the lines typed before, starting from the
+    /// line as it is.
     fn history_previous(&mut self, entries: Vec<String>) {
-        let which = self.browsing();
-        let typed = self.remembered_text(which).to_owned();
+        let typed = self.line.text().to_owned();
         let history = self.history.get_or_insert_with(|| {
             // Each once, where it was last.
             let mut entries: Vec<String> = entries
@@ -431,14 +384,13 @@ impl Finder {
             entries.retain(|entry| seen.insert(entry.clone()));
             entries.reverse();
             History {
-                which,
                 position: entries.len(),
                 entries,
                 draft: typed,
             }
         });
         history.position = history.position.saturating_sub(1);
-        self.show_history_value();
+        self.show_history_entry();
     }
 
     fn history_next(&mut self) {
@@ -448,28 +400,21 @@ impl Finder {
         if history.position < history.entries.len() {
             history.position += 1;
         }
-        self.show_history_value();
+        self.show_history_entry();
     }
 
-    fn show_history_value(&mut self) {
+    fn show_history_entry(&mut self) {
         let Some(history) = &self.history else {
             return;
         };
-        let value = history
+        let text = history
             .entries
             .get(history.position)
             .unwrap_or(&history.draft)
             .clone();
-        match history.which {
-            Remembered::Filter => {
-                self.input.value = value;
-                self.input.move_to(usize::MAX);
-            }
-            Remembered::Query => self.row.query = value,
-            Remembered::Command => self.row.command = value,
-        }
-        self.row.cursor_to_query_end();
-        self.typed_changed();
+        let end = text.chars().count();
+        self.line = Line::new(text, end, None);
+        self.line_changed();
     }
 }
 

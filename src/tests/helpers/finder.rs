@@ -19,21 +19,16 @@ pub struct FinderFrame {
 pub struct FinderState {
     /// The app's name, or what a chooser asks.
     pub name: String,
-    /// The input mode: `query`, `command` or `filter`.
-    pub mode: &'static str,
-    /// What is typed in the input mode.
-    pub typed: String,
     /// The command line.
     pub line: String,
     /// Where the text cursor is in the line, in chars.
     pub position: usize,
-    /// Whether the line runs again as it is edited, once it is a command that only reads.
+    /// The filter's terms, as the line has them.
+    pub filter: String,
+    /// Whether the line runs again as it is edited, once its command only reads.
     pub live: bool,
     /// Whether the line, as it is, runs again as it is edited: live, and only reading.
     pub runs_live: bool,
-    pub query: String,
-    pub command: String,
-    pub filter: String,
     /// Whether the tree is shown.
     pub tree: bool,
     /// How many items match the filter.
@@ -49,16 +44,11 @@ impl FinderState {
         let tree = finder.tree.as_ref();
         Some(Self {
             name: finder.name().to_owned(),
-            mode: finder.mode.name(),
-            typed: finder.typed().value.clone(),
-            query: finder.row.query.clone(),
-            command: finder.row.command.clone(),
-            filter: finder.input.value.clone(),
-            // Not yet a finder's.
-            line: String::new(),
-            position: 0,
-            live: false,
-            runs_live: false,
+            line: finder.line.text().to_owned(),
+            position: finder.line.position(),
+            filter: finder.filter().to_owned(),
+            live: finder.live,
+            runs_live: finder.runs_live,
             tree: tree.is_some(),
             matched: match tree {
                 Some(tree) => tree.rows().len(),
@@ -80,8 +70,8 @@ impl FinderState {
 
 impl FinderFrame {
     /// The areas of `frame`, or `None` if it shows no finder: the input row is the row above the
-    /// last row drawn all in `─`, the preview the rows above the line above it, and the list the
-    /// rows below.
+    /// last row drawn all in `─`, or a live line's box's bottom, without the box's sides; the
+    /// preview the rows above the line above it, and the list the rows below.
     /// Panels such as the messages are drawn above the input row, so their separators come
     /// first.
     pub fn parse(frame: &str) -> Option<Self> {
@@ -90,9 +80,14 @@ impl FinderFrame {
             .take_while(|row| !row.starts_with("styles_hash:"))
             .map(|row| row.strip_suffix('|').unwrap_or(row).trim_end())
             .collect();
-        let separator = rows
-            .iter()
-            .rposition(|row| !row.is_empty() && row.chars().all(|c| c == '─'))?;
+        let is_separator = |row: &&str| {
+            let row = row
+                .strip_prefix('╰')
+                .and_then(|row| row.strip_suffix('╯'))
+                .unwrap_or(row);
+            !row.is_empty() && row.chars().all(|c| c == '─')
+        };
+        let separator = rows.iter().rposition(is_separator)?;
         let input = separator.checked_sub(1)?;
         // The line above the input row is not the preview's.
         let preview = input.saturating_sub(1);
@@ -101,7 +96,11 @@ impl FinderFrame {
                 .iter()
                 .map(|row| (*row).to_owned())
                 .collect(),
-            input: rows[input].to_owned(),
+            input: rows[input]
+                .strip_prefix('│')
+                .and_then(|row| row.trim_end().strip_suffix('│'))
+                .unwrap_or(rows[input])
+                .to_owned(),
             list: rows[separator + 1..]
                 .iter()
                 .filter(|row| !row.trim().is_empty())
@@ -143,9 +142,9 @@ impl FinderFrame {
         self.state().matched
     }
 
-    /// What is typed in the input mode.
-    pub fn typed(&self) -> String {
-        self.state().typed.clone()
+    /// The filter's terms.
+    pub fn filter(&self) -> String {
+        self.state().filter.clone()
     }
 }
 

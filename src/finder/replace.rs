@@ -62,32 +62,33 @@ impl TextOrBytes {
     }
 }
 
-/// Whether `command` is one replace can run: an rg command.
-pub(crate) fn can_replace(command: &str) -> bool {
-    command.split_whitespace().next() == Some("rg")
+/// Whether `argv` is one replace can run: an rg command.
+pub(crate) fn can_replace(argv: &[String]) -> bool {
+    argv.first()
+        .and_then(|program| Path::new(program).file_stem())
+        .is_some_and(|program| program == "rg")
 }
 
-/// Replace every match of the rg command `command`, run in `dir`, with `replacement` as it is
-/// (`$1` is not a group), in the files `listed` says are listed, by their paths as rg prints
-/// them, and say how many matches in how many files. Nothing is written if any file has changed
-/// since rg read it.
+/// Replace every match of the rg command `argv`, run in `dir`, with `replacement` as it is (`$1`
+/// is not a group), in the files `listed` says are listed, by their paths as rg prints them, and
+/// say how many matches in how many files. Nothing is written if any file has changed since rg
+/// read it.
 pub(crate) fn replace(
-    command: &str,
+    argv: &[String],
     replacement: &str,
     dir: &Path,
     listed: &dyn Fn(&Path) -> bool,
 ) -> Result<String, String> {
     let literal = replacement.replace('$', "$$");
-    let command = format!("{command} --json -r {}", shell_words::quote(&literal));
-    let output = Command::new("sh")
-        .arg("-c")
-        .arg(&command)
-        // The user's rg config stays in force, so that what is replaced is what was listed:
-        // `--json`, given last, decides how rg prints.
+    // The command as it listed the matches, so that what is replaced is what was listed:
+    // `--json`, given last, decides how rg prints.
+    let output = Command::new(&argv[0])
+        .args(&argv[1..])
+        .args(["--json", "-r", &literal])
         .current_dir(dir)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("Couldn't run {command}: {e}"))?;
+        .map_err(|e| format!("Couldn't run {}: {e}", argv.join(" ")))?;
     // rg exits 1 when nothing matches.
     if !matches!(output.status.code(), Some(0 | 1)) {
         let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
