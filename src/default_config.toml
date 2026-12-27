@@ -71,7 +71,8 @@ visit_context_lines = true
 status_cursor_on_changes = true
 
 # How a finder's filter, `Δ <terms>` at the end of its line, matches when the finder opens. As in
-# fzf, a row must match every term, terms being separated by spaces (`\ ` is a space in a term);
+# fzf, a row must match every term, terms being separated by spaces, and read as the shell reads
+# words (`\ ` is a space in a term, and a term starting with `'` is in quotes, `"'term"`);
 # `'term` matches the term exactly, `^term` at the row's start, `term$` at its end, and `!term`
 # matches rows without the term; a term with a capital letter matches case. Other terms match
 # fuzzily: their letters in order, anywhere in the row. `true` starts the filter as
@@ -258,18 +259,18 @@ image_commands = {}
 confirm_discard = "line"
 
 # Finder apps, by name. `.` opens `files`; `feature-key = <name> <key>` opens any app with a key.
-# A finder's line is the app's command, then `| Δ ""`, its filter, `delta tui filter`; the line
+# A finder's line is the app's command, then `| Δ `, its filter, `delta tui filter`; the line
 # is edited as plain text, and its command runs again as it is edited while it is the app's own
 # command, or one delta tui has checked only reads; no other command runs. In git config each
 # part is `app = <name> <part> <value>`. The parts:
 #   source   - a shell command, run in the project's root, whose output lines are the items,
 #              or `provider config`, a list delta tui gives: its settings, as JSON lines with
 #              the fields `name`, `description`, `default` and `value`. A `{query}` in a
-#              command, a word of its own, is where the line has a word to type, between
-#              single quotes; while it is empty, the command lists nothing. files and search
-#              have no source here: delta tui chooses theirs by what is installed. files lists
-#              with fd, else with find (on Windows, git ls-files); search searches with rg,
-#              else with git grep.
+#              command, a word of its own, is where the line has a word to type, quoted only
+#              if the shell needs it; while it is empty, the command lists nothing. files and
+#              search have no source here: delta tui chooses theirs by what is installed. files
+#              lists with fd, else with find (on Windows, git ls-files); search searches with
+#              rg, else with git grep.
 #   items    - how its lines are read: `rows` (the default), read by what the command prints:
 #              paths, each with the fields `text`, `file` and an empty `line`, shown as a tree
 #              by ctrl+l; search results, drawn by delta, each with `text`, `file` and `line`;

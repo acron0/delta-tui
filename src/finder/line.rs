@@ -477,7 +477,7 @@ pub(crate) fn join<S: AsRef<str>>(words: impl IntoIterator<Item = S>) -> String 
 }
 
 /// `word`, in single quotes unless every char of it is one the shell reads as itself.
-fn quote(word: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn quote(word: &str) -> std::borrow::Cow<'_, str> {
     let plain = |c: char| c.is_alphanumeric() || "-_./=:,+@%^".contains(c);
     if !word.is_empty() && word.chars().all(plain) {
         return word.into();

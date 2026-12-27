@@ -152,27 +152,33 @@ pub(crate) fn finder_screen(
     screen_of(app, size, Finder::new(definition, start)).map_err(|e| e.to_string())
 }
 
-/// `command` followed by an empty filter, exact if `exact`, with the text cursor in its quotes:
-/// double quotes, in which fzf's `'`, `^`, `$` and `!` are what they are.
+/// `command` followed by the filter with no terms, exact if `exact`, the text cursor at the end,
+/// where terms are typed.
 fn with_filter(command: &str, exact: bool) -> Line {
-    let text = format!("{command} | Δ {}\"\"", if exact { "--exact " } else { "" });
-    let cursor = text.chars().count() - 1;
+    let text = format!("{command} | Δ {}", if exact { "--exact " } else { "" });
+    let cursor = text.chars().count();
     Line::new(text, cursor, None)
 }
 
-/// The line an app starts with: its source with `query` in place of `{query}`, between single
-/// quotes, in which a pattern typed there is what it is, and an empty filter. The text cursor is
-/// at the end of the query, which is selected, if the source has one; else in the filter.
+/// The line an app starts with: its source with `query` in place of `{query}`, quoted only if
+/// the shell needs it to be, and the filter with no terms. If the source has a `{query}`, the
+/// query is selected as it is written, quotes and all, and the text cursor is at the end of its
+/// text; else the text cursor is at the end.
 fn first_line(source: &str, query: &str, exact: bool) -> Line {
     let Some((before, _)) = source.split_once(QUERY) else {
         return with_filter(source, exact);
     };
-    let quoted = format!("'{}'", query.replace('\'', "'\\''"));
-    let line = with_filter(&source.replacen(QUERY, &quoted, 1), exact);
-    let start = before.chars().count() + 1;
-    let end = start + quoted.chars().count() - 2;
+    let written = line::quote(query);
+    let line = with_filter(&source.replacen(QUERY, &written, 1), exact);
+    let start = before.chars().count();
+    let end = start + written.chars().count();
+    let cursor = if written.ends_with('\'') {
+        end - 1
+    } else {
+        end
+    };
     let selected = (!query.is_empty()).then_some(start..end);
-    Line::new(line.text().to_owned(), end, selected)
+    Line::new(line.text().to_owned(), cursor, selected)
 }
 
 /// How a finder over `rows`, given rather than run, starts, its line `line`.
