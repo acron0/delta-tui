@@ -98,7 +98,7 @@ pub(super) fn model(argv: &[String]) -> Result<Model, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_knows, err, help, long_options, ok, printing, with_prefix};
+    use super::super::tests::{assert_knows, help, long_options, ok, printing, with_prefix};
     use super::*;
 
     #[test]
@@ -159,25 +159,20 @@ mod tests {
         }
     }
 
+    /// A long option may be shortened to the start of one option; the start of more than one
+    /// is not an option the model knows, and grep says so when it runs.
     #[test]
     fn a_long_option_may_be_shortened() {
         assert_eq!(ok("grep --files-with-m foo a").output, Output::Paths);
-        assert_eq!(
-            err("grep --files foo"),
-            "grep's option --files could be more than one option: write it in full"
-        );
+        assert!(ok("grep --files foo -r .").unknown_options);
     }
 
+    /// An option the model doesn't know is taken as a flag: the rest of the command line is read
+    /// as it would be without it.
     #[test]
-    fn an_unknown_option_is_an_error() {
-        assert_eq!(
-            err("grep -rk foo"),
-            "delta tui doesn't know grep's option -k"
-        );
-        assert_eq!(
-            err("grep --frob foo"),
-            "delta tui doesn't know grep's option --frob"
-        );
+    fn an_unknown_option_is_taken_as_a_flag() {
+        assert_eq!(ok("grep -rk foo .").pattern, Some(2));
+        assert_eq!(ok("grep --frob foo -r .").pattern, Some(2));
     }
 
     /// Every option `grep --help` mentions is in the table: GNU grep's help lists them all;

@@ -112,7 +112,7 @@ pub(super) fn model(argv: &[String], start: usize) -> Result<Model, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_knows, err, git_options, help, ok, printing, with_prefix};
+    use super::super::tests::{assert_knows, git_options, help, ok, printing, with_prefix};
     use super::*;
 
     #[test]
@@ -185,12 +185,11 @@ mod tests {
         assert_eq!(ok("git grep -O foo").pattern, Some(3));
     }
 
+    /// An option the model doesn't know is taken as a flag: the rest of the command line is read
+    /// as it would be without it.
     #[test]
-    fn an_unknown_option_is_an_error() {
-        assert_eq!(
-            err("git grep --frob foo"),
-            "delta tui doesn't know git grep's option --frob"
-        );
+    fn an_unknown_option_is_taken_as_a_flag() {
+        assert_eq!(ok("git grep --frob foo").pattern, Some(3));
     }
 
     #[test]

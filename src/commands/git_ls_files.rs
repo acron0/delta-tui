@@ -66,12 +66,12 @@ pub(super) const GIT_LS_FILES: Program = Program {
 /// The model of `argv`, whose options start at `start`, after `ls-files`.
 pub(super) fn model(argv: &[String], start: usize) -> Result<Model, String> {
     let parsed = parse(&GIT_LS_FILES, argv, start)?;
-    Ok(Model::new(parsed.output(Output::Paths)))
+    Ok(parsed.model(Output::Paths))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_knows, err, git_options, help, ok, printing};
+    use super::super::tests::{assert_knows, git_options, help, ok, printing};
     use super::*;
 
     #[test]
@@ -105,12 +105,11 @@ mod tests {
         }
     }
 
+    /// An option the model doesn't know is taken as a flag: the rest of the command line is read
+    /// as it would be without it.
     #[test]
-    fn an_unknown_option_is_an_error() {
-        assert_eq!(
-            err("git ls-files --frob"),
-            "delta tui doesn't know git ls-files's option --frob"
-        );
+    fn an_unknown_option_is_taken_as_a_flag() {
+        assert_eq!(ok("git ls-files --frob").output, Output::Paths);
     }
 
     #[test]

@@ -171,7 +171,7 @@ pub(super) const RG: Program = Program {
 pub(super) fn model(argv: &[String]) -> Result<Model, String> {
     let parsed = parse(&RG, argv, 1)?;
     if parsed.has(FILES) {
-        let mut model = Model::new(parsed.output(Output::Paths));
+        let mut model = parsed.model(Output::Paths);
         model.runs_commands = parsed.runs_commands;
         return Ok(model);
     }
@@ -266,13 +266,17 @@ mod tests {
         assert!(!ok("rg foo").runs_commands);
     }
 
+    /// An option the model doesn't know is taken as a flag: the rest of the command line is read
+    /// as it would be without it.
     #[test]
-    fn an_unknown_option_is_an_error() {
-        assert_eq!(
-            err("rg --frob foo"),
-            "delta tui doesn't know rg's option --frob"
-        );
-        assert_eq!(err("rg -ik foo"), "delta tui doesn't know rg's option -k");
+    fn an_unknown_option_is_taken_as_a_flag() {
+        assert_eq!(ok("rg --frob foo").pattern, Some(2));
+        assert_eq!(ok("rg -ik foo").pattern, Some(2));
+        assert_eq!(ok("rg --frob=x foo").pattern, Some(2));
+    }
+
+    #[test]
+    fn an_option_missing_its_value_is_an_error() {
         assert_eq!(
             err("rg -A"),
             "rg's option -A needs a value: add one after it"

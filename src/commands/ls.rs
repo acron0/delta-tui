@@ -94,7 +94,7 @@ pub(super) const LS: Program = Program {
 
 pub(super) fn model(argv: &[String]) -> Result<Model, String> {
     let parsed = parse(&LS, argv, 1)?;
-    let mut model = Model::new(parsed.output(Output::Paths));
+    let mut model = parsed.model(Output::Paths);
     let one_per_line = [
         ("--format", &["single-column"][..]),
         ("--indicator-style", &["none", "slash"]),
@@ -120,7 +120,7 @@ pub(super) fn model(argv: &[String]) -> Result<Model, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_knows, err, help, long_options, ok, printing};
+    use super::super::tests::{assert_knows, help, long_options, ok, printing};
     use super::*;
 
     #[test]
@@ -185,13 +185,12 @@ mod tests {
         }
     }
 
+    /// An option the model doesn't know is taken as a flag: the rest of the command line is read
+    /// as it would be without it.
     #[test]
-    fn an_unknown_option_is_an_error() {
-        assert_eq!(err("ls -j"), "delta tui doesn't know ls's option -j");
-        assert_eq!(
-            err("ls --frob"),
-            "delta tui doesn't know ls's option --frob"
-        );
+    fn an_unknown_option_is_taken_as_a_flag() {
+        assert_eq!(ok("ls -j").output, Output::Paths);
+        assert_eq!(ok("ls --frob").output, Output::Paths);
     }
 
     /// GNU ls's help lists every option; BSD ls has no `--help`, and prints its usage line.

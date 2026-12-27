@@ -55,12 +55,17 @@ pub(crate) struct Model {
     /// The directory its paths are relative to, relative to where it runs, when that is not
     /// where it runs: `ls src` prints `main.rs` for `src/main.rs`, so Some("src").
     pub(crate) base: Option<String>,
+    /// Whether it has options this model doesn't know, as a newer version of the program, or a
+    /// wrapper of the same name, may: each is taken as a flag, so `output` may not be what it
+    /// prints, and an unknown option taking its value as the next word would be read as a
+    /// positional argument.
+    pub(crate) unknown_options: bool,
 }
 
 /// The model of `argv`, if its program is one modelled here (rg, grep, git grep, git ls-files,
 /// fd or fdfind, find, ls; the program matched by its file name, so `/usr/bin/rg` is rg), or
-/// what is wrong: an option the model does not know, as
-/// `Err("delta tui doesn't know rg's option --frob")`.
+/// what is wrong: an option missing its value, as `Err("rg's option -A needs a value: add one
+/// after it")`. An option the model doesn't know is taken as a flag (`Model::unknown_options`).
 /// `None` for any other program (including any git subcommand other than grep and ls-files).
 pub(crate) fn model(argv: &[String]) -> Option<Result<Model, String>> {
     let program = Path::new(argv.first()?).file_stem()?.to_str()?;
@@ -90,6 +95,7 @@ impl Model {
             pattern_prefix: String::new(),
             runs_commands: false,
             base: None,
+            unknown_options: false,
         }
     }
 }
@@ -186,32 +192,25 @@ struct Program {
 }
 
 impl Program {
-    fn unknown(&self, option: &str) -> String {
-        format!("delta tui doesn't know {}'s option {option}", self.name)
+    /// The option `-c`, if the model knows it.
+    fn short(&self, c: char) -> Option<&'static Opt> {
+        self.options.iter().find(|opt| opt.has_short(c))
     }
 
-    fn short(&self, c: char) -> Result<&'static Opt, String> {
-        self.options
-            .iter()
-            .find(|opt| opt.has_short(c))
-            .ok_or_else(|| self.unknown(&format!("-{c}")))
-    }
-
-    fn long(&self, name: &str) -> Result<&'static Opt, String> {
+    /// The option `--name`, or the one option it is the start of where the program accepts
+    /// abbreviations, if the model knows it; an abbreviation of more than one option is one the
+    /// program refuses, and is not known.
+    fn long(&self, name: &str) -> Option<&'static Opt> {
         if let Some(opt) = self.options.iter().find(|o| o.longs().any(|l| l == name)) {
-            return Ok(opt);
+            return Some(opt);
         }
         let mut prefixed = self
             .options
             .iter()
             .filter(|opt| self.abbreviations && opt.longs().any(|l| l.starts_with(name)));
         match (prefixed.next(), prefixed.next()) {
-            (Some(opt), None) => Ok(opt),
-            (Some(_), Some(_)) => Err(format!(
-                "{}'s option --{name} could be more than one option: write it in full",
-                self.name
-            )),
-            _ => Err(self.unknown(&format!("--{name}"))),
+            (Some(opt), None) => Some(opt),
+            _ => None,
         }
     }
 
@@ -222,7 +221,7 @@ impl Program {
             None => option
                 .strip_prefix('-')
                 .and_then(|short| short.chars().next())
-                .is_some_and(|c| self.short(c).is_ok()),
+                .is_some_and(|c| self.short(c).is_some()),
         }
     }
 }
@@ -241,6 +240,8 @@ struct Parsed {
     paths: bool,
     not_rows: bool,
     runs_commands: bool,
+    /// Whether an option was not one the model knows (see [`Model::unknown_options`]).
+    unknown_options: bool,
 }
 
 impl Parsed {
@@ -272,12 +273,20 @@ impl Parsed {
         }
     }
 
+    /// The model of what it prints, if not `default` (see [`Parsed::output`]).
+    fn model(&self, default: Output) -> Model {
+        Model {
+            runs_commands: self.runs_commands,
+            unknown_options: self.unknown_options,
+            ..Model::new(self.output(default))
+        }
+    }
+
     /// The model of a command that searches with a pattern (rg, grep, git grep): the first
     /// `-e`'s value, else none if patterns come from a file, else the first positional. Also
     /// returns the positionals that are not the pattern.
     fn searching(&self, output: Output) -> (Model, &[usize]) {
-        let mut model = Model::new(self.output(output));
-        model.runs_commands = self.runs_commands;
+        let mut model = self.model(output);
         let operands = if let Some((at, prefix)) = &self.pattern {
             model.pattern = Some(*at);
             model.pattern_prefix = prefix.clone();
@@ -333,7 +342,10 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
                 Some((name, value)) => (name, Some(value)),
                 None => (long, None),
             };
-            let opt = program.long(name)?;
+            let Some(opt) = program.long(name) else {
+                parsed.unknown_options = true;
+                continue;
+            };
             let value = match (opt.value, attached) {
                 (Value::No, Some(_)) => {
                     return Err(format!(
@@ -354,7 +366,10 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
             let cluster = &word[1..];
             let mut last = None;
             for (at, c) in cluster.char_indices() {
-                let opt = program.short(c)?;
+                let Some(opt) = program.short(c) else {
+                    parsed.unknown_options = true;
+                    continue;
+                };
                 let rest = &cluster[at + c.len_utf8()..];
                 if opt.value == Value::No {
                     if rest.is_empty() {

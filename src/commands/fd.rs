@@ -75,13 +75,13 @@ pub(super) fn model(argv: &[String]) -> Result<Model, String> {
         pattern: parsed.positionals.first().copied(),
         runs_commands: parsed.runs_commands,
         base: parsed.value("-C").map(str::to_owned),
-        ..Model::new(parsed.output(Output::Paths))
+        ..parsed.model(Output::Paths)
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_knows, err, help, long_options, ok, printing};
+    use super::super::tests::{assert_knows, help, long_options, ok, printing};
     use super::*;
 
     #[test]
@@ -142,13 +142,13 @@ mod tests {
         }
     }
 
+    /// An option the model doesn't know is taken as a flag: the rest of the command line is read
+    /// as it would be without it.
     #[test]
-    fn an_unknown_option_is_an_error() {
-        assert_eq!(
-            err("fd --frob"),
-            "delta tui doesn't know fd's option --frob"
-        );
-        assert_eq!(err("fd -Hk"), "delta tui doesn't know fd's option -k");
+    fn an_unknown_option_is_taken_as_a_flag() {
+        assert_eq!(ok("fd --frob foo").pattern, Some(2));
+        assert_eq!(ok("fd -Hk foo").pattern, Some(2));
+        assert_eq!(ok("fd --frob=x foo").pattern, Some(2));
     }
 
     #[test]

@@ -845,6 +845,10 @@ fn plan(command: &str, in_dir: &Path) -> Result<Option<(Kind, String)>, String> 
             );
         }
     };
+    // An option the model doesn't know may change what the command prints: its rows say.
+    if model.unknown_options {
+        return Ok(None);
+    }
     // ls prints the names in the directory it lists; a file it is given, as it is.
     let base = model
         .base
@@ -1071,6 +1075,21 @@ fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A command with an option its model doesn't know is read by its rows, as that option may
+    /// change what it prints; one its known options say changes files, or prints no rows, is
+    /// still not run.
+    #[test]
+    fn a_command_with_an_unknown_option_is_read_by_its_rows() {
+        let dir = std::env::temp_dir();
+        assert_eq!(plan("rg --frob foo", &dir), Ok(None));
+        assert!(plan("rg --frob -c foo", &dir).is_err());
+        assert!(plan("fd --frob -x rm", &dir).is_err());
+        assert_eq!(
+            plan("rg -i foo", &dir),
+            Ok(Some((Kind::Matches, String::new())))
+        );
+    }
 
     /// rg's JSON messages are search results, which delta draws; other JSON is text.
     #[test]
