@@ -6109,3 +6109,86 @@ fn listen_hears_workspace_messages_on_a_branch_with_nothing_to_review_it_into() 
 
     assert!(listened.contains("make it louder"), "{listened}");
 }
+
+/// A repository with `feature` checked out, which renames `lines.txt`, eight lines `one` to
+/// `eight`, to `moved.txt` and changes its sixth line, `six`, to `SIX`.
+fn setup_renamed(ctx: &mut TestContext) {
+    ctx.debug = false;
+    let lines = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+    commit(&ctx.dir, "lines.txt", lines);
+    run(&ctx.dir, &["git", "checkout", "-b", "feature"]);
+    run(&ctx.dir, &["git", "mv", "lines.txt", "moved.txt"]);
+    fs::write(ctx.dir.join("moved.txt"), lines.replace("six", "SIX")).unwrap();
+    run(&ctx.dir, &["git", "commit", "-am", "move lines.txt"]);
+}
+
+#[test]
+fn a_comment_on_a_removed_line_of_a_renamed_file_is_shown_under_it() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/-six<enter>ihello<ctrl+s>"));
+
+    let header = header_after(&ctx, "-six", 0);
+    assert!(header.contains("CI ["), "{}", ctx.redact_buffer());
+    assert!(!header.contains("outdated"), "{}", ctx.redact_buffer());
+    let shown = review_cli(&ctx.dir, &["show"]);
+    assert!(shown.contains("> six"), "{shown}");
+}
+
+/// When the branch is rebased, its merge base changes, and a thread on a removed line is found
+/// again in the file as it is at the new merge base, under its old name.
+#[test]
+fn a_comment_on_a_removed_line_of_a_renamed_file_follows_it_when_the_branch_is_rebased() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/-six<enter>ihello<ctrl+s>"));
+
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    commit(&ctx.dir, "main-only.txt", "main\n");
+    run(&ctx.dir, &["git", "checkout", "feature"]);
+    run(&ctx.dir, &["git", "rebase", "main"]);
+    ctx.update(&mut app, keys("gr"));
+
+    let header = header_after(&ctx, "-six", 0);
+    assert!(header.contains("CI ["), "{}", ctx.redact_buffer());
+    assert!(!header.contains("outdated"), "{}", ctx.redact_buffer());
+}
+
+#[test]
+fn a_github_comment_on_a_removed_line_of_a_renamed_file_is_shown_under_it() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.threads.borrow_mut() = vec![crate::pr::Thread {
+        path: "moved.txt".to_owned(),
+        ..super::pr::thread(
+            "t1",
+            Some((crate::pr::Side::Old, 6)),
+            false,
+            &[("alice", "Why not six?")],
+        )
+    }];
+    let mut app = super::pr::init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("RR"));
+
+    let header = header_after(&ctx, "-six", 0);
+    assert!(header.contains("alice ["), "{}", ctx.redact_buffer());
+    assert!(!header.contains("outdated"), "{}", ctx.redact_buffer());
+}
+
+/// In a commit's diff, a comment on a removed line of a renamed file quotes the line.
+#[test]
+fn a_comment_on_a_removed_line_of_a_renamed_file_in_a_commit_quotes_the_line() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let mut app = ctx.init_app_as_pager_of(&["git", "log", "-p", "-1"]);
+
+    ctx.update(&mut app, keys("/-six<enter>ihello<ctrl+s>"));
+
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
+    assert!(shown.contains("> six"), "{shown}");
+}
