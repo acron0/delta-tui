@@ -100,6 +100,35 @@ impl Model {
     }
 }
 
+/// A command line that runs without the user's say, as it only reads: the argv to run, with
+/// options the program would read from its config given in it, and its model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Checked {
+    pub(crate) argv: Vec<String>,
+    pub(crate) model: Model,
+}
+
+/// `argv` checked to only read, so that it may run again on every edit of a finder's line, or
+/// why it may not: a program delta tui has no model of, an option its model doesn't know, or
+/// one that runs other commands or changes files. rg's config, from `RIPGREP_CONFIG_PATH`, is
+/// checked too, and given in the argv to run, after `--no-config`, so that what runs is what
+/// was checked.
+pub(crate) fn check(argv: &[String]) -> Result<Checked, String> {
+    let config = std::env::var_os("RIPGREP_CONFIG_PATH").map(|path| {
+        std::fs::read_to_string(&path)
+            .map_err(|e| format!("Couldn't read rg's config {}: {e}", path.to_string_lossy()))
+    });
+    checked(argv, config)
+}
+
+/// [`check`], with rg's config file's text, if there is one.
+fn checked(
+    _argv: &[String],
+    _rg_config: Option<Result<String, String>>,
+) -> Result<Checked, String> {
+    todo!()
+}
+
 /// Whether an option takes a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Value {
@@ -536,6 +565,79 @@ mod tests {
             "{} options missing from its table: {unknown:?}",
             table.name
         );
+    }
+
+    fn argv(command: &str) -> Vec<String> {
+        shell_words::split(command).unwrap()
+    }
+
+    fn check_with(command: &str, rg_config: Option<&str>) -> Result<Vec<String>, String> {
+        checked(&argv(command), rg_config.map(|text| Ok(text.to_owned()))).map(|c| c.argv)
+    }
+
+    #[test]
+    fn a_command_that_only_reads_passes_as_it_is() {
+        for command in [
+            "rg -e foo",
+            "rg -c foo",
+            "fd -e rs",
+            "git -C sub grep -n foo",
+            "ls -l src",
+        ] {
+            assert_eq!(check_with(command, None), Ok(argv(command)), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_command_delta_tui_cannot_be_sure_only_reads_fails() {
+        for (command, said) in [
+            ("vim foo", "delta tui doesn't know what vim does"),
+            ("rg --frob foo", "delta tui doesn't know rg's option --frob"),
+            ("fd -x rm", "fd -x rm runs other commands or changes files"),
+            (
+                "find . -delete",
+                "find . -delete runs other commands or changes files",
+            ),
+            (
+                "git -c core.pager=x grep foo",
+                "git -c core.pager=x grep foo runs other commands or changes files",
+            ),
+            (
+                "git --paginate grep foo",
+                "git --paginate grep foo runs other commands or changes files",
+            ),
+            ("rg -A", "rg's option -A needs a value: add one after it"),
+        ] {
+            assert_eq!(check_with(command, None), Err(said.to_owned()), "{command}");
+        }
+    }
+
+    #[test]
+    fn rgs_config_is_checked_and_given_in_the_argv() {
+        let config = "--smart-case\n  # a comment\n\n  --hidden  \n";
+        assert_eq!(
+            check_with("rg -e foo", Some(config)),
+            Ok(argv("rg --no-config --smart-case --hidden -e foo"))
+        );
+        assert_eq!(
+            check_with("rg -e foo", Some("--pre=sh\n")),
+            Err(
+                "rg's config gives --pre=sh, which runs other commands or changes files".to_owned()
+            )
+        );
+        assert_eq!(
+            check_with("rg --no-config foo", Some("--pre=sh\n")),
+            Ok(argv("rg --no-config foo"))
+        );
+        assert_eq!(
+            checked(
+                &argv("rg foo"),
+                Some(Err("Couldn't read rg's config x: gone".to_owned()))
+            ),
+            Err("Couldn't read rg's config x: gone".to_owned())
+        );
+        // Only rg reads it.
+        assert_eq!(check_with("fd foo", Some("--pre=sh\n")), Ok(argv("fd foo")));
     }
 
     #[test]
