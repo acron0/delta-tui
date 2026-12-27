@@ -203,6 +203,31 @@ fn unattached_commit_thread_can_be_reattached_and_dismissed() {
     assert!(!screen.contains("unattached"), "{screen}");
 }
 
+/// The help on an unattached commit thread offers `a` as reattaching it and `K` as dismissing it.
+#[test]
+fn help_on_an_unattached_commit_thread_offers_to_reattach_and_dismiss_it() {
+    let mut ctx = TestContext::setup_clone_sized(function_name!(), (160, 60));
+    commit_file(&ctx.dir, "a.txt", "1\n", "first work");
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("ll/first work<enter>irethink this<ctrl+s>"));
+
+    fs::write(ctx.dir.join("a.txt"), "completely different\n").unwrap();
+    run(&ctx.dir, &["git", "add", "a.txt"]);
+    run(
+        &ctx.dir,
+        &["git", "commit", "--amend", "-m", "totally new commit"],
+    );
+
+    ctx.update(&mut app, keys("gr/rethink this<enter>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("unattached"), "{screen}");
+
+    ctx.update(&mut app, keys("?"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("Reattach to commit"), "{screen}");
+    assert!(screen.contains("Dismiss thread"), "{screen}");
+}
+
 /// In `git log -p`, pressing `i` on a diff line creates a commit-scoped diff-line comment, and
 /// pressing `i` on a commit row creates a commit thread.
 #[test]
