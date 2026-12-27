@@ -3,9 +3,9 @@
 //! does with an item is a finder app, defined in config ([`app`]). It is a screen on the stack,
 //! so what it opens goes on top of it, and coming back finds it as it was.
 //!
-//! The line ([`line`]) is a command and `| Δ <terms>`, the filter, edited as plain text. A
-//! command runs again as the line is edited while the line is live and the command may run
-//! without enter ([`run`]); any other runs when enter is pressed.
+//! The line ([`line`]) is a command and `| Δ <terms>`, the filter, edited as plain text. Its
+//! command runs again as the line is edited while the line is live, if it is one a finder may run
+//! ([`run`]); no other ever runs.
 //!
 //! [`open`] makes finders, [`keys`] handles what is pressed in them, [`list`] runs the line's
 //! command into the list, [`preview`] renders the selected item's preview, and [`tree`] shows
@@ -65,11 +65,11 @@ pub(crate) struct Finder {
     first_line: String,
     /// The line as it is, read: what it runs and filters with, or what is wrong with it.
     parsed: Result<Parsed, String>,
-    /// Whether the line's command runs again as the line is edited, once it may run without
-    /// enter. Only enter, or the app's own command, makes a line live.
+    /// Whether the line's command runs again as the line is edited, if a finder may run it: not
+    /// over rows piped in until enter runs a command. Typing never makes a line live.
     pub(crate) live: bool,
-    /// Whether the line, as it is, runs again as it is edited: live, and with a command that may
-    /// run without enter, or none.
+    /// Whether the line, as it is, runs again as it is edited: live, and with a command a finder
+    /// may run, or none.
     pub(crate) runs_live: bool,
     /// What the line runs once no key is waiting, or after the app's debounce, and when.
     due: Option<(Job, Instant)>,
@@ -233,16 +233,16 @@ impl Finder {
         }
     }
 
-    /// Run the line's command, as enter does: without enter from then on if it may, making the
-    /// line live; else by the user's shell, the line no longer live. What is wrong with the
-    /// line, if it is.
+    /// Run the line's command, as enter does, making the line live; or what is wrong with the
+    /// line, or why its command won't run.
     fn submit(&mut self) -> Result<(), String> {
         let parsed = self.parsed.clone()?;
         if parsed.command == line::STDIN && self.listed.as_deref() == Some(line::STDIN) {
             return Ok(());
         }
-        let job = run::entered(&parsed, &self.app.source);
-        self.live = job.as_ref().is_none_or(|job| job.live);
+        let job = run::live(&parsed, &self.app.source)
+            .map_err(|why| run::refused(&parsed.command, &why))?;
+        self.live = true;
         if let Some(job) = job {
             self.start(job);
         }
@@ -337,7 +337,7 @@ impl Finder {
     }
 
     /// What was done while away may have changed what the list lists, and what the selected
-    /// item's preview shows: a live line's command runs again, and a command's preview of the
+    /// item's preview shows: the list's command runs again, and a command's preview of the
     /// selected item is rendered again. A file's preview is rendered again only if the file
     /// changed.
     pub(crate) fn came_back(&mut self) {

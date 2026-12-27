@@ -168,10 +168,7 @@ fn checked(argv: &[String], rg_config: Option<Result<String, String>>) -> Result
         return Err(format!("delta tui doesn't know {name}'s option {option}"));
     }
     if model.runs_commands {
-        return Err(format!(
-            "{} runs other commands or changes files",
-            argv.join(" ")
-        ));
+        return Err("it runs other commands or changes files".to_owned());
     }
     let reads_config = Path::new(program)
         .file_stem()
@@ -691,18 +688,15 @@ mod tests {
         for (command, said) in [
             ("vim foo", "delta tui doesn't know what vim does"),
             ("rg --frob foo", "delta tui doesn't know rg's option --frob"),
-            ("fd -x rm", "fd -x rm runs other commands or changes files"),
-            (
-                "find . -delete",
-                "find . -delete runs other commands or changes files",
-            ),
+            ("fd -x rm", "it runs other commands or changes files"),
+            ("find . -delete", "it runs other commands or changes files"),
             (
                 "git -c core.pager=x grep foo",
-                "git -c core.pager=x grep foo runs other commands or changes files",
+                "it runs other commands or changes files",
             ),
             (
                 "git --paginate grep foo",
-                "git --paginate grep foo runs other commands or changes files",
+                "it runs other commands or changes files",
             ),
             ("rg -A", "rg's option -A needs a value: add one after it"),
         ] {

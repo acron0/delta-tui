@@ -3,7 +3,6 @@
 //! at their line. Commands delta tui knows (`crate::commands`) are read as their options say;
 //! any other command by its first rows.
 
-use super::finder::settle;
 use super::*;
 use crate::app::App;
 
@@ -158,6 +157,7 @@ fn an_unknown_commands_rows_are_read_by_what_they_are() {
     ctx.update(&mut app, keys("<ctrl+l>"));
     assert!(ctx.finder().state().tree, "{}", ctx.redact_buffer());
 
+    drop(app);
     let mut app = over_source(&mut ctx, "sh -c 'git grep -n --untracked the.zzneedle'");
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     ctx.update(&mut app, keys("<enter>"));
@@ -168,6 +168,7 @@ fn an_unknown_commands_rows_are_read_by_what_they_are() {
         .unwrap_or_default();
     assert!(cursor.contains("the zzneedle line"), "{screen}");
 
+    drop(app);
     let mut app = over_source(&mut ctx, "sh -c \"printf '%s\\n' hello there\"");
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
     assert_eq!(finder.items(), ["hello", "there"]);

@@ -115,7 +115,8 @@ pub(crate) fn finder_screen(
         Some(Given::Command { command, dir }) => {
             let line = with_filter(&command, exact);
             let parsed = line::parse(line.text()).map_err(|error| format!("{name}: {error}"))?;
-            let job = run::entered(&parsed, &definition.source);
+            let job = run::live(&parsed, &definition.source)
+                .map_err(|why| run::refused(&command, &why))?;
             let runs = list::Runs {
                 root: root.clone(),
                 dir,
@@ -124,7 +125,7 @@ pub(crate) fn finder_screen(
             Start {
                 source: Source::Line,
                 line,
-                live: job.as_ref().is_none_or(|job| job.live),
+                live: true,
                 listed: job.as_ref().map(|job| job.text.clone()),
                 list: list::List::of_job(job, runs),
                 exact,

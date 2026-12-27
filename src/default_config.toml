@@ -263,8 +263,8 @@ confirm_discard = "line"
 # Finder apps, by name. `.` opens `files`; `feature-key = <name> <key>` opens any app with a key.
 # A finder's line is the app's command, then `| Δ ""`, its filter, `delta tui filter`; the line
 # is edited as plain text, and its command runs again as it is edited while it is the app's own
-# command, or one delta tui has checked only reads. In git config each part is
-# `app = <name> <part> <value>`. The parts:
+# command, or one delta tui has checked only reads; no other command runs. In git config each
+# part is `app = <name> <part> <value>`. The parts:
 #   source   - a shell command, run in the project's root, whose output lines are the items,
 #              or `provider config`, a list delta tui gives: its settings, as JSON lines with
 #              the fields `name`, `description`, `default` and `value`. A `{query}` in a

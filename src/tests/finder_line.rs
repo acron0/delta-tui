@@ -108,9 +108,7 @@ fn a_command_that_may_do_more_than_read_never_runs() {
     assert_eq!(ctx.finder().items(), ["zz-one.txt", "zz-two.txt"]);
     let screen = ctx.redact_buffer();
     assert!(
-        screen.contains(
-            "Won't run touch zz-made: delta tui doesn't know what touch does. Run it in your shell"
-        ),
+        screen.contains("Won't run touch zz-made: delta tui doesn't know what touch does"),
         "{screen}"
     );
 }

@@ -1,8 +1,6 @@
-//! What a finder's line runs: how its command is run, and whether it runs again as the line is
-//! edited, without enter. It does if delta tui has checked that it only reads
-//! ([`crate::commands::check`]), or if it is the app's own command with one word in place of its
-//! `{query}`, as the app's user chose that command. Any other command runs when enter is
-//! pressed, by the user's shell.
+//! What a finder's line runs, and how. A finder runs only the app's own command, with one word
+//! in place of its `{query}`, as the app's user chose that command, and commands delta tui has
+//! checked only read ([`crate::commands::check`]); never any other.
 
 use super::line::{self, Parsed, Token};
 use crate::commands::Model;
@@ -15,12 +13,8 @@ pub(crate) const QUERY: &str = "{query}";
 pub(crate) enum Exec {
     /// A program and its arguments, run without a shell.
     Argv(Vec<String>),
-    /// A script run by `shell -c`, with `args` as its positional parameters.
-    Script {
-        shell: String,
-        script: String,
-        args: Vec<String>,
-    },
+    /// An app's source run by `sh -c`, with `args` as its positional parameters.
+    Script { script: String, args: Vec<String> },
     /// Nothing: an app's command whose query is empty has nothing to search for, and lists
     /// nothing.
     Nothing,
@@ -32,15 +26,12 @@ pub(crate) struct Job {
     /// The command as the line has it: the list is the line's output while the line has it.
     pub(crate) text: String,
     pub(crate) exec: Exec,
-    /// Whether it runs again without enter, as the line is edited or the finder comes back into
-    /// view.
-    pub(crate) live: bool,
     /// What delta tui knows of what it prints.
     pub(crate) model: Option<Model>,
 }
 
-/// The job `parsed`'s command is, if it may run without enter, where `source` is the app's
-/// source: none if the line has no command; or why it may not.
+/// The job `parsed`'s command is, if a finder may run it, where `source` is the app's source:
+/// none if the line has no command; or why it may not.
 pub(crate) fn live(parsed: &Parsed, source: &str) -> Result<Option<Job>, String> {
     if parsed.command.is_empty() {
         return Ok(None);
@@ -48,45 +39,22 @@ pub(crate) fn live(parsed: &Parsed, source: &str) -> Result<Option<Job>, String>
     if let Some(job) = app_job(parsed, source) {
         return Ok(Some(job));
     }
-    let words = parsed.words.as_ref().ok_or_else(|| {
-        format!(
-            "{} uses the shell's syntax, which delta tui doesn't check",
-            parsed.command
-        )
-    })?;
+    let words = parsed
+        .words
+        .as_ref()
+        .ok_or("it uses the shell's syntax, which delta tui doesn't check")?;
     let argv: Vec<String> = words.iter().map(|word| word.value.clone()).collect();
     let checked = crate::commands::check(&argv)?;
     Ok(Some(Job {
         text: parsed.command.clone(),
         exec: Exec::Argv(checked.argv),
-        live: true,
         model: Some(checked.model),
     }))
 }
 
-/// The job enter runs for `parsed`: as [`live`] has it, or, if it may not run without enter,
-/// the line's command run by the user's shell.
-pub(crate) fn entered(parsed: &Parsed, source: &str) -> Option<Job> {
-    live(parsed, source).unwrap_or_else(|_| {
-        Some(Job {
-            text: parsed.command.clone(),
-            exec: Exec::Script {
-                shell: user_shell(),
-                script: parsed.command.clone(),
-                args: vec![],
-            },
-            live: false,
-            model: None,
-        })
-    })
-}
-
-/// The user's shell, `$SHELL`, else `sh`.
-fn user_shell() -> String {
-    std::env::var("SHELL")
-        .ok()
-        .filter(|shell| !shell.is_empty())
-        .unwrap_or_else(|| "sh".to_owned())
+/// What to say when the line's `command` may not run, as `why` says.
+pub(crate) fn refused(command: &str, why: &str) -> String {
+    format!("Won't run {command}: {why}. Run it in your shell")
 }
 
 /// Whether `token`, of `source`, is its `{query}`.
@@ -130,7 +98,6 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Job> {
                     return Some(Job {
                         text: parsed.command.clone(),
                         exec: Exec::Nothing,
-                        live: true,
                         model: None,
                     });
                 }
@@ -154,7 +121,6 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Job> {
         }
         None => (
             Exec::Script {
-                shell: "sh".to_owned(),
                 script: source.replacen(QUERY, "\"$1\"", 1),
                 args: query.into_iter().collect(),
             },
@@ -164,7 +130,6 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Job> {
     Some(Job {
         text: parsed.command.clone(),
         exec,
-        live: true,
         model,
     })
 }
@@ -244,7 +209,6 @@ mod tests {
             job.exec,
             Exec::Argv(vec!["printf".into(), "%s\\n".into(), "a b".into()])
         );
-        assert!(job.live);
     }
 
     #[test]
@@ -255,7 +219,6 @@ mod tests {
         assert_eq!(
             job.exec,
             Exec::Script {
-                shell: "sh".into(),
                 script: "ls zz-$x* | head".into(),
                 args: vec![]
             }
@@ -269,7 +232,6 @@ mod tests {
         assert_eq!(
             job.exec,
             Exec::Script {
-                shell: "sh".into(),
                 script: "gh issue list --search \"$1\" | head".into(),
                 args: vec!["a b".into()]
             }
@@ -296,15 +258,7 @@ mod tests {
     fn any_other_command_runs_live_only_if_it_passes_the_check() {
         assert!(live_job("printf x a b", "printf x {query}").is_err());
         assert!(live_job("ls | head", "x").is_err());
-        assert!(live_job("ls src", "x").unwrap().unwrap().live);
-    }
-
-    #[test]
-    fn enter_runs_a_command_that_does_not_pass_by_the_users_shell() {
-        let parsed = line::parse("make 2>&1 | Δ x").unwrap();
-        let job = entered(&parsed, "x").unwrap();
-        assert!(!job.live);
-        assert!(matches!(job.exec, Exec::Script { ref script, .. } if script == "make 2>&1"));
+        assert!(live_job("ls src", "x").unwrap().is_some());
     }
 
     #[test]

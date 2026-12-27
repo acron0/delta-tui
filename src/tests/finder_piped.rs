@@ -83,7 +83,7 @@ fn given(ctx: &mut TestContext, command: &[&str]) -> crate::app::App {
 fn a_row_that_is_a_path_opens_its_file() {
     let mut ctx = setup_clone!();
     files(&ctx);
-    let mut app = given(&mut ctx, &["printf", "sub/zz-b.txt\\n"]);
+    let mut app = given(&mut ctx, &["ls", "sub/zz-b.txt"]);
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
 
     ctx.update(&mut app, keys("<enter>"));
@@ -104,10 +104,7 @@ fn a_command_given_can_be_shown_as_a_tree_of_its_rows_files() {
     files(&ctx);
     let mut app = given(
         &mut ctx,
-        &[
-            "printf",
-            "zz-a.txt:1:a contents\\nsub/zz-b.txt:1:b contents\\n",
-        ],
+        &["grep", "-n", "contents", "zz-a.txt", "sub/zz-b.txt"],
     );
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
 

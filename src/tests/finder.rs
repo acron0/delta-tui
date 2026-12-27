@@ -1235,7 +1235,8 @@ fn a_command_that_fails_shows_its_error_in_the_list_and_the_finder_stays_usable(
     });
     assert!(finder.selected().is_none(), "{finder:#?}");
 
-    ctx.update(&mut app, keys("<ctrl+u>printf 'a.txt\\n'<enter>"));
+    fs::write(ctx.dir.join("a.txt"), "a\n").unwrap();
+    ctx.update(&mut app, keys("<ctrl+u>ls a.txt"));
     ctx.wait_for_finder(&mut app, |finder| finder.items() == ["a.txt"]);
 }
 

@@ -201,10 +201,11 @@ impl Args {
 
     /// The search command given, as `delta tui rg …`, `delta tui -- <command>` and the like, to run
     /// as it is, as if delta tui were not there: when stdin or stdout is not a terminal, so that
-    /// it reads, writes and exits as it would; and when delta tui knows it prints something other
-    /// than paths or search results, such as its help or counts, or runs other commands or
-    /// changes files (see [`crate::commands`]), which a finder won't run. So an alias such as
-    /// `rg='delta tui rg'` changes only what rg does in a terminal when it lists rows.
+    /// it reads, writes and exits as it would; when delta tui knows it prints something other
+    /// than paths or search results, such as its help or counts; and when delta tui can't be sure
+    /// it only reads (see [`crate::commands::check`]), as a finder runs only commands it knows
+    /// only read. So an alias such as `rg='delta tui rg'` changes only what rg does in a terminal
+    /// when it lists rows.
     pub fn runs_itself(
         &self,
         stdin_is_terminal: bool,
@@ -216,11 +217,9 @@ impl Args {
             Some(command) if command.search_command()?.is_ok() => command.argv()?,
             _ => return None,
         };
-        let lists_rows = || match crate::commands::model(&argv) {
-            Some(Ok(model)) => {
-                model.output != crate::commands::Output::NotRows && !model.runs_commands
-            }
-            _ => true,
+        let lists_rows = || {
+            crate::commands::check(&argv)
+                .is_ok_and(|checked| checked.model.output != crate::commands::Output::NotRows)
         };
         (!stdin_is_terminal || !stdout_is_terminal || !lists_rows()).then_some(argv)
     }
@@ -682,7 +681,8 @@ mod tests {
             &["--", "sh", "-c", "echo x"],
             &["--", "touch", "x"],
         ] {
-            assert_eq!(runs_itself(args, true, true), argv(args), "{args:?}");
+            let command = args.strip_prefix(&["--"][..]).unwrap_or(args);
+            assert_eq!(runs_itself(args, true, true), argv(command), "{args:?}");
         }
         assert_eq!(runs_itself(&["rg", "-i", "x"], true, true), None);
     }

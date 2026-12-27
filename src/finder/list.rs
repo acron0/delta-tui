@@ -597,10 +597,9 @@ impl List {
         self.failure.as_deref()
     }
 
-    /// Run the job again if it runs without enter, keeping the list shown until the new run is
-    /// done.
+    /// Run the job again, keeping the list shown until the new run is done.
     pub(crate) fn rerun(&mut self) {
-        if let Some(job) = self.job.clone().filter(|job| job.live) {
+        if let Some(job) = self.job.clone() {
             self.start_next(&job, true);
         }
     }
@@ -829,13 +828,9 @@ fn process(exec: &Exec) -> Option<Command> {
             process.args(&argv[1..]).env_remove("GREP_OPTIONS");
             Some(process)
         }
-        Exec::Script {
-            shell,
-            script,
-            args,
-        } => {
-            let mut process = Command::new(shell);
-            process.arg("-c").arg(script).arg(shell).args(args);
+        Exec::Script { script, args } => {
+            let mut process = Command::new("sh");
+            process.arg("-c").arg(script).arg("sh").args(args);
             Some(process)
         }
         Exec::Nothing => None,
