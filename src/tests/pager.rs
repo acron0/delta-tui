@@ -173,6 +173,32 @@ fn an_empty_context_answer_asks_for_no_context_flag() {
     assert_eq!(app.state.context, None);
 }
 
+/// `+` widens from the context the command itself asks for.
+#[test]
+fn plus_widens_from_the_commands_own_context() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", &twenty_lines("line 10"));
+    fs::write(ctx.dir.join("firstfile"), twenty_lines("changed")).unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff", "-U10"]);
+    ctx.update(&mut app, keys("+"));
+
+    assert_eq!(app.state.context.as_deref(), Some("-U16"));
+}
+
+/// `U` offers the context the command itself asks for.
+#[test]
+fn the_context_prompt_offers_the_commands_own_context() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", &twenty_lines("line 10"));
+    fs::write(ctx.dir.join("firstfile"), twenty_lines("changed")).unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff", "--unified=10"]);
+    ctx.update(&mut app, keys("U"));
+
+    assert_eq!(ctx.prompt_line(), "10|");
+}
+
 /// The key already said what is being set, so the prompt says nothing at all:
 /// a line to type on, and no words explaining it every time.
 #[test]
