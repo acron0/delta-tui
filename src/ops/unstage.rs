@@ -24,12 +24,15 @@ pub(crate) fn unstage(target: &ItemData) -> Option<Action> {
         ItemData::AllStaged(_) => unstage_staged(),
         ItemData::Delta { diff, file_i, .. } => {
             let diff_header = &diff.file_diffs[*file_i].header;
-            let file_path = match diff_header.status {
-                Status::Deleted => &diff_header.old_file,
-                _ => &diff_header.new_file,
+            let path = |file: &crate::gitu_diff::FilePath| file.fmt(&diff.text).into_owned().into();
+            // A rename is staged as the old path's removal and the new path's addition.
+            let paths = match diff_header.status {
+                Status::Deleted => vec![path(&diff_header.old_file)],
+                Status::Renamed => vec![path(&diff_header.old_file), path(&diff_header.new_file)],
+                _ => vec![path(&diff_header.new_file)],
             };
 
-            unstage_file(file_path.fmt(&diff.text).into_owned().into())
+            unstage_files(paths)
         }
         ItemData::Hunk {
             diff,
@@ -61,8 +64,10 @@ fn unstage_staged() -> Action {
     })
 }
 
-fn unstage_file(file: PathBuf) -> Action {
-    Rc::new(move |app: &mut App, term: &mut Term| app.run_cmd(term, &[], git::restore_index(&file)))
+fn unstage_files(files: Vec<PathBuf>) -> Action {
+    Rc::new(move |app: &mut App, term: &mut Term| {
+        app.run_cmd(term, &[], git::restore_index(&files))
+    })
 }
 
 fn unstage_patch(input: Vec<u8>) -> Action {

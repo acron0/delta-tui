@@ -647,10 +647,10 @@ pub(crate) fn with_literal_paths() -> Command {
     cmd
 }
 
-pub(crate) fn restore_index(file: &Path) -> Command {
+pub(crate) fn restore_index(files: &[std::path::PathBuf]) -> Command {
     let mut cmd = with_literal_paths();
     cmd.args(["restore", "--staged", "--"]);
-    cmd.arg(file);
+    cmd.args(files);
     cmd
 }
 
