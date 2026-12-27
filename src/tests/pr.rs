@@ -3781,6 +3781,33 @@ fn pr_body_is_shown_boxed_and_unfolded_by_default_and_can_be_folded() {
     );
 }
 
+/// A review whose first file is on its first screen opens at its top, with the PR's title and
+/// description in view, rather than scrolled to put the first file mid-screen.
+#[test]
+fn a_review_opens_at_its_top_when_its_first_file_is_on_the_first_screen() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    *github.title.borrow_mut() = Some("Fix caching bug".to_owned());
+    let body = (1..=9)
+        .map(|i| format!("Description line {i}."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    *github.body.borrow_mut() = Some(body);
+    let mut app = init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("RR"));
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("Fix caching bug"), "{screen}");
+    assert!(screen.contains("Description line 1."), "{screen}");
+    assert!(
+        matches!(
+            app.screen().get_selected_item().data,
+            crate::item_data::ItemData::Delta { .. }
+        ),
+        "{screen}"
+    );
+}
+
 /// Commenting on a line of the PR body creates a local-only thread nested under that line,
 /// refuses `p` (cannot move to draft), and is never posted to GitHub on sync.
 #[test]
