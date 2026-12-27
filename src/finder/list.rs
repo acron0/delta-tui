@@ -215,7 +215,8 @@ pub(crate) enum Kind {
 }
 
 /// The kind of `rows`, printed in `in_dir`, from those of the first [`DECIDING_ROWS`] that are
-/// not blank: paths if each is a path that exists, `./` before it or not; search results if each,
+/// not blank: search results if each is a message of rg's JSON output, which delta draws; paths
+/// if each is a path that exists, `./` before it or not; search results if each,
 /// without colors, is a file's path or starts with one (see [`location`]), as grep's context
 /// and separator rows and matches do; else text. With no rows, text.
 pub(crate) fn kind_of_rows(rows: &[impl AsRef<str>], in_dir: &Path) -> Kind {
@@ -231,6 +232,8 @@ pub(crate) fn kind_of_rows(rows: &[impl AsRef<str>], in_dir: &Path) -> Kind {
     };
     if rows.is_empty() {
         Kind::Text
+    } else if rows.iter().all(|row| is_rg_json(row)) {
+        Kind::Matches
     } else if rows.iter().all(exists) {
         Kind::Paths
     } else if rows
@@ -241,6 +244,17 @@ pub(crate) fn kind_of_rows(rows: &[impl AsRef<str>], in_dir: &Path) -> Kind {
     } else {
         Kind::Text
     }
+}
+
+/// Whether `row` is a message of rg's JSON output (`rg --json`).
+fn is_rg_json(row: &str) -> bool {
+    row.starts_with('{')
+        && serde_json::from_str::<serde_json::Value>(row).is_ok_and(|message| {
+            matches!(
+                message.get("type").and_then(serde_json::Value::as_str),
+                Some("begin" | "match" | "context" | "end" | "summary")
+            )
+        })
 }
 
 /// The finder app that opens `text` piped in from `dir` within `root`: `files` for paths,
@@ -1057,6 +1071,15 @@ fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// rg's JSON messages are search results, which delta draws; other JSON is text.
+    #[test]
+    fn rgs_json_is_search_results() {
+        let dir = std::env::temp_dir();
+        let begin = r#"{"type":"begin","data":{"path":{"text":"src/main.rs"}}}"#;
+        assert_eq!(kind_of_rows(&[begin], &dir), Kind::Matches);
+        assert_eq!(kind_of_rows(&[r#"{"display":"x"}"#], &dir), Kind::Text);
+    }
 
     /// A line given that is not an item is reported, as a command's is.
     #[test]

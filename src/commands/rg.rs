@@ -148,7 +148,8 @@ pub(super) const RG: Program = Program {
         flag("--count-matches").to(Effect::NotRows),
         flag("-l --files-with-matches").to(Effect::Paths),
         flag("--files-without-match").to(Effect::Paths),
-        flag("--json").to(Effect::NotRows),
+        // Search results, which delta reads exactly; rg ignores it with -l, --files or -c.
+        flag("--json"),
         flag("--no-json"),
         flag("--debug").to(Effect::NotRows),
         flag("--no-ignore-messages"),
@@ -224,12 +225,21 @@ mod tests {
         assert_eq!(ok("rg --files src"), printing(Output::Paths, None));
     }
 
+    /// rg's JSON is search results, which delta reads exactly; with -l, --files or -c, rg
+    /// ignores --json and prints those.
+    #[test]
+    fn json_changes_nothing_about_what_is_printed() {
+        assert_eq!(ok("rg --json foo"), matches(2));
+        assert_eq!(ok("rg --json -l foo"), printing(Output::Paths, Some(3)));
+        assert_eq!(ok("rg -l --json foo"), printing(Output::Paths, Some(3)));
+        assert_eq!(ok("rg --json -c foo").output, Output::NotRows);
+    }
+
     #[test]
     fn some_options_print_no_rows() {
         for command in [
             "rg -c foo",
             "rg --count-matches foo",
-            "rg --json foo",
             "rg -h",
             "rg --help",
             "rg -V",
