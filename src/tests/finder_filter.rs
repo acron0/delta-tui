@@ -1,21 +1,17 @@
-//! `delta tui filter`, which `Δ` in a finder's command line stands for: it prints the lines of
-//! its input that a finder over them lists for the same filter, in the same order.
+//! `delta filter`, which `Δ` in a finder's command line stands for: it prints the lines of its
+//! input that a finder over them lists for the same filter, in the same order. delta parses its
+//! arguments with [`crate::filter::Args`] and runs [`crate::filter::run`], as these tests do.
 
 use super::finder::{init_with_file_command, settle, type_and_wait};
 use super::*;
-use crate::cli::{Args, Commands};
 use clap::Parser;
 use std::path::Path;
 
-/// What `delta tui filter <args>` prints given `input` in `dir`, and whether it kept a line.
+/// What `delta filter <args>` prints given `input` in `dir`, and whether it kept a line.
 fn filter(args: &[&str], input: &str, dir: &Path) -> (String, bool) {
-    let parsed = Args::try_parse_from(["gitu", "filter"].iter().chain(args)).unwrap();
-    let Some(Commands::Filter { exact, terms }) = parsed.command else {
-        panic!("{parsed:?}");
-    };
+    let parsed = crate::filter::Args::try_parse_from(["delta filter"].iter().chain(args)).unwrap();
     let mut output = vec![];
-    let kept =
-        crate::finder::filter::run(exact, &terms, input.as_bytes(), &mut output, dir).unwrap();
+    let kept = crate::filter::run(&parsed, input.as_bytes(), &mut output, dir).unwrap();
     (String::from_utf8(output).unwrap(), kept)
 }
 

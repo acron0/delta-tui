@@ -610,11 +610,11 @@ mod tests {
     }
 
     #[test]
-    fn the_filter_is_delta_tui_filter_by_any_of_its_names() {
+    fn the_filter_is_delta_filter_by_any_of_its_names() {
         for line in [
             "fd | Δ --exact a b",
             "fd | ∆ --exact 'a b'",
-            "fd | delta tui filter --exact a 'b'",
+            "fd | delta filter --exact a 'b'",
         ] {
             let filter = parse(line).unwrap().filter.unwrap();
             assert_eq!(
@@ -625,6 +625,9 @@ mod tests {
         }
         let filter = parse("fd | Δ").unwrap().filter.unwrap();
         assert_eq!((filter.terms.as_str(), filter.stop), ("", 6));
+        let filter = parse("fd | Δ ").unwrap().filter.unwrap();
+        assert_eq!((filter.terms.as_str(), filter.stop), ("", 7));
+        assert_eq!(parse("fd | delta tui filter x").unwrap().filter, None);
         assert_eq!(parse("fd | Δ -- -x").unwrap().filter.unwrap().terms, "-x");
     }
 
