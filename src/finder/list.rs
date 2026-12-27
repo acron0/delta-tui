@@ -336,7 +336,7 @@ fn reparse<T: Send + Sync + 'static>(
 }
 
 /// The lines of `text`, read as a finder in `dir` reads rows given to it, that `filter` keeps, in
-/// the order a finder lists them: what `delta tui filter` prints.
+/// the order a finder lists them: what `delta filter` prints.
 pub(crate) fn kept(text: &str, filter: &str, is_exact: bool, dir: &Path) -> Vec<String> {
     let lines: Vec<&str> = text
         .lines()

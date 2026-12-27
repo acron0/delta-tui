@@ -378,12 +378,8 @@ impl App {
                 let todo = RebaseTodo::read(&repo, file)?;
                 vec![rebase_todo_screen(&repo, params.clone(), todo)?]
             }
-            Some(
-                cli::Commands::Threads { .. }
-                | cli::Commands::Review { .. }
-                | cli::Commands::Filter { .. },
-            ) => {
-                unreachable!("delta_tui::run runs threads, review and filter without the TUI")
+            Some(cli::Commands::Threads { .. } | cli::Commands::Review { .. }) => {
+                unreachable!("delta_tui::run runs threads and review without the TUI")
             }
             Some(
                 cli::Commands::Rg { .. }

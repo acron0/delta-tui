@@ -15,6 +15,8 @@ pub mod error;
 mod feature_key;
 mod file_watcher;
 mod finder;
+/// `delta filter`, which `Δ` in a finder's command line stands for.
+pub use finder::filter;
 mod git;
 mod gitu_diff;
 mod inline_image;
@@ -182,12 +184,6 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
             &mut io::stdout(),
         )?;
         return Ok(0);
-    }
-    if let Some(cli::Commands::Filter { exact, terms }) = &args.command {
-        let dir = std::env::current_dir().map_err(Error::Term)?;
-        let kept =
-            finder::filter::run(*exact, terms, io::stdin().lock(), io::stdout().lock(), &dir)?;
-        return Ok(if kept { 0 } else { 1 });
     }
     needs_terminal(io::stdout().is_terminal())?;
     // Before anything slower, and before reading the input: the git process on

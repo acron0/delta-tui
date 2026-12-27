@@ -19,7 +19,7 @@ use std::time::Instant;
 use crate::{Res, app::App, items::RenderParams, prompt::HistoryKind, term::Term};
 
 pub(crate) mod app;
-pub(crate) mod filter;
+pub mod filter;
 mod keys;
 pub(crate) mod line;
 pub(crate) mod list;

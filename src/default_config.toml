@@ -259,7 +259,7 @@ image_commands = {}
 confirm_discard = "line"
 
 # Finder apps, by name. `.` opens `files`; `feature-key = <name> <key>` opens any app with a key.
-# A finder's line is the app's command, then `| Δ `, its filter, `delta tui filter`; the line
+# A finder's line is the app's command, then `| Δ `, its filter, `delta filter`; the line
 # is edited as plain text, and its command runs again as it is edited while it is the app's own
 # command, or one delta tui has checked only reads; no other command runs. In git config each
 # part is `app = <name> <part> <value>`. The parts:

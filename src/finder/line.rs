@@ -1,5 +1,5 @@
 //! A finder's command line, as the shell would read it: a command, then `| Δ <terms>`, the
-//! filter, which is `delta tui filter <terms>`.
+//! filter, which is `delta filter <terms>`.
 
 use std::ops::Range;
 
@@ -405,11 +405,11 @@ pub(crate) fn filter_alone(line: &str, exact: bool) -> Parsed {
 }
 
 /// How many words name the filter at the start of `stage`, if it starts with it: `Δ`, `∆`
-/// (which macOS's option+j types), or `delta tui filter`.
+/// (which macOS's option+j types), or `delta filter`.
 fn filter_name(stage: &[Token]) -> Option<usize> {
     let values: Vec<&str> = stage
         .iter()
-        .take(3)
+        .take(2)
         .map_while(|token| match token {
             Token::Word(word) => Some(word.value.as_str()),
             _ => None,
@@ -417,7 +417,7 @@ fn filter_name(stage: &[Token]) -> Option<usize> {
         .collect();
     match values[..] {
         ["Δ" | "∆", ..] => Some(1),
-        ["delta", "tui", "filter"] => Some(3),
+        ["delta", "filter"] => Some(2),
         _ => None,
     }
 }
