@@ -1131,6 +1131,65 @@ fn each_change_to_the_command_runs_it_again_and_kills_the_run_before() {
     assert!(runs[2].finished, "{runs:#?}");
 }
 
+/// A run that is superseded is killed with the processes it started.
+#[cfg(unix)]
+#[test]
+fn a_superseded_run_is_killed_with_the_processes_it_started() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut ctx = setup_clone!();
+    let outside = ctx.dir.parent().unwrap().to_owned();
+    let pids = outside.join("zz-pids");
+    let source = outside.join("zz-source");
+    fs::write(
+        &source,
+        format!(
+            "#!/bin/sh\nsleep 30 &\necho $! >> '{}'\nwait\n",
+            pids.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
+    ctx.config()
+        .general
+        .apps
+        .get_mut("files")
+        .unwrap()
+        .insert("query".to_owned(), "a".to_owned());
+    let mut app = init_with_file_command(&mut ctx, &format!("{} {{query}}", source.display()));
+    let started = |ctx: &mut TestContext, app: &mut App, n: usize| -> Vec<i32> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let pids: Vec<i32> = fs::read_to_string(&pids)
+                .unwrap_or_default()
+                .lines()
+                .map(|pid| pid.parse().unwrap())
+                .collect();
+            if pids.len() >= n {
+                return pids;
+            }
+            assert!(Instant::now() < deadline, "{}", ctx.redact_buffer());
+            ctx.update(app, vec![crossterm::event::Event::FocusGained]);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+
+    ctx.update(&mut app, keys("."));
+    started(&mut ctx, &mut app, 1);
+    ctx.update(&mut app, keys("b"));
+    let pids = started(&mut ctx, &mut app, 2);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive(pids[0]) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let first_alive = alive(pids[0]);
+    for pid in pids {
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    assert!(!first_alive, "the first run's sleep is still running");
+}
+
 #[test]
 fn rows_of_a_run_that_was_superseded_never_show() {
     let mut ctx = setup_clone!();
