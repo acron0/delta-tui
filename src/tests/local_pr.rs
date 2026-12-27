@@ -799,6 +799,30 @@ fn review_reply_replaces_the_agents_unfinished_comment() {
     assert_eq!(comments[1]["review"], file["reviews"][0]["id"], "{file}");
 }
 
+#[test]
+fn review_reply_replacing_the_agents_unfinished_comment_prints_its_id() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let thread = thread_with_my_comment(&mut ctx);
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Reading.\n",
+    )
+    .unwrap();
+
+    let out = review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--agent", "claude"],
+        "Agreed.\n",
+    )
+    .unwrap();
+
+    let file = review_file(&ctx);
+    let id = file["threads"][0]["comments"][1]["id"].as_str().unwrap();
+    assert_eq!(out, format!("{id}\n"), "{file}");
+}
+
 /// The agent's progress, and its reply, go after the comments written since its last progress,
 /// so that the thread stays in the order its comments were written.
 #[test]
