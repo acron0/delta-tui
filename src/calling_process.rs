@@ -534,24 +534,17 @@ fn quoted(word: &str) -> String {
 }
 
 /// `args` with whatever they said about context dropped, so that what gitu asks
-/// for is what git is asked for.
+/// for is what git is asked for. git takes a value of `-U` or `--unified` only
+/// when attached, so a word after a bare one is kept.
 fn without_context<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
-    let mut kept = Vec::new();
-    let mut value_follows = false;
-
-    for arg in args {
-        if std::mem::take(&mut value_follows) {
-            continue;
-        }
-        match arg {
-            "-U" | "--unified" => value_follows = true,
-            "-W" | "--function-context" | "--no-function-context" => {}
-            _ if arg.starts_with("-U") || arg.starts_with("--unified=") => {}
-            _ => kept.push(arg),
-        }
-    }
-
-    kept
+    args.filter(|arg| {
+        !matches!(
+            *arg,
+            "--unified" | "-W" | "--function-context" | "--no-function-context"
+        ) && !arg.starts_with("-U")
+            && !arg.starts_with("--unified=")
+    })
+    .collect()
 }
 
 /// `args` with whatever they said about diff prefixes dropped before `--`, so
