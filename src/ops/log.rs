@@ -1,4 +1,4 @@
-use super::{Action, selected_rev};
+use super::Action;
 use crate::{
     Res,
     app::{App, PromptParams},
@@ -46,7 +46,7 @@ pub(crate) fn log_other() -> Option<Action> {
             &PromptParams {
                 prompt: "Log rev".into(),
                 create_default_value: Box::new(|app| {
-                    selected_rev(app)
+                    app.selected_rev()
                         .as_ref()
                         .map(Rev::shorthand)
                         .map(String::from)

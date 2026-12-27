@@ -3,7 +3,7 @@ use std::{process::Command, rc::Rc};
 
 use crate::{Res, app::App, item_data::ItemData, menu::arg::Arg, term::Term};
 
-use super::{Action, selected_rev};
+use super::Action;
 
 pub(crate) fn init_args() -> Vec<Arg> {
     vec![
@@ -36,7 +36,7 @@ pub(crate) fn cherry_pick(target: &ItemData) -> Option<Action> {
     Some(Rc::new(move |app: &mut App, term: &mut Term| {
         // The menu has closed by the time one is chosen.
         let args = app.state.pending_menu.as_ref().unwrap().args();
-        let default = rev.clone().or_else(|| selected_rev(app));
+        let default = rev.clone().or_else(|| app.selected_rev());
         super::choose_rev(
             app,
             term,

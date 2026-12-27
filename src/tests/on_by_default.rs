@@ -1,6 +1,5 @@
-//! With `experimental` off, as by default, code review and messages to agents are there: their
-//! keys, commands and settings. `experimental` turns on no feature now; it is kept for features
-//! still being built.
+//! Code review, messages to agents and the finder apps are there with the default config: their
+//! keys, commands and settings.
 
 use super::local_pr::{review_cli_with_input, setup};
 use super::*;

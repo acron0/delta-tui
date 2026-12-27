@@ -41,13 +41,10 @@ pub(crate) struct Model {
     /// The index in argv of the search pattern, for a command that searches with one: rg's,
     /// grep's and git grep's first positional argument, or the value of the first -e/--regexp
     /// (the index of the value itself, whether given as `-e PAT`, `-ePAT` or `--regexp=PAT`: for
-    /// attached forms the index of that argv word, with `pattern_prefix` set), and fd's
+    /// attached forms the index of that argv word), and fd's
     /// pattern positional. None when there is none (rg -f FILE, rg --files, fd with no
     /// pattern, find, ls, git ls-files).
     pub(crate) pattern: Option<usize>,
-    /// For a pattern attached to its option in one word (`-ePAT`, `--regexp=PAT`), what comes
-    /// before the pattern in that word (`-e`, `--regexp=`); else empty.
-    pub(crate) pattern_prefix: String,
     /// Whether it runs other commands or writes files (fd -x/--exec/-X/--exec-batch, find
     /// -exec/-execdir/-ok/-okdir/-delete/-fprint/-fprint0/-fprintf/-fls, git grep
     /// -O/--open-files-in-pager, rg --pre and --hostname-bin).
@@ -134,7 +131,6 @@ impl Model {
         Self {
             output,
             pattern: None,
-            pattern_prefix: String::new(),
             runs_commands: false,
             base: None,
             unknown_options: vec![],
@@ -365,9 +361,8 @@ struct Parsed {
     positionals: Vec<usize>,
     /// The options given, each with its value, in order.
     given: Vec<(&'static Opt, Option<String>)>,
-    /// The first value of an option whose effect is [`Effect::Pattern`]: its index in argv and
-    /// what comes before it in that word.
-    pattern: Option<(usize, String)>,
+    /// The index in argv of the first value of an option whose effect is [`Effect::Pattern`].
+    pattern: Option<usize>,
     pattern_file: bool,
     paths: bool,
     not_rows: bool,
@@ -419,9 +414,8 @@ impl Parsed {
     /// returns the positionals that are not the pattern.
     fn searching(&self, output: Output) -> (Model, &[usize]) {
         let mut model = self.model(output);
-        let operands = if let Some((at, prefix)) = &self.pattern {
-            model.pattern = Some(*at);
-            model.pattern_prefix = prefix.clone();
+        let operands = if let Some(at) = self.pattern {
+            model.pattern = Some(at);
             &self.positionals[..]
         } else if self.pattern_file {
             &self.positionals[..]
@@ -432,20 +426,22 @@ impl Parsed {
         (model, operands)
     }
 
-    fn apply(&mut self, opt: &'static Opt, value: Option<(usize, String, String)>) {
+    /// Take in `opt`, given with `value` and the index in argv of the word it is in, if it takes
+    /// one.
+    fn apply(&mut self, opt: &'static Opt, value: Option<(usize, String)>) {
         match opt.effect {
             Effect::No | Effect::Command => {}
             Effect::Paths => self.paths = true,
             Effect::NotRows => self.not_rows = true,
             Effect::RunsCommands => self.runs_commands = true,
             Effect::Pattern => {
-                if let Some((at, prefix, _)) = &value {
-                    self.pattern.get_or_insert((*at, prefix.clone()));
+                if let Some((at, _)) = &value {
+                    self.pattern.get_or_insert(*at);
                 }
             }
             Effect::PatternFile => self.pattern_file = true,
         }
-        self.given.push((opt, value.map(|(_, _, value)| value)));
+        self.given.push((opt, value.map(|(_, value)| value)));
     }
 }
 
@@ -485,11 +481,7 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
                         program.name
                     ));
                 }
-                (_, Some(value)) => Some((
-                    i - 1,
-                    word[..word.len() - value.len()].to_owned(),
-                    value.to_owned(),
-                )),
+                (_, Some(value)) => Some((i - 1, value.to_owned())),
                 (Value::Required, None) => Some(next_value(program, argv, &mut i, word)?),
                 (Value::No | Value::Optional, None) => None,
             };
@@ -512,11 +504,7 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
                     continue;
                 }
                 let value = if !rest.is_empty() {
-                    Some((
-                        i - 1,
-                        word[..word.len() - rest.len()].to_owned(),
-                        rest.to_owned(),
-                    ))
+                    Some((i - 1, rest.to_owned()))
                 } else if opt.value == Value::Required {
                     Some(next_value(program, argv, &mut i, &format!("-{c}"))?)
                 } else {
@@ -550,7 +538,7 @@ fn next_value(
     argv: &[String],
     i: &mut usize,
     option: &str,
-) -> Result<(usize, String, String), String> {
+) -> Result<(usize, String), String> {
     let value = argv.get(*i).ok_or_else(|| {
         format!(
             "{}'s option {option} needs a value: add one after it",
@@ -558,7 +546,7 @@ fn next_value(
         )
     })?;
     *i += 1;
-    Ok((*i - 1, String::new(), value.clone()))
+    Ok((*i - 1, value.clone()))
 }
 
 #[cfg(test)]
@@ -587,14 +575,6 @@ mod tests {
         Model {
             pattern,
             ..Model::new(output)
-        }
-    }
-
-    pub(super) fn with_prefix(pattern: usize, prefix: &str) -> Model {
-        Model {
-            pattern: Some(pattern),
-            pattern_prefix: prefix.to_owned(),
-            ..Model::new(Output::Matches)
         }
     }
 

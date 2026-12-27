@@ -112,7 +112,7 @@ pub(super) fn model(argv: &[String], start: usize) -> Result<Model, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_knows, git_options, help, ok, printing, with_prefix};
+    use super::super::tests::{assert_knows, git_options, help, ok, printing};
     use super::*;
 
     #[test]
@@ -147,7 +147,7 @@ mod tests {
             ok("git grep ( -e foo --or -e bar ) --and --not -e baz"),
             printing(Output::Matches, Some(4))
         );
-        assert_eq!(ok("git grep -efoo"), with_prefix(2, "-e"));
+        assert_eq!(ok("git grep -efoo"), printing(Output::Matches, Some(2)));
         assert_eq!(ok("git grep -f pats"), printing(Output::Matches, None));
     }
 

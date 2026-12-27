@@ -32,7 +32,6 @@ mod discard;
 mod editor;
 #[cfg(unix)]
 mod editor_failure;
-mod experimental;
 mod fetch;
 mod file_names;
 mod file_view;
@@ -56,6 +55,7 @@ mod local_pr;
 mod log;
 mod markdown;
 mod merge;
+mod on_by_default;
 mod pager;
 mod paging;
 mod pr;

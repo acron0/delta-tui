@@ -1,4 +1,4 @@
-use super::{Action, confirm};
+use super::Action;
 use crate::{
     Res,
     app::App,
@@ -69,7 +69,7 @@ pub(crate) fn discard(target: &ItemData) -> Option<Action> {
 
 fn discard_branch(branch: String) -> Action {
     Rc::new(move |app, term| {
-        confirm(app, term, "Really discard? [y/n]")?;
+        app.confirm(term, "Really discard? [y/n]")?;
         super::branch::delete_branch(app, term, &branch)
     })
 }
@@ -112,7 +112,7 @@ fn reverse_index_and_worktree(patch: String) -> Action {
 
 fn confirm_discard(app: &mut App, term: &mut Term) -> Res<()> {
     if app.state.config.general.confirm_discard <= ConfirmDiscardOption::File {
-        confirm(app, term, "Really discard? [y/n]")?;
+        app.confirm(term, "Really discard? [y/n]")?;
     }
     Ok(())
 }

@@ -8,7 +8,7 @@ use crate::{
     term::Term,
 };
 
-use super::{Action, selected_rev};
+use super::Action;
 
 pub(crate) fn init_args() -> Vec<Arg> {
     vec![
@@ -45,7 +45,7 @@ pub(crate) fn revert_commit() -> Option<Action> {
             &PromptParams {
                 prompt: "Revert commit".into(),
                 create_default_value: Box::new(|app| {
-                    selected_rev(app)
+                    app.selected_rev()
                         .as_ref()
                         .map(Rev::shorthand)
                         .map(String::from)

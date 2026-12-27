@@ -1102,14 +1102,6 @@ impl Display for Menu {
     }
 }
 
-pub(crate) fn confirm(app: &mut App, term: &mut Term, prompt: &'static str) -> Res<()> {
-    app.confirm(term, prompt)
-}
-
-pub(crate) fn selected_rev(app: &App) -> Option<Rev> {
-    app.selected_rev()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

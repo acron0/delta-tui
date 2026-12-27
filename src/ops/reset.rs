@@ -1,4 +1,3 @@
-use super::selected_rev;
 use crate::{
     Action, Res,
     app::{App, PromptParams},
@@ -19,7 +18,7 @@ pub(crate) fn reset_soft() -> Option<Action> {
             &PromptParams {
                 prompt: "Soft reset to".into(),
                 create_default_value: Box::new(|app| {
-                    selected_rev(app)
+                    app.selected_rev()
                         .as_ref()
                         .map(Rev::shorthand)
                         .map(String::from)
@@ -48,7 +47,7 @@ pub(crate) fn reset_mixed() -> Option<Action> {
             &PromptParams {
                 prompt: "Mixed reset to".into(),
                 create_default_value: Box::new(|app| {
-                    selected_rev(app)
+                    app.selected_rev()
                         .as_ref()
                         .map(Rev::shorthand)
                         .map(String::from)
@@ -77,7 +76,7 @@ pub(crate) fn reset_hard() -> Option<Action> {
             &PromptParams {
                 prompt: "Hard reset to".into(),
                 create_default_value: Box::new(|app| {
-                    selected_rev(app)
+                    app.selected_rev()
                         .as_ref()
                         .map(Rev::shorthand)
                         .map(String::from)

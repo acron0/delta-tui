@@ -180,7 +180,7 @@ pub(super) fn model(argv: &[String]) -> Result<Model, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_knows, err, help, long_options, ok, printing, with_prefix};
+    use super::super::tests::{assert_knows, err, help, long_options, ok, printing};
     use super::*;
 
     fn matches(pattern: usize) -> Model {
@@ -202,9 +202,9 @@ mod tests {
     #[test]
     fn the_pattern_is_the_first_regexp() {
         assert_eq!(ok("rg -e foo -e bar"), matches(2));
-        assert_eq!(ok("rg -efoo"), with_prefix(1, "-e"));
-        assert_eq!(ok("rg -iefoo"), with_prefix(1, "-ie"));
-        assert_eq!(ok("rg --regexp=foo"), with_prefix(1, "--regexp="));
+        assert_eq!(ok("rg -efoo"), printing(Output::Matches, Some(1)));
+        assert_eq!(ok("rg -iefoo"), printing(Output::Matches, Some(1)));
+        assert_eq!(ok("rg --regexp=foo"), printing(Output::Matches, Some(1)));
         assert_eq!(ok("rg --regexp foo src"), matches(2));
     }
 

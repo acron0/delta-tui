@@ -147,9 +147,6 @@ pub struct GeneralConfig {
     /// `git log -p`, and a commit opened from the log.
     #[serde(default)]
     pub start_folded: StartFolded,
-    /// Whether features still being built are on. No feature is behind it now.
-    #[serde(default)]
-    pub experimental: bool,
     /// How a markdown file's images are drawn in the file view: not at all, or as sixel graphics.
     #[serde(default)]
     pub inline_images: InlineImages,

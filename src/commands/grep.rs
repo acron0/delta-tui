@@ -98,7 +98,7 @@ pub(super) fn model(argv: &[String]) -> Result<Model, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{assert_knows, help, long_options, ok, printing, with_prefix};
+    use super::super::tests::{assert_knows, help, long_options, ok, printing};
     use super::*;
 
     #[test]
@@ -111,7 +111,7 @@ mod tests {
             ok("grep --directories=recurse foo ."),
             printing(Output::Matches, Some(2))
         );
-        assert_eq!(ok("grep -r -efoo"), with_prefix(2, "-e"));
+        assert_eq!(ok("grep -r -efoo"), printing(Output::Matches, Some(2)));
         assert_eq!(
             ok("grep -r -e foo -e bar"),
             printing(Output::Matches, Some(3))
