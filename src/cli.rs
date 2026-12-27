@@ -668,15 +668,19 @@ mod tests {
         );
     }
 
-    /// In a terminal, a search command that prints something other than rows, such as its
-    /// help, or that runs other commands, runs as it is: an alias such as `fd='delta tui fd'`
-    /// still gives fd's help, and `fd -x` runs.
+    /// In a terminal, a command that prints something other than rows, such as its help, or
+    /// that delta tui can't be sure only reads, runs as it is, as a finder runs only commands it
+    /// knows only read: an alias such as `fd='delta tui fd'` still gives fd's help, and
+    /// `fd -x` runs.
     #[test]
-    fn a_search_command_that_prints_no_rows_or_runs_commands_runs_itself() {
+    fn a_command_that_prints_no_rows_or_may_do_more_than_read_runs_itself() {
         for args in [
             &["rg", "--help"][..],
             &["rg", "-c", "x"],
             &["fd", "-x", "rm"],
+            &["rg", "--no-such-option", "x"],
+            &["--", "sh", "-c", "echo x"],
+            &["--", "touch", "x"],
         ] {
             assert_eq!(runs_itself(args, true, true), argv(args), "{args:?}");
         }

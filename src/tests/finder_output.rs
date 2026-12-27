@@ -109,44 +109,56 @@ fn a_search_given_on_the_command_line_has_a_tab_stop_at_its_pattern() {
     );
 }
 
-/// A command given on the command line that may do more than read runs once, as if enter were
-/// pressed on it, and is not live.
+/// delta tui started over a command it can't be sure only reads, as `git grep` paged by delta tui
+/// may be, opens no finder: it says why, and runs nothing.
 #[test]
-fn a_command_given_that_may_do_more_than_read_runs_once() {
+fn a_command_given_that_may_do_more_than_read_opens_no_finder() {
     let mut ctx = setup_clone!();
     files(&ctx);
-    let mut app = given(
-        &mut ctx,
-        &["sh", "-c", "echo run >> runs; echo zz-dir/bench-history"],
-    );
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        ["gitu", "--", "sh", "-c", "echo run >> runs"],
+    )
+    .unwrap();
+    let dir = ctx.dir.clone();
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    assert!(!finder.state().live, "{finder:#?}");
-    ctx.update(&mut app, keys("x"));
-    settle(&mut ctx, &mut app);
-    assert_eq!(fs::read_to_string(ctx.dir.join("runs")).unwrap(), "run\n");
+    let Err(error) = ctx.try_init_app_with_args(dir, args) else {
+        panic!("started");
+    };
+    assert_eq!(
+        error.to_string(),
+        "Won't run sh -c 'echo run >> runs': delta tui doesn't know what sh does. Run it in your shell"
+    );
+    assert!(!ctx.dir.join("runs").exists());
 }
 
-/// The rows of a command delta tui has no model of are read by what they are: paths as paths,
-/// grep rows as matches opening at their line, anything else as text.
+/// files over `source`, opened.
+fn over_source(ctx: &mut TestContext, source: &str) -> App {
+    ctx.config()
+        .general
+        .apps
+        .get_mut("files")
+        .unwrap()
+        .insert("source".to_owned(), source.to_owned());
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("."));
+    app
+}
+
+/// The rows of an app's command delta tui has no model of are read by what they are: paths as
+/// paths, grep rows as matches opening at their line, anything else as text.
 #[test]
 fn an_unknown_commands_rows_are_read_by_what_they_are() {
     let mut ctx = setup_clone!();
     files(&ctx);
 
-    let mut app = given(
-        &mut ctx,
-        &["sh", "-c", "printf '%s\\n' zz-dir/bench-history"],
-    );
+    let mut app = over_source(&mut ctx, "sh -c \"printf '%s\\n' zz-dir/bench-history\"");
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(finder.items(), ["zz-dir/bench-history"]);
     ctx.update(&mut app, keys("<ctrl+l>"));
     assert!(ctx.finder().state().tree, "{}", ctx.redact_buffer());
 
-    let mut app = given(
-        &mut ctx,
-        &["sh", "-c", "git grep -n --untracked the.zzneedle"],
-    );
+    let mut app = over_source(&mut ctx, "sh -c 'git grep -n --untracked the.zzneedle'");
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     ctx.update(&mut app, keys("<enter>"));
     let screen = ctx.redact_buffer();
@@ -156,7 +168,7 @@ fn an_unknown_commands_rows_are_read_by_what_they_are() {
         .unwrap_or_default();
     assert!(cursor.contains("the zzneedle line"), "{screen}");
 
-    let mut app = given(&mut ctx, &["sh", "-c", "printf '%s\\n' hello there"]);
+    let mut app = over_source(&mut ctx, "sh -c \"printf '%s\\n' hello there\"");
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
     assert_eq!(finder.items(), ["hello", "there"]);
 }

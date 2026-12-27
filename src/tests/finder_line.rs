@@ -1,6 +1,7 @@
 //! A finder's line: a command and `| Δ <terms>`, its filter, edited as plain text. A line whose
-//! command only reads runs again as it is edited (live); any other runs when enter is pressed,
-//! and typing never makes a line live: only enter, or an app's own command, does.
+//! command is the app's own, or one delta tui has checked only reads, runs again as it is edited
+//! (live); any other command never runs. Typing never makes a line live: only enter, or an app's
+//! own command, does.
 
 use super::finder::{init_with_fake_cat, init_with_file_command, settle, two_files};
 use super::helpers::finder::{FinderFrame, FinderState};
@@ -88,37 +89,45 @@ fn an_edit_leaving_a_command_that_only_reads_runs_it_without_enter() {
     assert!(finder.state().runs_live);
 }
 
-/// An edit leaving a command that may do more than read does not run it: enter does, and the
-/// line is no longer live.
+/// A command that may do more than read never runs: not as it is typed, the box dimming, and not
+/// on enter, which says why, the list staying as it was.
 #[test]
-fn a_command_that_may_do_more_than_read_runs_only_on_enter() {
+fn a_command_that_may_do_more_than_read_never_runs() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
-    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>printf 'x\\n'"));
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>touch zz-made"));
     settle(&mut ctx, &mut app);
     let state = state(&ctx);
-    assert_eq!(ctx.finder().items(), ["zz-one.txt", "zz-two.txt"]);
     assert!(state.live && !state.runs_live, "{state:#?}");
 
     ctx.update(&mut app, keys("<enter>"));
-    let finder = wait_for_items(&mut ctx, &mut app, &["x"]);
-    assert!(!finder.state().live, "{:#?}", finder.state());
+    settle(&mut ctx, &mut app);
+
+    assert!(!ctx.dir.join("zz-made").exists());
+    assert_eq!(ctx.finder().items(), ["zz-one.txt", "zz-two.txt"]);
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains(
+            "Won't run touch zz-made: delta tui doesn't know what touch does. Run it in your shell"
+        ),
+        "{screen}"
+    );
 }
 
-/// Once a line is not live, typing runs nothing, even a command that only reads: enter runs it,
-/// and makes the line live again.
+/// Rows piped in are not a command's: the line is not live, and typing runs nothing, even a
+/// command that only reads. enter runs it, and makes the line live.
 #[test]
 fn typing_never_makes_a_line_live_and_enter_does() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
-    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
-    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>printf 'x\\n'<enter>"));
-    wait_for_items(&mut ctx, &mut app, &["x"]);
+    let mut app = ctx.init_app_with_patch("zz-one.txt\nzz-two.txt\n".to_owned());
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    assert!(!state(&ctx).live);
 
     ctx.update(&mut app, keys("<ctrl+a><ctrl+k>ls zz-one.txt"));
     settle(&mut ctx, &mut app);
-    assert_eq!(ctx.finder().items(), ["x"]);
+    assert_eq!(ctx.finder().items(), ["zz-one.txt", "zz-two.txt"]);
     assert!(!state(&ctx).live);
 
     ctx.update(&mut app, keys("<enter>"));
@@ -126,16 +135,15 @@ fn typing_never_makes_a_line_live_and_enter_does() {
     assert!(finder.state().live && finder.state().runs_live);
 }
 
-/// enter opens the selected item when the list is the line's output, and only then.
+/// enter opens the selected item when the list is the line's output, and otherwise runs the
+/// line.
 #[test]
 fn enter_opens_the_selected_item_once_the_list_is_the_lines_output() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
-    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
-    ctx.update(
-        &mut app,
-        keys("<ctrl+a><ctrl+k>printf 'zz-two.txt\\n'<enter>"),
-    );
+    let mut app = ctx.init_app_with_patch("zz-one.txt\nzz-two.txt\n".to_owned());
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>ls zz-two.txt<enter>"));
     wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
 
     ctx.update(&mut app, keys("<enter>"));
@@ -169,8 +177,8 @@ fn the_starting_query_is_selected_and_typing_replaces_it() {
 }
 
 /// An app's command runs again as one word in place of its `{query}` is edited, though delta
-/// tui has no model of it: the app's user chose it. Any other edit leaves a command that runs
-/// only on enter.
+/// tui has no model of it: the app's user chose it. Any other edit leaves a command that never
+/// runs.
 #[test]
 fn an_apps_command_runs_live_with_one_word_in_place_of_its_query() {
     let mut ctx = setup_clone!();
@@ -206,30 +214,6 @@ fn tab_moves_between_the_pattern_and_the_filter_in_a_live_line() {
     assert_eq!(state(&ctx).position, "grep -rn 'contents".len());
     ctx.update(&mut app, keys("<shift+tab>"));
     assert_eq!(state(&ctx).position, line.chars().count() - 1);
-}
-
-/// Coming back to a finder runs a live line again, as what was done may have changed what it
-/// lists; a line run by enter, which may do more than read, is not run again.
-#[test]
-fn coming_back_runs_only_a_live_line_again() {
-    let mut ctx = setup_clone!();
-    two_files(&ctx);
-    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
-    ctx.update(
-        &mut app,
-        keys("<ctrl+a><ctrl+k>echo zz-one.txt >> runs; cat runs<enter>"),
-    );
-    wait_for_items(&mut ctx, &mut app, &["zz-one.txt"]);
-
-    ctx.update(&mut app, keys("<enter>"));
-    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
-    ctx.update(&mut app, keys("<left>"));
-    settle(&mut ctx, &mut app);
-
-    assert_eq!(
-        fs::read_to_string(ctx.dir.join("runs")).unwrap(),
-        "zz-one.txt\n"
-    );
 }
 
 /// What is wrong with a line is said on enter.

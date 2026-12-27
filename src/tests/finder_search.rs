@@ -535,7 +535,7 @@ fn stepping_through_the_commands_history_stays_in_it() {
     needles(&ctx);
     let mut app = init_with_command_line(
         &mut ctx,
-        &["--", "sh", "-c", "git grep -n --untracked zzneedle"],
+        &["--", "git", "grep", "-n", "--untracked", "zzneedle"],
     );
     let history = crate::prompt::HistoryKind::Finder("search".to_owned(), "line");
     for line in [
@@ -552,10 +552,7 @@ fn stepping_through_the_commands_history_stays_in_it() {
     ctx.update(&mut app, keys("<alt+up>"));
     assert_eq!(line(&ctx), "git grep -n -e older | Δ \"\"");
     ctx.update(&mut app, keys("<alt+down><alt+down>"));
-    assert_eq!(
-        line(&ctx),
-        "sh -c 'git grep -n --untracked zzneedle' | Δ \"\""
-    );
+    assert_eq!(line(&ctx), "git grep -n --untracked zzneedle | Δ \"\"");
 }
 
 /// `delta tui git grep …` opens search with that command, its matches to be filtered.
@@ -867,15 +864,15 @@ fn a_command_given_outside_a_repository_runs_there() {
     );
 }
 
-/// Any command, given after `--`, opens search over what it prints.
+/// A command delta tui knows only reads, given after `--`, opens search over what it prints.
 #[test]
 fn a_command_after_dashes_opens_search_over_what_it_prints() {
     let mut ctx = setup_clone!();
     needles(&ctx);
-    let mut app = init_with_command_line(&mut ctx, &["--", "sh", "-c", "echo zz-b.txt"]);
+    let mut app = init_with_command_line(&mut ctx, &["--", "ls", "zz-b.txt"]);
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    assert_eq!(finder.state().line, "sh -c 'echo zz-b.txt' | Δ \"\"");
+    assert_eq!(finder.state().line, "ls zz-b.txt | Δ \"\"");
     ctx.update(&mut app, keys("<enter>"));
 
     assert!(
