@@ -252,3 +252,34 @@ fn stage_file_in_one_letter_directory_with_noprefix() {
         "x/fruit.txt\n"
     );
 }
+
+/// A file whose last line, `b`, has no newline, with a line `c` added after it in the work tree:
+/// the diff removes `b` without a newline and adds `b` and `c` with one.
+fn added_after_a_last_line_with_no_newline(ctx: &TestContext) {
+    commit(&ctx.dir, "f", "a\nb");
+    fs::write(ctx.dir.join("f"), "a\nb\nc\n").unwrap();
+}
+
+/// Staging only the added line gives `b` the newline `c` needs to follow it.
+#[test]
+fn stage_a_line_added_after_a_last_line_with_no_newline() {
+    let mut ctx = setup_clone!();
+    added_after_a_last_line_with_no_newline(&ctx);
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys("jj<tab>/^.c$<enter>s"));
+
+    assert_eq!(run(&ctx.dir, &["git", "show", ":f"]), "a\nb\nc\n");
+}
+
+/// Discarding only the added line leaves `b`'s newline, which was not discarded.
+#[test]
+fn discard_a_line_added_after_a_last_line_with_no_newline() {
+    let mut ctx = setup_clone!();
+    added_after_a_last_line_with_no_newline(&ctx);
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys("jj<tab>/^.c$<enter>Ky"));
+
+    assert_eq!(fs::read_to_string(ctx.dir.join("f")).unwrap(), "a\nb\n");
+}
