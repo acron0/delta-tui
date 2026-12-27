@@ -153,7 +153,7 @@ The owner's config, `~/src/devenv/dotfiles/delta/delta-recommended.gitconfig` (w
 
 # Finder apps
 
-delta tui has one UI for finding something and going to it, the finder, with one way of updating a preview as the cursor moves. Every finder app is the same finder configured differently, built-in apps are defined in the default config in the same format a user's are, and keys mean the same thing in every app and in the rest of the TUI. delta knows nothing about the services a user's apps reach, such as Notion or Slack. How the finder is built is under "How the TUI works"; this part says what it does, how apps are written, and what is left.
+delta tui has one UI for finding something and going to it, the finder, with one way of updating a preview as the cursor moves. Every finder app is the same finder configured differently, built-in apps are defined in the default config in the same format a user's are, and keys mean the same thing in every app and in the rest of the TUI. delta knows nothing about the services a user's apps reach, such as Notion or Slack. How the finder is built is under "How the TUI works"; this part says what it does, how apps are written, and what is left. "The command line" is the design the finder is moving to; "Moving to the command line" under "Open work" says what the code does today.
 
 delta's half is on its branch `finder-apps` in `~/worktrees/delta/finder-apps/delta`, not merged: delta marks grep rows with OSC 1717 records and sets `grep-command`, which search needs; it draws grep rows on its input as the output of the command `--grep-input-from` gives (hidden; for delta tui); and a markdown file shown whole has `delta cat`'s file header. That branch builds only against this worktree's delta-tui, so build with `delta-build ~/worktrees/delta/finder-apps/delta`. Releasing needs this branch merged and released, then delta's branch merged with `make bump-tui`.
 
@@ -175,8 +175,8 @@ If a built-in app needs something a user's app cannot express, that is a gap in 
    - search results, as rg, grep and git grep print: drawn by delta, each marked with its file and line as OSC 1717 records: a command starting `rg` or `git` runs as delta's own subcommand, which tells delta most about its rows; any other command's output is handed to delta told what wrote it (`--grep-input-from`), and rows piped in told that grep did. A row delta leaves unmarked goes to the `path:line:` it starts with;
    - other text: the line is the item, with the field `text`.
 
-   files and search are one pipeline started differently: what each lists, opens and offers (the tree, the minimal row) follows from what its command prints, not from the app.
-2. **Command, query and filter**: the texts the input row can edit, the query within the command. The filter matches as fzf's does, through nucleo (fuzzy terms, `'`, `^`, `$`, `!`), or with `finder-exact` as `fzf --exact` does (`list::exact`). The query fills `{query}`, where an app's source has it, or, for a search given on the command line, where the command's model says its pattern is ("Command models"); a command delta tui has no model of has no query. The command is the whole source command, shown and edited with the query in place between quotes. The filter fuzzy-filters the items the source last produced.
+   files and search are one pipeline started differently: what each lists, opens and offers (the tree) follows from what its command prints, not from the app, so editing `rg` to `rg -l` or to `fd` changes the list, the preview and what enter opens.
+2. **The command line**: the source command, followed by `| Δ <terms>`, the filter, which matches as fzf's does, through nucleo (fuzzy terms, `'`, `^`, `$`, `!`), or with `--exact` (default `finder-exact`) as `fzf --exact` does (`list::exact`). See "The command line".
 3. **Item**: a display row, the text the filter matches (by default the display row), and fields: a JSON line's fields, a grep row's `file` and `line`, or a provider's. Fields fill `{name}` placeholders in the app's preview and actions, as `{file}`, `{line}` and `{commit}` are filled in commands and views.
 4. **Preview**, made from the selected item's fields, as one of these kinds:
    - **file**: the file view at `{path}` and `{line}`, the line highlighted (search, files);
@@ -190,25 +190,31 @@ If a built-in app needs something a user's app cannot express, that is a gap in 
 
 A finder can also be opened by a menu to choose one item (`finder::choose`): the menu gives the list and what to do with what is chosen, and enter closes the finder and does it.
 
-### Modes
+### The command line
 
-A mode is a state of a finder that the user switches between, which changes what typing and other keys do.
+The input row is one command line, edited as plain text with the readline keys every text input in delta tui shares. No part of it is a field: delta tui protects, quotes and hides nothing in it. The user is responsible for what they run with enter; delta tui is responsible for everything it runs without enter, and runs only what its safety check passed.
 
-- **Input mode: command, filter or minimal.** The input row edits the command, with the query in it, the filter, or, in the minimal row, only what is searched for: the query, the rest of the command dim and no filter, or with no query the filter alone. tab moves to the next (shift+tab back), as tab moves between a form's fields. Each keeps its own text. In the command, typing between the query's quotes edits the query, and the text cursor starts there. Editing the query or the command runs the source again (after the debounce, if one is set). Editing the filter filters the source's last output. A provider's list and a chooser have only the filter; rows piped in have the filter and the minimal row.
-- **Presentation mode: list or tree.** ctrl+l switches between the presentations an app offers, without moving off the selected item.
-- **Whether letters are typed** follows from the presentation: in the list they are typed into the input row; in the tree nothing is typed; in one row and in columns, when built, letters are keys.
+- **Δ** is the filter. `Δ [--exact] <terms>`, as the last command of the line, is an alias for `delta tui filter [--exact] <terms>`, a real command that prints the lines of its stdin that match the terms, as `fzf --filter` does. In the finder, delta tui filters in-process (a test checks this gives what the command prints), and a change to Δ's arguments alone never runs what comes before it again, so filtering is live in both modes. `∆` (U+2206, which macOS's option+j types) and `delta tui filter` are the same as Δ. Δ anywhere but last is an error. Search and files start with `| Δ ''` in the line, so the filter is seen without learning a key.
+- **Shell mode.** enter runs the line once with `$SHELL -c` in the finder's directory, stdin from `/dev/null` and no terminal; typing runs nothing and checks nothing. It is a command line whose output is a list, not a shell: no `cd`, no aliases or functions, no interactive programs.
+- **Live mode.** A line the safety check passes is run again on each edit, after the app's debounce, without enter; the row is boxed in `finder-live-style` (green by default). A finder is live from the start for a built-in app's command and for a command given on the command line (`delta tui rg …`), when it passes; otherwise only enter on a line that passes makes it live, and typing never does, whatever the line passes through on the way. Once live, every edit is checked: a line that passes runs, one that fails does not (the box dims and the list keeps its rows), and enter on one that fails runs it in shell mode, which ends live mode.
+- **The safety check** passes a line that delta tui parses itself into words, quotes and `|` alone (no `$`, backticks, redirections, `;`, `&`, globs or `~`), that is one command delta tui has a model of ("Command models"), every option known and none that runs commands or writes files, optionally followed by Δ. delta tui runs the parsed argv itself, the program as resolved when checked, so what runs is what was checked, and turns off options read from config files (`rg --no-config`). An unknown option fails the check, though the model still reads the command's output with it. A line matching an app's source with one word in place of `{query}` passes too: the user's config is their consent, and the word is passed as one argument.
+- **enter** opens the selected item when the list is the output of the line as it is; otherwise it runs the line.
+- **Tab stops.** In live mode tab and shift+tab move the text cursor to the next or previous argument the command's model or the app's source marks: the search pattern, `{query}`, Δ's terms. They only move the cursor. Search starts with its pattern, `.`, selected, an ordinary selection that typing replaces.
+- **Not yet:** pipelines of more than one command before Δ are never live; the model of each command in one would be needed (`sort -o` and `tee` write files).
 
-The query is what rgi called pattern mode, made general: it is how a user's app searches a service with what is typed. It is also rgi's pinned options: the options stay in the command while the pattern is typed.
+ctrl+l switches between the list and the tree, without moving off the selected item. Letters are typed into the line in the list; in the tree nothing is typed.
+
+A provider's list and a chooser's have no command: their row is Δ's terms alone. Rows piped in show as `<stdin> | Δ <terms>`.
 
 ### Leaving and returning
 
 Finder apps are not where work happens. They take the user to the work, on delta tui's screens and in the editor, and the user comes back to them for the next thing. Coming back must put the user where they were.
 
 - **A finder is a screen on delta tui's screen stack**, as the file view and a PR's review are. An action pushes the file view or the review on top of it, and left or q from there pops back to it. The editor suspends the TUI and returns to the same screen.
-- **What is kept**: the query, command and filter; the input mode and presentation; the items the source last produced; the cursor's item and the scroll position; the preview cache.
+- **What is kept**: the line, whether it is live, and the presentation; the items the source last produced; the cursor's item and the scroll position; the preview cache.
 - **Returning draws at once** from the kept items, then runs the source again in the background, since what the user did may have changed the results. The new results replace the old once complete, with the cursor kept on the same item: by its `id` field if it has one, else by its file and line, else by its text, else its display row. If the item is gone, the cursor stays at the same position.
 - **The preview of what was acted on is made again**: a file's when the file has changed since it was cached, and a command's for the item the action was on. Other previews stay cached.
-- **Closing a finder (esc) discards it.** Opening the app again starts it afresh, and alt+up recalls what was typed from its history.
+- **Closing a finder (esc) discards it.** Opening the app again starts it afresh, and alt+up recalls lines from its history.
 
 ### Areas and appearance
 
@@ -216,7 +222,7 @@ From top to bottom: the preview (or, in an app without one, the screen the finde
 
 A finder looks like the rest of delta tui wherever the two show the same thing, using the same styles, and otherwise follows rgi and fzf, whose look and feel came from years of use:
 
-- **Nothing on screen that is always the same.** The input row is the pipeline the finder runs, `<command> | Δ <filter>`, the text being typed bright and the rest dim; there is no count, name or footer.
+- **Nothing on screen that is always the same.** The input row is the command line, boxed in live mode; there is no count, name or footer.
 - **Still.** What is typed does not move as more is typed, and what follows it does not move as the cursor does (at the end of the text the cursor sits on the space after it); the list keeps its rows until a new run lists something; it scrolls only when the cursor comes within 3 rows of an edge (fzf's `--scroll-off`), a row at a time, never past its end, and the cursor stops at the ends. Every row is one row, cut to the width, in the list and in the preview, so the areas keep their rows whatever is shown.
 - **The selected row** has the screens' cursor bar and selected-line style, with a background across it over delta's colors: that of the line the preview highlights (`cat-highlight-line-style`). The other rows have the bar a screen draws down its selected section (`selection_bar`), so a bar runs down the list's left edge; the menus' finders have it too, the modal picker does not.
 - **Text matching the filter** is marked with `search_match`, as `/` marks matches on a screen, in colors of its own (reversing the text's colors would mark it differently over each syntax color). A grep row's filter matches its path, not its text (`Item::matched`): the pattern found the text, and the filter narrows to where it is.
@@ -250,7 +256,6 @@ An app is `app = <name> <part> <value>` lines in git config, opened with `featur
 [delta]
     app = notion source notion-search --json {query}
     app = notion items json
-    app = notion start command
     app = notion debounce 300ms
     app = notion preview markdown notion-fetch --markdown {id}
     app = notion enter open $(notion-pull {id})
@@ -258,26 +263,27 @@ An app is `app = <name> <part> <value>` lines in git config, opened with `featur
     feature-key = notion ctrl+n
 ```
 
-- **source**: a shell command whose lines are the items, run in the project's root; `{query}` is filled in with the query, typed between its quotes in the command, and with no query nothing runs. `provider config` is a list delta tui gives.
+- **source**: a shell command whose lines are the items, run in the project's root; `{query}` is filled in with what is typed in its place, and with nothing there nothing runs; a line that is the source with one word in place of `{query}` is live. `provider config` is a list delta tui gives.
 - **items**: `rows` (the default), read by what the command prints (see "Anatomy of a finder"); or `json`, an object a line with `display`, optionally `match` and `id`, and any other fields.
 - **preview**: `file <path> [<line>]`, `markdown <command>`, or `rows <command>`.
 - **a key**: `open`, `edit` or `alt-edit <path> [<line>]`, `review <number or URL>`, `run <command>`, or `op replace`. `{name}` is the item's field, quoted for the shell; `$(<command>)` is what it prints. left and right move the text cursor, so an app that binds either is refused.
-- **start**, **query**, **debounce**: the input mode it starts in (`filter`, `command` or `minimal`), the query it starts with, selected so that the first key that edits replaces it (`CommandRow::query_selected`; search's is `.`, listing every line), and how long typing must stop before the source runs again.
+- **query**, **debounce**: the query it starts with, selected so that the first key that edits replaces it (search's is `.`, listing every line), and how long typing must stop before a live line runs again.
 
 A built-in app needing something a user's app cannot express is a gap in the format to close, not a special case. The format is not yet settled by a real user app: only the notion example above has been written against it.
 
 ## Keys
 
-A key means the same thing in every app and in every mode: left and right move the text cursor, as in any text field, and never open or close anything (in the tree they fold and unfold); enter does the app's main action, which in files and search is the file view, where enter opens the editor: no default key in a finder goes to an editor; left on the screen enter opened comes back to the finder. An app's own keys take a modifier, as letters are typed, and an app that binds left or right is refused.
+A key means the same thing in every app and in both modes: left and right move the text cursor, as in any text field, and never open or close anything (in the tree they fold and unfold); enter does the app's main action, which in files and search is the file view, where enter opens the editor: no default key in a finder goes to an editor; left on the screen enter opened comes back to the finder. An app's own keys take a modifier, as letters are typed, and an app that binds left or right is refused.
 
 | key | in a finder |
 |-|-|
 | left/right | in the list, move the text cursor (by a word with alt or ctrl), and nothing else; in the tree, fold and unfold, and left goes to the directory above. left never closes a finder |
-| enter | the app's main action: in files and search the file view; on a directory in the tree, fold or unfold |
+| enter | the app's main action when the list is the line's output (in files and search the file view; on a directory in the tree, fold or unfold); otherwise run the line |
 | esc, ctrl+c | close |
 | up/down, ctrl+p/ctrl+n | move the cursor |
-| alt+up/alt+down | history of what was typed, each input mode's own, kept per repository |
-| tab, shift+tab | the next input mode, or the one before: the command, with the cursor at the end of the query; the filter; the minimal row |
+| alt+up/alt+down | history of lines, kept per repository |
+| ctrl+a, ctrl+e, ctrl+k, … | readline editing, as in every text input |
+| tab, shift+tab | in live mode, the text cursor to the next or previous tab stop |
 | ctrl+l | list or tree |
 | alt+/ | the command palette, with this finder's keys |
 
@@ -294,6 +300,16 @@ Tests check the structure that makes the UI fast, not timings:
 Speed on large inputs is measured with criterion benches in `benches/` (a key typed into `.` over 100k paths: about 1.5ms, drawing included). `--log` records each key's handling time.
 
 ## Open work
+
+Moving to the command line, each step a failing test first:
+1. `delta tui filter [--exact] <terms>`.
+2. The line parser and the safety check, running the checked argv directly.
+3. The input row as one plain line, with shell mode, live mode and the enter rule.
+4. Tab stops.
+5. Apps' sources live with one word in place of `{query}`.
+6. Deleting what this replaces.
+
+Until then the code has three input modes (command, filter and a minimal row, `finder::Mode`) switched by tab, each with its own text; the command row edits only within the segment the cursor is in (`CommandRow`), with the query between quotes it draws; every source runs under `sh -c`, re-run on each edit with no safety check beyond refusing a command whose model says it runs commands, writes files or prints no rows, unknown options taken as flags; `finder-pipeline` and an app's `start` choose how the row is drawn and which mode it starts in.
 
 Decisions for the owner:
 - `&`: a finder whose enter takes every file matched, with tab switching to typing pathspecs, or left as it is.
