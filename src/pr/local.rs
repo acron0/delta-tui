@@ -912,6 +912,8 @@ impl LocalBackend {
         Ok(ids)
     }
 
+    /// The PR's diff of the file at `path`, with the file it was renamed from, as GitHub's diff
+    /// pairs them.
     fn diff_for_path(&self, path: &str) -> Res<git2::Diff<'_>> {
         let error = |e: git2::Error| Error::LocalPr(format!("Couldn't diff the PR: {e}"));
         let tree = |oid| {
@@ -922,14 +924,21 @@ impl LocalBackend {
         };
         let old = tree(self.merge_base()?)?;
         let new = tree(self.branch_commit(&self.head)?)?;
+        let old_path = crate::git::old_path(&self.repo, &old, &new, path).map_err(error)?;
         let mut options = git2::DiffOptions::new();
         options
             .pathspec(path)
             .map_err(error)?
+            .pathspec(old_path)
+            .map_err(error)?
             .disable_pathspec_match(true);
-        self.repo
+        let mut diff = self
+            .repo
             .diff_tree_to_tree(Some(&old), Some(&new), Some(&mut options))
-            .map_err(error)
+            .map_err(error)?;
+        diff.find_similar(Some(git2::DiffFindOptions::new().renames(true)))
+            .map_err(error)?;
+        Ok(diff)
     }
 
     /// Whether the file at `path` is changed in the PR's diff: GitHub takes a file-level comment
