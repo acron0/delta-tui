@@ -476,6 +476,32 @@ fn ctrl_r_replaces_every_match_with_what_is_typed() {
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 0);
 }
 
+/// ctrl+r typed with the keys that change the search replaces the matches of the new search.
+#[test]
+fn ctrl_r_replaces_the_search_typed_just_before_it() {
+    if !has_rg() {
+        return;
+    }
+    let mut ctx = setup_clone!();
+    fs::write(ctx.dir.join("a.txt"), "foo bar\n").unwrap();
+    fs::write(ctx.dir.join("b.txt"), "bar\n").unwrap();
+    let mut app = init_with_source(&mut ctx, "rg {query} -g '*.txt'");
+    search(&mut ctx, &mut app, "foo", 1);
+
+    ctx.update(
+        &mut app,
+        keys("<backspace><backspace><backspace>bar<ctrl+r>baz<enter>"),
+    );
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("a.txt")).unwrap(),
+        "foo baz\n",
+        "{}",
+        ctx.redact_buffer()
+    );
+    assert_eq!(fs::read_to_string(ctx.dir.join("b.txt")).unwrap(), "baz\n");
+}
+
 #[test]
 fn ctrl_r_with_nothing_typed_replaces_nothing() {
     if !has_rg() {
