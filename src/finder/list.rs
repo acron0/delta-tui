@@ -316,8 +316,15 @@ impl Grep {
         if program.is_some_and(|program| DRAWN_BY_DELTA.contains(&program)) {
             format!("{} {command}", self.command)
         } else {
-            // Failing as the command does, not as delta does.
-            format!("set -o pipefail; {command} | {}", self.reading(command))
+            // Failing as the command does, not as delta does, in POSIX sh, which has no
+            // `pipefail`: the command's status goes out on fd 3 to the pipeline's last process,
+            // which exits with it, while delta draws on fd 4, the script's stdout. The command is
+            // a subshell, ended on a line of its own, so that `;`, `&&`, `exit` or a comment in
+            // it is all of it.
+            format!(
+                "{{ {{ {{ ( {command}\n) 3>&- 4>&-; echo $? >&3; }} | {} >&4 3>&- 4>&-; }} 3>&1 | {{ read s; exit \"${{s:-1}}\"; }}; }} 4>&1",
+                self.reading(command)
+            )
         }
     }
 }
