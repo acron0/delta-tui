@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{Duration, Instant};
 
 #[test]
 fn staged_file() {
@@ -282,4 +283,53 @@ fn discard_a_line_added_after_a_last_line_with_no_newline() {
     ctx.update(&mut app, keys("jj<tab>/^.c$<enter>Ky"));
 
     assert_eq!(fs::read_to_string(ctx.dir.join("f")).unwrap(), "a\nb\n");
+}
+
+/// A selection made before a reply to a thread above it arrives still stages only the lines
+/// selected.
+#[test]
+fn a_selection_stages_its_lines_after_a_reply_above_it_arrives() {
+    let mut ctx = setup_clone!();
+    let lines: String = (1..=20).map(|i| format!("l{i}\n")).collect();
+    commit(&ctx.dir, "f", &lines);
+    let changed = lines
+        .replace("l2\n", "l2\na1\n")
+        .replace("l15\n", "l15\nb1\nb2\nb3\n");
+    fs::write(ctx.dir.join("f"), &changed).unwrap();
+    let dir = ctx.dir.clone();
+    let comment = |args: &[&str], body: &str| {
+        super::local_pr::review_cli_with_input(&dir, args, body).unwrap()
+    };
+    comment(
+        &["comment", "--workspace", "--path", "f", "--line", "3"],
+        "why a1?",
+    );
+    let thread = super::storage::workspace_store(&ctx.dir)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ctx.config().general.refresh_on_file_change.enabled = true;
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("jj<tab>/^.b2$<enter><shift+down>"));
+    // The watcher starts on a thread of its own.
+    std::thread::sleep(Duration::from_millis(500));
+
+    comment(
+        &["reply", &thread, "--workspace", "--agent", "bot"],
+        "Because\nof\nreasons.\n",
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ctx.redact_buffer().contains("reasons.") {
+        assert!(Instant::now() < deadline, "{}", ctx.redact_buffer());
+        std::thread::sleep(Duration::from_millis(50));
+        app.update(&mut ctx.term, None).unwrap();
+    }
+    ctx.update(&mut app, keys("s"));
+
+    assert_eq!(
+        run(&ctx.dir, &["git", "show", ":f"]),
+        lines.replace("l15\n", "l15\nb2\nb3\n"),
+        "{}",
+        ctx.redact_buffer()
+    );
 }
