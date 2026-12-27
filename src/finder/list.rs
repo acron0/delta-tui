@@ -1066,7 +1066,8 @@ fn spawn(
             })
             .map(|status| match errors.trim() {
                 "" => format!("{command} exited with {status}"),
-                said => format!("{command}: {said}"),
+                // The command is on the line above the list.
+                said => said.to_owned(),
             });
         let _ = outcome.set(failed.or(unreadable));
     });
