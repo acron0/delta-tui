@@ -2640,6 +2640,29 @@ fn visit_command_runs_with_the_location_dot_opens() {
     assert!(line.parse::<u32>().is_ok(), "{location} has no line");
 }
 
+/// A `visit-command` with `{location}` inside its own quotes is refused, as a file's name filled in
+/// there could end the quotes and run what follows.
+#[test]
+fn visit_command_with_its_location_inside_quotes_is_refused() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let log = ctx.dir.join(".git").join("visits.log");
+    ctx.config().general.visit_command =
+        Some(format!("echo '{{location}}' >> '{}'", log.display()));
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>"));
+
+    ctx.update(&mut app, keys("."));
+
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(visits_logged(&log, 0), Vec::<String>::new());
+    let screen = super::pr::screen_text(&ctx);
+    assert!(
+        screen.contains("visit-command: {location} is inside quotes: put it outside them"),
+        "{screen}"
+    );
+}
+
 /// A file picked in the files finder is a visit; the finder's preview of a file is not.
 #[test]
 fn visit_command_runs_for_a_file_picked_in_a_finder_but_not_for_its_preview() {
