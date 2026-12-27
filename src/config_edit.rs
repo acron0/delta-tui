@@ -90,6 +90,9 @@ fn target(
 
 fn set_theme_with(git: &dyn Fn() -> Command, theme: Option<&str>) -> Res<()> {
     let existing = entries(git, config_git::THEME)?;
+    if theme.is_none() && existing.is_empty() {
+        return Ok(());
+    }
     let (file, name) = target(git, &existing, config_git::THEME)?;
     match theme {
         Some(theme) => run(git().arg("config").args(&file).args([&name, theme]))?,
