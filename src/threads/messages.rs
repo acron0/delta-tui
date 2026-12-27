@@ -50,7 +50,11 @@ impl About {
             About::Workspace { root, .. } => {
                 format!("--root {}", shell_words::quote(&root.to_string_lossy()))
             }
-            About::Review { head, base, .. } => format!("--head {head} --base {base}"),
+            About::Review { head, base, .. } => format!(
+                "--head {} --base {}",
+                shell_words::quote(head),
+                shell_words::quote(base)
+            ),
         }
     }
 
