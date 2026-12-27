@@ -738,6 +738,15 @@ mod tests {
         assert_eq!(check_with("fd foo", Some("--pre=sh\n")), Ok(argv("fd foo")));
     }
 
+    /// An option at the end of rg's config that takes a value takes the line's first word.
+    #[test]
+    fn rgs_config_ending_in_an_option_that_runs_a_command_fails() {
+        for option in ["--pre", "--hostname-bin"] {
+            let result = check_with("rg sh foo", Some(&format!("{option}\n")));
+            assert!(result.is_err(), "{option}: {result:?}");
+        }
+    }
+
     #[test]
     fn other_programs_are_not_modelled() {
         assert_eq!(model_of("vim foo"), None);
