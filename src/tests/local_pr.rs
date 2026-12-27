@@ -4020,12 +4020,12 @@ fn run_as_printed(
         .map(str::trim)
         .find(|line| line.starts_with(&prefix))
         .unwrap_or_else(|| panic!("no {command} command in:\n{printed}"));
-    let args = command
-        .strip_prefix("delta tui threads ")
-        .unwrap()
-        .split_whitespace()
+    let command = command.strip_prefix("delta tui threads ").unwrap();
+    let args = shell_words::split(command).unwrap_or_else(|e| panic!("{e}: {command}"));
+    let args = args
+        .iter()
         .take_while(|arg| !arg.starts_with("<<"))
-        .map(|arg| match arg {
+        .map(|arg| match arg.as_str() {
             "<your-name>" => "bot",
             "<thread-id>" => thread,
             arg => arg,
@@ -4100,6 +4100,30 @@ fn a_message_about_the_pr_says_how_to_answer_its_threads() {
     assert_eq!(reply["body"], "🤖 done", "{file}");
     assert_eq!(reply["agent"], "bot", "{file}");
     assert!(reply["review"].is_null(), "{file}");
+}
+
+/// The commands a message gives to answer it work on a branch whose name has a character the shell
+/// reads, such as a quote.
+#[test]
+fn a_message_on_a_branch_with_a_quote_in_its_name_says_how_to_answer_it() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "checkout", "-b", "fix-user's-bug"]);
+    review_cli_with_input(
+        &ctx.dir,
+        &["comment", "--path", "lines.txt", "--line", "2", "--message"],
+        "fix this",
+    )
+    .unwrap();
+    let printed = review_cli(&ctx.dir, &["listen"]);
+
+    run_as_printed(&ctx.dir, &printed, "progress", "", "🤖 fixing").unwrap();
+    answer_as_printed(&ctx.dir, &printed, "", "🤖 fixed").unwrap();
+
+    let file = super::storage::review_store(&ctx.dir, "fix-user's-bug", "main");
+    let comments = file["threads"][0]["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2, "{file}");
+    assert_eq!(comments[1]["body"], "🤖 fixed", "{file}");
 }
 
 /// With no message waiting, `review listen` waits for one.

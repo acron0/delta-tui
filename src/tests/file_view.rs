@@ -2264,6 +2264,47 @@ fn threads_show_json_prints_threads_on_their_lines_now() {
     assert_eq!(comments[1]["unfinished"], true);
 }
 
+/// An agent's progress in a workspace thread needs the agent's name, as its reply replaces only
+/// that agent's progress.
+#[test]
+fn workspace_progress_without_an_agent_is_an_error() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let result = super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--workspace"],
+        "Looking.",
+    );
+
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("--agent"), "{error}");
+    assert_eq!(
+        files_review(&ctx)["threads"][0]["comments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
 /// A thread whose line has gone has no line in `threads show --json`.
 #[test]
 fn threads_show_json_gives_no_line_for_a_thread_whose_line_has_gone() {
