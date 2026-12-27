@@ -43,8 +43,8 @@ impl FinderState {
             name: finder.name().to_owned(),
             mode: finder.mode.name(),
             typed: finder.typed().value.clone(),
-            query: finder.query.clone(),
-            command: finder.command.clone(),
+            query: finder.row.query.clone(),
+            command: finder.row.command.clone(),
             filter: finder.input.value.clone(),
             tree: tree.is_some(),
             matched: match tree {

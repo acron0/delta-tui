@@ -243,34 +243,44 @@ fn is_null_oid(hash: &str) -> bool {
 }
 
 pub(crate) const EDITOR_VARS: [&str; 4] = ["GITU_SHOW_EDITOR", "VISUAL", "EDITOR", "GIT_EDITOR"];
-pub(crate) fn editor(file: &Path, maybe_line: Option<u32>) -> Option<Action> {
-    let file = file.to_str().unwrap().to_string();
-
+fn editor(file: &Path, maybe_line: Option<u32>) -> Option<Action> {
+    let file = file.to_path_buf();
     Some(Rc::new(move |app, term| {
-        let configured_editor = EDITOR_VARS
-            .into_iter()
-            .find_map(|var| std::env::var(var).ok().map(|editor| (var, editor)));
-
-        let Some((var, editor)) = configured_editor else {
-            return Err(Error::NoEditorSet);
-        };
-
-        let cmd = if cfg!(windows) {
-            parse_editor_command_windows(&editor, &file, maybe_line)
-        } else {
-            parse_editor_command(&editor, &file, maybe_line)
-        };
-
-        app.run_cmd_interactive(term, cmd)
-            .map_err(|error| match error {
-                Error::SpawnCmd(_) | Error::CmdBadExit(..) => Error::Editor {
-                    var,
-                    error: Box::new(error),
-                },
-                error => error,
-            })?;
-        app.update_screens()
+        open_in_editor(app, term, &file, maybe_line)
     }))
+}
+
+/// Open `file` at `maybe_line` in the editor the environment sets, waiting for it to close.
+pub(crate) fn open_in_editor(
+    app: &mut crate::app::App,
+    term: &mut crate::term::Term,
+    file: &Path,
+    maybe_line: Option<u32>,
+) -> crate::Res<()> {
+    let file = file.to_str().unwrap();
+    let configured_editor = EDITOR_VARS
+        .into_iter()
+        .find_map(|var| std::env::var(var).ok().map(|editor| (var, editor)));
+
+    let Some((var, editor)) = configured_editor else {
+        return Err(Error::NoEditorSet);
+    };
+
+    let cmd = if cfg!(windows) {
+        parse_editor_command_windows(&editor, file, maybe_line)
+    } else {
+        parse_editor_command(&editor, file, maybe_line)
+    };
+
+    app.run_cmd_interactive(term, cmd)
+        .map_err(|error| match error {
+            Error::SpawnCmd(_) | Error::CmdBadExit(..) => Error::Editor {
+                var,
+                error: Box::new(error),
+            },
+            error => error,
+        })?;
+    app.update_screens()
 }
 
 fn parse_editor_command(editor: &str, file: &str, maybe_line: Option<u32>) -> Command {

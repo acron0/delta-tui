@@ -219,19 +219,23 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
     let dim: Style = (&config.style.picker.info).into();
     let mut row = InputRow::default();
     row.label(" ", Style::new());
-    let pipeline = config.general.finder_pipeline && (!finder.piped || finder.stdin);
+    use crate::finder::Source;
+    let stdin = matches!(finder.source(), Source::Stdin);
+    let pipeline = config.general.finder_pipeline
+        && matches!(finder.source(), Source::Command | Source::Stdin);
     match finder.mode {
         Mode::Command => {
-            let (_, slots) = crate::finder::command_row(&finder.command, &finder.query);
+            let (_, slots) = finder.row.slots();
             let quote = |at: usize| {
                 slots
                     .iter()
                     .any(|slot| at + 1 == slot.start || at == slot.end)
             };
             let selected = finder.selected_style(config);
-            let in_query =
-                |at: usize| finder.query_selected && slots.iter().any(|slot| slot.contains(&at));
-            row.typed(&finder.row(), Style::new());
+            let in_query = |at: usize| {
+                finder.row.query_selected && slots.iter().any(|slot| slot.contains(&at))
+            };
+            row.typed(&finder.row.input(), Style::new());
             let text = row.text.clone();
             for (at, (_, style)) in row.chars[text].iter_mut().enumerate() {
                 if quote(at) {
@@ -246,9 +250,9 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
         }
         Mode::Filter => {
             if pipeline {
-                let command = match finder.stdin {
+                let command = match stdin {
                     true => "<stdin>".to_owned(),
-                    false => crate::finder::command_row(&finder.command, &finder.query).0,
+                    false => finder.row.slots().0,
                 };
                 row.lead(&format!("{command} | Δ '"), dim);
                 row.typed(&finder.input, Style::new());
@@ -258,15 +262,15 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
             }
         }
         // The command with its query, the rest `dim`, as only the query is edited.
-        Mode::Minimal if finder.minimal_edits_query() => {
-            let (text, slots) = crate::finder::command_row(&finder.command, &finder.query);
+        Mode::Minimal if finder.row.has_query() => {
+            let (text, slots) = finder.row.slots();
             let slot = slots[0].clone();
             let chars: Vec<char> = text.chars().collect();
             row.lead(&chars[..slot.start].iter().collect::<String>(), dim);
             let mut query = crate::text_input::TextInput::default();
-            query.value = finder.query.clone();
-            query.move_to(finder.row().position().saturating_sub(slot.start));
-            let style = match finder.query_selected {
+            query.value = finder.row.query.clone();
+            query.move_to(finder.row.input().position().saturating_sub(slot.start));
+            let style = match finder.row.query_selected {
                 true => finder.selected_style(config),
                 false => Style::new(),
             };

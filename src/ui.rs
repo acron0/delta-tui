@@ -104,7 +104,7 @@ fn ui_finder(
         .finder
         .as_deref_mut()
         .unwrap();
-    if let Some(crate::finder::View::Screen(screen)) = finder.preview_mut() {
+    if let Some(crate::finder::View::Screen(screen)) = finder.preview.view_mut() {
         screen.fit_to(size.0, preview_rows);
     }
     // Without a preview, the screen the finder was opened over is drawn above it.
@@ -120,9 +120,9 @@ fn ui_finder(
     layout.col(opts(), |layout| {
         // The preview takes its rows whatever it draws, so that the list stays at the bottom.
         layout.col(opts(), |layout| {
-            let drawn = match finder.preview() {
+            let drawn = match finder.preview.view() {
                 Some(crate::finder::View::Screen(screen)) => {
-                    screen::layout_screen(layout, screen, !finder.preview_is_at_a_line());
+                    screen::layout_screen(layout, screen, !finder.preview.is_at_a_line());
                     screen.rows_drawn()
                 }
                 Some(crate::finder::View::Rows { rows, top }) => {
