@@ -996,6 +996,44 @@ mod tests {
         ));
     }
 
+    /// An option that writes a file, or runs a program, would do it on every rebuild.
+    #[test]
+    fn an_edit_that_would_write_a_file_is_refused() {
+        let git = git(&["git", "diff"]);
+        for line in [
+            "git diff --output=x",
+            "git diff --output x",
+            "git log -p --output=x",
+            "git show --output=x HEAD",
+            "git grep -O a",
+            "git grep -Oless a",
+            "git grep -nO a",
+            "git grep --open-files-in-pager a",
+            "git grep --open-files-in-pager=less a",
+            "git grep --op a",
+            "git reflog expire --all",
+            "git reflog delete HEAD@{0}",
+            "git reflog drop --all",
+            "git reflog write HEAD 1 2 m",
+        ] {
+            assert!(
+                matches!(git.edited(line), Err(Error::EditedCommandWrites(_))),
+                "{line}"
+            );
+        }
+        for line in [
+            "git diff -- --output=x",
+            "git log -O order",
+            "git grep -e O",
+            "git grep -eO",
+            "git grep --only-matching a",
+            "git reflog",
+            "git reflog show -p",
+        ] {
+            assert!(git.edited(line).is_ok(), "{line}");
+        }
+    }
+
     /// The paths a command asks for are what the user wrote, so they can be
     /// offered back and asked again unchanged.
     #[test]
