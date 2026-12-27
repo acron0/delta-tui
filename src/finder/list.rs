@@ -54,25 +54,31 @@ impl Item {
             .unwrap_or(&self.display)
     }
 
-    /// The item a line the source printed in `dir` within `root` is, read as `reading` says, or
+    /// The item a line the source printed in `dir` within `root` is, read as `how` says, or
     /// none if it shows nothing.
-    fn of_line(
-        line: &str,
-        reading: &Reading,
-        root: &Path,
-        dir: &str,
-    ) -> Result<Option<Self>, String> {
-        match reading {
-            Reading::Lines => {
-                let text = from_root(dir, line);
+    fn of_line(line: &str, how: How, root: &Path, dir: &str) -> Result<Option<Self>, String> {
+        match how {
+            How::Kind(Kind::Paths) => {
+                let path = from_root(dir, line);
                 Ok(Some(Self {
-                    display: text.clone(),
+                    display: path.clone(),
                     rendered: None,
-                    matched: text.clone(),
-                    fields: [("text".to_owned(), text)].into(),
+                    matched: path.clone(),
+                    fields: [
+                        ("text".to_owned(), path.clone()),
+                        ("file".to_owned(), path),
+                        ("line".to_owned(), String::new()),
+                    ]
+                    .into(),
                 }))
             }
-            Reading::Json => {
+            How::Kind(Kind::Text) => Ok(Some(Self {
+                display: line.to_owned(),
+                rendered: None,
+                matched: line.to_owned(),
+                fields: [("text".to_owned(), line.to_owned())].into(),
+            })),
+            How::Json => {
                 let not_an_item = || format!("This is not a JSON object with a display: {line}");
                 let serde_json::Value::Object(object) =
                     serde_json::from_str(line).map_err(|_| not_an_item())?
@@ -101,7 +107,7 @@ impl Item {
                     fields,
                 }))
             }
-            Reading::Grep(_) => {
+            How::Kind(Kind::Matches) => {
                 let Some(parsed) = crate::diff_renderer::parse_ansi_lines(line)
                     .lines
                     .into_iter()
@@ -192,36 +198,62 @@ fn from_root(dir: &str, path: &str) -> String {
     format!("{dir}{path}")
 }
 
-/// How many of its first rows decide what text piped in is.
-const PIPED_ROWS: usize = 20;
+/// How many of its first rows decide what a command's output, or text piped in, is.
+const DECIDING_ROWS: usize = 20;
 
-/// The finder app that opens `text` piped in from `dir` within `root`, from its first rows that
-/// are not blank: `files` for paths of files, `./` before each or not, as fd or find prints them;
-/// `search` for grep output, rows that, without colors, are a file's path or start with one (see
-/// [`location`]); none for anything else, which is paged.
-pub(crate) fn app_for_piped(text: &str, root: &Path, dir: &str) -> Option<&'static str> {
-    let rows: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .take(PIPED_ROWS)
+/// What a run's rows are, decided once for the run: by its command's model if delta tui has one
+/// of the command (see [`crate::commands`]), else by its first rows ([`kind_of_rows`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// One path per row, as fd, find, `rg -l` and git ls-files print: each opens its file.
+    Paths,
+    /// Search results, as rg, grep and git grep print: rendered by delta, each opening its file
+    /// at its line.
+    Matches,
+    /// Any other text: each row an item with the field `text`.
+    Text,
+}
+
+/// The kind of `rows`, printed in `in_dir`, from those of the first [`DECIDING_ROWS`] that are
+/// not blank: paths if each is a path that exists, `./` before it or not; search results if each,
+/// without colors, is a file's path or starts with one (see [`location`]), as grep's context
+/// and separator rows and matches do; else text. With no rows, text.
+pub(crate) fn kind_of_rows(rows: &[impl AsRef<str>], in_dir: &Path) -> Kind {
+    let rows: Vec<&str> = rows
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|row| !row.trim().is_empty())
+        .take(DECIDING_ROWS)
         .collect();
-    if rows.is_empty() {
-        return None;
-    }
-    let in_dir = root.join(dir);
-    let is_file = |row: &&str| {
+    let exists = |row: &&str| {
         let path = row.strip_prefix("./").unwrap_or(row);
-        !path.is_empty() && in_dir.join(path).is_file()
+        !path.is_empty() && in_dir.join(path).exists()
     };
-    if rows.iter().all(is_file) {
-        Some("files")
+    if rows.is_empty() {
+        Kind::Text
+    } else if rows.iter().all(exists) {
+        Kind::Paths
     } else if rows
         .iter()
-        .all(|row| location(&crate::diff_renderer::strip_ansi(row), &in_dir).is_some())
+        .all(|row| location(&crate::diff_renderer::strip_ansi(row), in_dir).is_some())
     {
-        Some("search")
+        Kind::Matches
     } else {
-        None
+        Kind::Text
+    }
+}
+
+/// The finder app that opens `text` piped in from `dir` within `root`: `files` for paths,
+/// `search` for search results, none for anything else, which is paged.
+pub(crate) fn app_for_piped(text: &str, root: &Path, dir: &str) -> Option<&'static str> {
+    let rows: Vec<&str> = text.lines().collect();
+    if rows.iter().all(|row| row.trim().is_empty()) {
+        return None;
+    }
+    match kind_of_rows(&rows, &root.join(dir)) {
+        Kind::Paths => Some("files"),
+        Kind::Matches => Some("search"),
+        Kind::Text => None,
     }
 }
 
@@ -266,6 +298,8 @@ struct Run {
     /// Set once the run is done: what is wrong, if the command failed or printed a line that is
     /// not an item.
     outcome: Arc<OnceLock<Option<String>>>,
+    /// What its rows are, once that is decided.
+    kind: Arc<OnceLock<Kind>>,
 }
 
 impl Run {
@@ -274,6 +308,7 @@ impl Run {
         Self {
             killer: Killer::default(),
             outcome: Arc::new(OnceLock::from(outcome)),
+            kind: Arc::new(OnceLock::new()),
         }
     }
 
@@ -335,12 +370,18 @@ const DRAWN_BY_DELTA: [&str; 2] = ["rg", "git"];
 /// How a list's lines are read (an app's `items`).
 #[derive(Clone)]
 pub(crate) enum Reading {
-    /// Each line is an item, with the field `text`.
-    Lines,
+    /// Each line is a row, read by its run's [`Kind`]; search results drawn by delta as `Grep`
+    /// says.
+    Rows(Grep),
     /// Each line is a JSON object with `display` and any other fields.
     Json,
-    /// Each line is a grep row, drawn by delta as `Grep` says.
-    Grep(Grep),
+}
+
+/// How one run's lines are read.
+#[derive(Clone, Copy)]
+enum How {
+    Kind(Kind),
+    Json,
 }
 
 /// Where a list's command runs, and how its lines are read.
@@ -428,25 +469,47 @@ impl List {
     /// The rows of `text`, read as `runs` says, with no command to run again.
     pub(crate) fn of_text(text: &str, runs: Runs) -> Self {
         let mut list = Self::of_command(None, runs);
+        let rows: Vec<&str> = text.lines().collect();
+        let in_dir = list.runs.root.join(&list.runs.dir);
         let run = match &list.runs.reading {
-            // Grep rows are drawn by delta, as a command's are, told that grep wrote them.
-            Reading::Grep(grep) => spawn(
-                &grep.reading("grep"),
-                Some(text.to_owned()),
-                "grep",
-                &list.runs,
-                &list.nucleo,
-            ),
-            reading => Run::finished(add(
-                text.lines(),
-                reading,
+            Reading::Json => Run::finished(add(
+                rows,
+                How::Json,
                 &list.runs.root,
                 &list.runs.dir,
                 &list.nucleo.injector(),
             )),
+            Reading::Rows(grep) => match kind_of_rows(&rows, &in_dir) {
+                // Search results are drawn by delta, as a command's are, told that grep wrote
+                // them.
+                Kind::Matches => spawn(
+                    &grep.reading("grep"),
+                    Some(text.to_owned()),
+                    "grep",
+                    Plan::Known(How::Kind(Kind::Matches), list.runs.dir.clone()),
+                    &list.runs,
+                    &list.nucleo,
+                ),
+                kind => {
+                    let run = Run::finished(add(
+                        rows,
+                        How::Kind(kind),
+                        &list.runs.root,
+                        &list.runs.dir,
+                        &list.nucleo.injector(),
+                    ));
+                    let _ = run.kind.set(kind);
+                    run
+                }
+            },
         };
         list.run = Some(run);
         list
+    }
+
+    /// What the rows of the list shown are, once that is decided.
+    pub(crate) fn kind(&self) -> Option<Kind> {
+        self.run.as_ref().and_then(|run| run.kind.get().copied())
     }
 
     /// Run `command` in place of the command before: the run before is killed, and this one's
@@ -696,20 +759,118 @@ impl List {
     }
 }
 
-/// Run `command` as `runs` says, adding each line it prints to `nucleo`.
-fn start(command: &str, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
-    let script = match &runs.reading {
-        Reading::Grep(grep) => grep.drawing(command),
-        Reading::Lines | Reading::Json => command.to_owned(),
-    };
-    spawn(&script, None, command, runs, nucleo)
+/// How a run's rows are to be read: as known before it runs, its paths from a directory within
+/// the project's root; or as its first rows decide, its search results drawn by delta as the
+/// `Grep` says.
+enum Plan {
+    Known(How, String),
+    Decide(Grep),
 }
 
-/// Add the item each of `lines` is, read as `reading` says, to `injector`, skipping blank lines;
+/// Run `command` as `runs` says, adding each line it prints to `nucleo`: as its model says, if
+/// delta tui has one of it (see [`plan`]), else as its first rows decide. A command its model
+/// says changes files, or prints no rows, is not run.
+fn start(command: &str, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
+    let grep = match &runs.reading {
+        Reading::Json => {
+            let plan = Plan::Known(How::Json, runs.dir.clone());
+            return spawn(command, None, command, plan, runs, nucleo);
+        }
+        Reading::Rows(grep) => grep,
+    };
+    match plan(command, &runs.root.join(&runs.dir)) {
+        Err(message) => Run::finished(Some(message)),
+        Ok(Some((Kind::Matches, _))) => {
+            let plan = Plan::Known(How::Kind(Kind::Matches), runs.dir.clone());
+            spawn(&grep.drawing(command), None, command, plan, runs, nucleo)
+        }
+        Ok(Some((kind, base))) => {
+            let plan = Plan::Known(How::Kind(kind), format!("{}{base}", runs.dir));
+            spawn(command, None, command, plan, runs, nucleo)
+        }
+        Ok(None) => spawn(
+            command,
+            None,
+            command,
+            Plan::Decide(grep.clone()),
+            runs,
+            nucleo,
+        ),
+    }
+}
+
+/// What `command`, run in `in_dir`, prints, and the directory within `in_dir` its paths are
+/// from (empty, or ending in `/`), by its model, if delta tui has one of it: none for a command
+/// it has no model of, or one in the shell's syntax beyond a program and its arguments. What is
+/// wrong with running it in a finder, which runs its command again on every edit: an option the
+/// model does not know, output that is not one path or match per row, or changing files or
+/// running other commands.
+fn plan(command: &str, in_dir: &Path) -> Result<Option<(Kind, String)>, String> {
+    let Some(argv) = simple_argv(command) else {
+        return Ok(None);
+    };
+    let Some(model) = crate::commands::model(&argv) else {
+        return Ok(None);
+    };
+    let model = model.map_err(|error| format!("{error}: run {command} without delta tui"))?;
+    if model.runs_commands {
+        return Err(
+            "Won't run a command that changes files or runs other commands, as a finder runs its \
+             command again on every edit: run it without delta tui"
+                .to_owned(),
+        );
+    }
+    let kind = match model.output {
+        crate::commands::Output::Paths => Kind::Paths,
+        crate::commands::Output::Matches => Kind::Matches,
+        crate::commands::Output::NotRows => {
+            return Err(
+                "This command doesn't print one path or match per line, so a finder can't list \
+                 it: remove the option that changes what it prints"
+                    .to_owned(),
+            );
+        }
+    };
+    // ls prints the names in the directory it lists; a file it is given, as it is.
+    let base = model
+        .base
+        .filter(|base| in_dir.join(base).is_dir())
+        .map(|base| format!("{}/", base.trim_end_matches('/')))
+        .unwrap_or_default();
+    Ok(Some((kind, base)))
+}
+
+/// The words of `command` if it is a program and its arguments, quoted as the shell quotes
+/// them, and nothing else of the shell's: no pipe, list, redirection, substitution, variable,
+/// glob or grouping outside quotes. A glob such as `*.rs` would be expanded by the shell, so its
+/// words are not what the program is given.
+pub(crate) fn simple_argv(command: &str) -> Option<Vec<String>> {
+    let mut quote = None;
+    let mut escaped = false;
+    for c in command.chars() {
+        match (quote, c) {
+            _ if escaped => escaped = false,
+            (None, '\\') | (Some('"'), '\\') => escaped = true,
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            (
+                None,
+                '|' | '&' | ';' | '<' | '>' | '$' | '`' | '(' | ')' | '*' | '?' | '[' | '{' | '~',
+            )
+            | (Some('"'), '$' | '`') => return None,
+            _ => {}
+        }
+    }
+    shell_words::split(command)
+        .ok()
+        .filter(|argv| !argv.is_empty())
+}
+
+/// Add the item each of `lines` is, read as `how` says, to `injector`, skipping blank lines;
 /// what is wrong with the first line that is not an item, if one is not.
 fn add(
     lines: impl IntoIterator<Item = impl AsRef<str>>,
-    reading: &Reading,
+    how: How,
     root: &Path,
     dir: &str,
     injector: &nucleo::Injector<Item>,
@@ -720,7 +881,7 @@ fn add(
         if line.trim().is_empty() {
             continue;
         }
-        match Item::of_line(line, reading, root, dir) {
+        match Item::of_line(line, how, root, dir) {
             Ok(None) => {}
             Ok(Some(item)) => {
                 injector.push(item, |item, columns| {
@@ -735,27 +896,76 @@ fn add(
     unreadable
 }
 
+/// `rows`, search results `command` printed in `dir` within `root`, drawn by delta as `grep`
+/// says, each added to `injector`; what is wrong, if delta can't draw them.
+fn draw(
+    grep: &Grep,
+    command: &str,
+    rows: impl Iterator<Item = String> + Send + 'static,
+    root: &Path,
+    dir: &str,
+    injector: &nucleo::Injector<Item>,
+) -> Option<String> {
+    let mut delta = Command::new("sh");
+    delta
+        .arg("-c")
+        .arg(grep.reading(command))
+        .envs(grep.env.iter().map(|(name, value)| (name, value)))
+        .current_dir(root.join(dir))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = match delta.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            return Some(format!(
+                "Couldn't run delta to draw {command}'s rows: {err}"
+            ));
+        }
+    };
+    let mut stdin = child.stdin.take().expect("stdin was piped");
+    let writing = std::thread::spawn(move || {
+        use std::io::Write;
+        for row in rows {
+            if writeln!(stdin, "{row}").is_err() {
+                break;
+            }
+        }
+    });
+    let drawn = BufReader::new(child.stdout.take().expect("stdout was piped"))
+        .lines()
+        .map_while(Result::ok);
+    let unreadable = add(drawn, How::Kind(Kind::Matches), root, dir, injector);
+    let _ = writing.join();
+    let _ = child.wait();
+    unreadable
+}
+
 /// Run `script` under `sh -c`, given `input`, as `runs` says, adding each line it prints to
-/// `nucleo`; `command` is what it runs, as messages say.
+/// `nucleo`, read as `plan` says; `command` is what it runs, as messages say.
 fn spawn(
     script: &str,
     input: Option<String>,
     command: &str,
+    plan: Plan,
     runs: &Runs,
     nucleo: &Nucleo<Item>,
 ) -> Run {
-    let (root, dir, reading) = (runs.root.clone(), runs.dir.clone(), runs.reading.clone());
+    let (root, dir) = (runs.root.clone(), runs.dir.clone());
     let mut sh = Command::new("sh");
     sh.arg("-c").arg(script);
-    if let Reading::Grep(grep) = &reading {
+    // A script drawing search results runs delta, in the environment it draws in.
+    if let (Reading::Rows(grep), Plan::Known(How::Kind(Kind::Matches), _)) = (&runs.reading, &plan)
+    {
         sh.envs(grep.env.iter().map(|(name, value)| (name, value)));
     }
     let killer = Killer::default();
-    let outcome = Arc::new(OnceLock::new());
     let run = Run {
         killer: killer.clone(),
-        outcome: Arc::clone(&outcome),
+        outcome: Arc::new(OnceLock::new()),
+        kind: Arc::new(OnceLock::new()),
     };
+    let (outcome, kind) = (Arc::clone(&run.outcome), Arc::clone(&run.kind));
     let injector = nucleo.injector();
     let child = sh
         .current_dir(root.join(&dir))
@@ -793,16 +1003,45 @@ fn spawn(
             let _ = stderr.read_to_string(&mut text);
             text
         });
-        let lines = BufReader::new(stdout).lines().map_while(Result::ok);
-        let unreadable = add(lines, &reading, &root, &dir, &injector);
+        let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
+        // Whether the command printed a row, if that is all that is known of what it printed.
+        let mut printed = true;
+        let unreadable = match plan {
+            Plan::Known(how, paths_from) => {
+                if let How::Kind(known) = how {
+                    let _ = kind.set(known);
+                }
+                add(lines, how, &root, &paths_from, &injector)
+            }
+            // Decided by the first row that is not blank, so that a command that prints a row
+            // and goes on running shows it: a command's rows are all of one kind.
+            Plan::Decide(grep) => {
+                let mut first = vec![];
+                for line in lines.by_ref() {
+                    let blank = line.trim().is_empty();
+                    first.push(line);
+                    if !blank {
+                        break;
+                    }
+                }
+                printed = first.iter().any(|row| !row.trim().is_empty());
+                let decided = kind_of_rows(&first, &root.join(&dir));
+                let _ = kind.set(decided);
+                let rows = first.into_iter().chain(lines);
+                match decided {
+                    Kind::Matches => draw(&grep, &command, rows, &root, &dir, &injector),
+                    other => add(rows, How::Kind(other), &root, &dir, &injector),
+                }
+            }
+        };
         let errors = errors.join().unwrap_or_default();
         let failed = killer
             .release()
             .and_then(|mut child| child.wait().ok())
             .filter(|status| {
                 !status.success()
-                    // A grep command exits 1, saying nothing, when nothing matches.
-                    && !(matches!(reading, Reading::Grep(_))
+                    // A search exits 1, saying nothing, when nothing matches.
+                    && !((kind.get() == Some(&Kind::Matches) || !printed)
                         && status.code() == Some(1)
                         && errors.trim().is_empty())
             })

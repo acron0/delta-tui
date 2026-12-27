@@ -73,13 +73,19 @@ impl Tree {
         let mut top = Dir::default();
         for path in paths {
             let mut dir = &mut top;
-            let mut parts = path.split('/').peekable();
-            while let Some(part) = parts.next() {
-                if parts.peek().is_some() {
-                    dir = dir.dirs.entry(part.to_owned()).or_default();
-                } else {
-                    dir.files.insert(part.to_owned());
-                }
+            // A path ending in `/`, as fd lists a directory, is the directory alone.
+            let (dirs, file) = match path.strip_suffix('/') {
+                Some(dir) => (dir, None),
+                None => match path.rsplit_once('/') {
+                    Some((dirs, file)) => (dirs, Some(file)),
+                    None => ("", Some(path)),
+                },
+            };
+            for part in dirs.split('/').filter(|part| !part.is_empty()) {
+                dir = dir.dirs.entry(part.to_owned()).or_default();
+            }
+            if let Some(file) = file {
+                dir.files.insert(file.to_owned());
             }
         }
         self.rows.clear();
@@ -209,5 +215,20 @@ impl Tree {
         {
             self.unfolded.insert(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory listed among the paths, as fd lists one, ending in `/`, is that directory,
+    /// shown once, not also a file.
+    #[test]
+    fn a_directory_listed_among_the_paths_is_shown_once() {
+        let paths = ["bench/", "bench/bench-history"];
+        let tree = Tree::at("bench/bench-history", paths.into_iter());
+        let rows: Vec<&str> = tree.rows().iter().map(|row| row.path.as_str()).collect();
+        assert_eq!(rows, ["bench/", "bench/bench-history"]);
     }
 }

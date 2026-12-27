@@ -28,7 +28,7 @@ pub(crate) mod tree;
 
 use command_row::CommandRow;
 pub(crate) use keys::{handle_key, handle_mouse, paste};
-use list::List;
+use list::{Kind, List};
 use open::Chooser;
 pub(crate) use open::{Chosen, Given, choose, finder_screen, open_app};
 pub(crate) use preview::View;
@@ -82,9 +82,19 @@ pub(crate) enum Mode {
     Command,
     /// What filters the items the command last listed.
     Filter,
-    /// The minimal row: the query alone, edited in its command, if the command has one, with no
-    /// filter; else the filter alone, with no command.
+    /// The minimal row: only what is searched for (see [`Finder::minimal_edits`]).
     Minimal,
+}
+
+/// What the minimal row edits.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum MinimalEdits {
+    /// The query alone, the rest of the command shown around it.
+    Query,
+    /// The whole command, with no filter.
+    Command,
+    /// The filter alone, with no command.
+    Filter,
 }
 
 impl Mode {
@@ -163,22 +173,42 @@ impl Finder {
         &self.source
     }
 
-    /// The text alt+up steps through the history of in the input mode the finder is in: in the
-    /// command, the query if the command has one, else the command.
-    fn remembered(&self) -> Remembered {
-        match self.mode {
-            Mode::Command | Mode::Minimal if self.row.has_query() => Remembered::Query,
-            Mode::Command => Remembered::Command,
-            Mode::Filter | Mode::Minimal => Remembered::Filter,
+    /// What the minimal row edits: what is searched for. With search results, or before the
+    /// command has printed anything, the query if the command has one; with search results and
+    /// no query, the whole command; with paths, other text, or no command, the filter.
+    pub(crate) fn minimal_edits(&self) -> MinimalEdits {
+        let kind = self.list.kind();
+        match self.source {
+            Source::Command if matches!(kind, Some(Kind::Paths | Kind::Text)) => {
+                MinimalEdits::Filter
+            }
+            Source::Command if self.row.has_query() => MinimalEdits::Query,
+            Source::Command if kind == Some(Kind::Matches) => MinimalEdits::Command,
+            _ => MinimalEdits::Filter,
         }
     }
 
-    /// Whether what is typed edits the filter: in the filter, and in the minimal row of a
-    /// command with no query.
+    /// The text alt+up steps through the history of in the input mode the finder is in: in the
+    /// command, the query if the command has one, else the command.
+    fn remembered(&self) -> Remembered {
+        let in_command = match self.mode {
+            Mode::Command => true,
+            Mode::Filter => false,
+            Mode::Minimal => self.minimal_edits() != MinimalEdits::Filter,
+        };
+        match in_command {
+            true if self.row.has_query() => Remembered::Query,
+            true => Remembered::Command,
+            false => Remembered::Filter,
+        }
+    }
+
+    /// Whether what is typed edits the filter: in the filter, and in a minimal row that edits
+    /// it.
     fn edits_filter(&self) -> bool {
         match self.mode {
             Mode::Filter => true,
-            Mode::Minimal => !self.row.has_query(),
+            Mode::Minimal => self.minimal_edits() == MinimalEdits::Filter,
             Mode::Command => false,
         }
     }
@@ -248,7 +278,8 @@ impl Finder {
             }
             return;
         }
-        if !self.app.tree {
+        // The tree is of the files the rows lead to.
+        if !matches!(self.list.kind(), Some(Kind::Paths | Kind::Matches)) {
             return;
         }
         let Some(path) = self.list.selected_item().map(|item| item.path().to_owned()) else {
@@ -313,7 +344,7 @@ impl Finder {
             let before = self.input.value.clone();
             apply(&mut self.input);
             self.input.value != before
-        } else if self.mode == Mode::Minimal {
+        } else if self.mode == Mode::Minimal && self.minimal_edits() == MinimalEdits::Query {
             self.row.edit_query(apply)
         } else {
             self.row.edit(apply)

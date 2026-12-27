@@ -274,19 +274,22 @@ confirm_discard = "line"
 #              have none here: delta tui chooses theirs by what is installed. files lists with
 #              fd, else with find (on Windows, git ls-files); search searches with rg, else
 #              with git grep.
-#   items    - how its lines are read: `lines` (the default), each the item with the field
-#              `text`; `json`, each an object with `display`, optionally `match` (what the
-#              filter matches) and `id` (what keeps the cursor on the item when the list is made
-#              again), and any other fields; or `grep`, each a row of a grep command's output,
-#              with the fields `text`, `file` and `line`. delta draws the rows of `rg` and
-#              `git grep`; a row of another command that is a path has that file.
+#   items    - how its lines are read: `rows` (the default), read by what the command prints:
+#              paths, each with the fields `text`, `file` and an empty `line`, shown as a tree
+#              by ctrl+l; search results, drawn by delta, each with `text`, `file` and `line`;
+#              or other text, each with `text`. delta tui knows what rg, grep, git grep, git
+#              ls-files, fd, find and ls print from their options, and decides any other
+#              command's from its first rows; it won't run one that changes files or runs
+#              other commands, as a finder runs its command again on every edit. Or `json`,
+#              each line an object with `display`, optionally `match` (what the filter
+#              matches) and `id` (what keeps the cursor on the item when the list is made
+#              again), and any other fields.
 #   start    - the input mode the app starts in: `filter` (the default), `command`, where
 #              the text cursor starts at the end of the query, or `minimal`.
 #   query    - the query the app starts with, selected, so that what is typed first replaces
 #              it; none by default.
 #   debounce - how long typing in the query or the command must stop before the source runs
 #              again, e.g. `300ms`.
-#   tree     - `true` if the items are paths, which ctrl+l then shows as a tree.
 #   preview  - `file <path> [<line>]`, `markdown <command>`, or `rows <command>`, whose output
 #              is shown as it is, colors included.
 #   <key>    - what the key, such as `enter` or `ctrl+o`, does with the selected item:
@@ -298,14 +301,15 @@ confirm_discard = "line"
 #              bind them.
 # `{name}` is filled in with the selected item's field of that name, quoted for the shell. An
 # argument written `$(<command>)` is what the command prints.
+# files and search are one pipeline, a command and a filter, started differently: files listing
+# every file, to filter; search searching with a query, starting as `.`, every line.
 [general.apps.files]
-tree = "true"
-preview = "file {text}"
-enter = "open {text}"
+preview = "file {file} {line}"
+enter = "open {file} {line}"
+"ctrl+r" = "op replace"
 
 # `,` opens search.
 [general.apps.search]
-items = "grep"
 start = "command"
 query = "."
 preview = "file {file} {line}"

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::{Res, app::App, screen::Screen, term::Term};
 
+use super::command_row::QUERY;
 use super::{Finder, Mode, Source, app, list};
 
 /// What a finder opened to choose something does with what is chosen: the item's value, or
@@ -55,9 +56,8 @@ pub(crate) fn finder_screen(
     let mut definition = app::App::parse(name, parts)?;
     let root = app.state.workspace_root().map_err(|e| e.to_string())?;
     let reading = match definition.items {
-        app::Items::Lines => list::Reading::Lines,
         app::Items::Json => list::Reading::Json,
-        app::Items::Grep => {
+        app::Items::Rows => {
             let command = &app.state.config.general.diff_renderer.grep_command;
             let params = app.render_params((size.0, super::rows(size.1, 0).0));
             let Some(drawing) =
@@ -67,7 +67,7 @@ pub(crate) fn finder_screen(
                     "{name} needs a delta that draws grep rows for delta tui: update delta"
                 ));
             };
-            list::Reading::Grep(list::Grep {
+            list::Reading::Rows(list::Grep {
                 command: shell_words::join(command),
                 env: drawing
                     .get_envs()
@@ -76,12 +76,10 @@ pub(crate) fn finder_screen(
             })
         }
     };
-    // What is given starts in the filter, and may be paths or matches, whatever the app: either
-    // is shown as a tree of the files its rows lead to.
+    // What is given starts in the filter.
     if given.is_some() {
         definition.start = Mode::Filter;
         definition.query = String::new();
-        definition.tree = true;
     }
     let (dir, source, rows) = match given {
         // A provider's list is made here, and has no command.
@@ -94,7 +92,14 @@ pub(crate) fn finder_screen(
             None => (String::new(), Source::Command, None),
         },
         Some(Given::Command { command, dir }) => {
-            definition.source = command;
+            // A search's pattern is its query, as `{query}` is search's.
+            match with_query(&command) {
+                Some((source, query)) => {
+                    definition.source = source;
+                    definition.query = query;
+                }
+                None => definition.source = command,
+            }
             (dir, Source::Command, None)
         }
         Some(Given::Rows { text, dir }) => (dir, Source::Stdin, Some(text)),
@@ -102,6 +107,25 @@ pub(crate) fn finder_screen(
     let runs = list::Runs { root, dir, reading };
     let finder = Finder::new(definition, runs, source, rows.as_deref());
     screen_of(app, size, finder).map_err(|e| e.to_string())
+}
+
+/// `command` with `{query}` in place of its search pattern, and the pattern, if delta tui
+/// knows where its pattern is (see [`crate::commands`]).
+fn with_query(command: &str) -> Option<(String, String)> {
+    let argv = list::simple_argv(command)?;
+    let model = crate::commands::model(&argv)?.ok()?;
+    let at = model.pattern?;
+    let pattern = argv[at].strip_prefix(&model.pattern_prefix)?.to_owned();
+    let words: Vec<String> = argv
+        .iter()
+        .enumerate()
+        .map(|(n, word)| match n == at {
+            true if model.pattern_prefix.is_empty() => QUERY.to_owned(),
+            true => format!("{}{QUERY}", shell_words::quote(&model.pattern_prefix)),
+            false => shell_words::quote(word).into_owned(),
+        })
+        .collect();
+    Some((words.join(" "), pattern))
 }
 
 /// A screen in a terminal of `size` that is `finder`, its selected row and its filter as the
@@ -220,7 +244,6 @@ pub(crate) fn choose(
         start: Mode::Filter,
         query: String::new(),
         debounce: Duration::ZERO,
-        tree: false,
         preview: None,
         keys: vec![],
     };

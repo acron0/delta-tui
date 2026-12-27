@@ -513,15 +513,17 @@ fn init_with_command_line(ctx: &mut TestContext, args: &[&str]) -> App {
     ctx.init_app_with_args(dir, args)
 }
 
-/// alt+up and alt+down step through one history from start to end: a command with no query
-/// whose history recalls one with a query goes on through commands, and the query is not given
+/// alt+up and alt+down step through one history from start to end: a command with no query, as
+/// one delta tui has no model of, whose history recalls one with a query goes on through commands, and the query is not given
 /// a command; alt+down past the newest gives back the command that was there.
 #[test]
 fn stepping_through_the_commands_history_stays_in_it() {
     let mut ctx = setup_clone!();
     needles(&ctx);
-    let mut app =
-        init_with_command_line(&mut ctx, &["git", "grep", "-n", "--untracked", "zzneedle"]);
+    let mut app = init_with_command_line(
+        &mut ctx,
+        &["--", "sh", "-c", "git grep -n --untracked zzneedle"],
+    );
     let command =
         |kind: &'static str| crate::prompt::HistoryKind::Finder("search".to_owned(), kind);
     for (kind, value) in [
@@ -548,7 +550,7 @@ fn stepping_through_the_commands_history_stays_in_it() {
     ctx.update(&mut app, keys("<alt+down><alt+down>"));
     assert_eq!(
         state(&ctx),
-        ("git grep -n --untracked zzneedle".into(), "".into())
+        ("sh -c 'git grep -n --untracked zzneedle'".into(), "".into())
     );
 }
 
@@ -563,7 +565,13 @@ fn search_opens_with_a_git_grep_command_given_on_the_command_line() {
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
     assert_eq!(finder.state().mode, "filter", "{finder:#?}");
-    assert_eq!(finder.state().command, "git grep -n --untracked zzneedle");
+    assert_eq!(
+        (
+            finder.state().command.as_str(),
+            finder.state().query.as_str()
+        ),
+        ("git grep -n --untracked {query}", "zzneedle")
+    );
     ctx.update(&mut app, keys("zz-b"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(rows(finder.items()), ["zz-b.txt:1:zzneedle again"]);
@@ -640,7 +648,13 @@ fn git_grep_paged_by_delta_tui_opens_search_with_its_command() {
     let mut app = ctx.init_app_as_pager_of(&["git", "grep", "-n", "--untracked", "zzneedle"]);
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
-    assert_eq!(finder.state().command, "git grep -n --untracked zzneedle");
+    assert_eq!(
+        (
+            finder.state().command.as_str(),
+            finder.state().query.as_str()
+        ),
+        ("git grep -n --untracked {query}", "zzneedle")
+    );
 }
 
 /// `git grep` run in a directory searches only that directory, as search does when it runs it
@@ -659,8 +673,14 @@ fn git_grep_paged_by_delta_tui_in_a_directory_searches_that_directory() {
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(rows(finder.items()), ["sub/zz-c.txt:1:zzneedle in sub"]);
     assert_eq!(
-        finder.state().command,
-        "git -C sub grep --full-name -n --untracked zzneedle"
+        (
+            finder.state().command.as_str(),
+            finder.state().query.as_str()
+        ),
+        (
+            "git -C sub grep --full-name -n --untracked {query}",
+            "zzneedle"
+        )
     );
 }
 

@@ -279,7 +279,7 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
         Some(fields) => fields,
         // A path typed in the filter of paths that matches nothing is a new file to make, by a
         // key that edits.
-        None if finder.app.tree
+        None if finder.list.kind() == Some(super::Kind::Paths)
             && finder.tree.is_none()
             && finder.edits_filter()
             && action.target == Target::Edit

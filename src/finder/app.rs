@@ -16,9 +16,7 @@ pub(crate) type KeyCombo = Vec<(KeyModifiers, KeyCode)>;
 const OPS: [&str; 1] = ["replace"];
 
 /// The parts of an app that are not keys.
-const PARTS: [&str; 7] = [
-    "source", "items", "start", "query", "debounce", "tree", "preview",
-];
+const PARTS: [&str; 6] = ["source", "items", "start", "query", "debounce", "preview"];
 
 #[derive(Clone, Debug)]
 pub(crate) struct App {
@@ -29,7 +27,6 @@ pub(crate) struct App {
     /// The query the finder starts with, selected, so that what is typed first replaces it.
     pub(crate) query: String,
     pub(crate) debounce: Duration,
-    pub(crate) tree: bool,
     pub(crate) preview: Option<Preview>,
     /// What each key does with the selected item.
     pub(crate) keys: Vec<(KeyCombo, Action)>,
@@ -38,14 +35,11 @@ pub(crate) struct App {
 /// How the source's output lines are read.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Items {
-    /// Each line is an item, with the field `text`.
-    Lines,
+    /// Each line is a row, read by what the command prints: a path, a search result, or text
+    /// (see [`super::list::Kind`]).
+    Rows,
     /// Each line is a JSON object with `display`, and maybe `match`, `id` and other fields.
     Json,
-    /// Each line is a row of a grep command's output, drawn by delta when the command is one it
-    /// knows (`rg`, `git grep`), with the fields `text`, and `file` and `line` from the row's
-    /// record. A row without a record that is a file's path has that file.
-    Grep,
 }
 
 #[derive(Clone, Debug)]
@@ -125,11 +119,7 @@ impl App {
             name,
             parts,
             "items",
-            &[
-                ("lines", Items::Lines),
-                ("json", Items::Json),
-                ("grep", Items::Grep),
-            ],
+            &[("rows", Items::Rows), ("json", Items::Json)],
         )?;
         let start = one_of(
             name,
@@ -153,7 +143,6 @@ impl App {
                 format!("app {name}: debounce is '{value}', which is not a time such as 300ms")
             })?,
         };
-        let tree = one_of(name, parts, "tree", &[("false", false), ("true", true)])?;
         let preview = part("preview")
             .map(|value| parse_preview(value).ok_or_else(|| {
                 format!(
@@ -196,7 +185,6 @@ impl App {
             start,
             query,
             debounce,
-            tree,
             preview,
             keys,
         })

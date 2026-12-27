@@ -559,7 +559,7 @@ fn each_app(test: &str, source: impl Fn(&Held) -> String) -> Vec<EachApp> {
             parts.insert("source".to_owned(), source);
             // What is tested is the finder, whatever its app lists and does with an item: the
             // app's items and targets have tests of their own.
-            parts.insert("items".to_owned(), "lines".to_owned());
+            parts.insert("items".to_owned(), "rows".to_owned());
             parts.remove("query");
             parts.insert("enter".to_owned(), "open {text}".to_owned());
             let app = ctx.init_app();

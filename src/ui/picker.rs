@@ -223,27 +223,31 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
     let stdin = matches!(finder.source(), Source::Stdin);
     let pipeline = config.general.finder_pipeline
         && matches!(finder.source(), Source::Command | Source::Stdin);
+    use crate::finder::MinimalEdits;
+    // The command row, the quotes of its query's slots `dim`.
+    let command = |row: &mut InputRow| {
+        let (_, slots) = finder.row.slots();
+        let quote = |at: usize| {
+            slots
+                .iter()
+                .any(|slot| at + 1 == slot.start || at == slot.end)
+        };
+        let selected = finder.selected_style(config);
+        let in_query =
+            |at: usize| finder.row.query_selected && slots.iter().any(|slot| slot.contains(&at));
+        row.typed(&finder.row.input(), Style::new());
+        let text = row.text.clone();
+        for (at, (_, style)) in row.chars[text].iter_mut().enumerate() {
+            if quote(at) {
+                *style = dim;
+            } else if in_query(at) {
+                *style = selected;
+            }
+        }
+    };
     match finder.mode {
         Mode::Command => {
-            let (_, slots) = finder.row.slots();
-            let quote = |at: usize| {
-                slots
-                    .iter()
-                    .any(|slot| at + 1 == slot.start || at == slot.end)
-            };
-            let selected = finder.selected_style(config);
-            let in_query = |at: usize| {
-                finder.row.query_selected && slots.iter().any(|slot| slot.contains(&at))
-            };
-            row.typed(&finder.row.input(), Style::new());
-            let text = row.text.clone();
-            for (at, (_, style)) in row.chars[text].iter_mut().enumerate() {
-                if quote(at) {
-                    *style = dim;
-                } else if in_query(at) {
-                    *style = selected;
-                }
-            }
+            command(&mut row);
             if pipeline {
                 row.trail(&format!(" | Δ '{}'", finder.input.value), dim);
             }
@@ -262,7 +266,8 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
             }
         }
         // The command with its query, the rest `dim`, as only the query is edited.
-        Mode::Minimal if finder.row.has_query() => {
+        Mode::Minimal if finder.minimal_edits() == MinimalEdits::Command => command(&mut row),
+        Mode::Minimal if finder.minimal_edits() == MinimalEdits::Query => {
             let (text, slots) = finder.row.slots();
             let slot = slots[0].clone();
             let chars: Vec<char> = text.chars().collect();

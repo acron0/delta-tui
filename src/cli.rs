@@ -188,9 +188,11 @@ impl Args {
     }
 
     /// The search command given, as `delta tui rg …`, `delta tui -- <command>` and the like, to run
-    /// as it is, as if delta tui were not there, when stdin or stdout is not a terminal, so that
-    /// it reads, writes and exits as it would. So an alias such as `rg='delta tui rg'` changes
-    /// only what rg does in a terminal.
+    /// as it is, as if delta tui were not there: when stdin or stdout is not a terminal, so that
+    /// it reads, writes and exits as it would; and when delta tui knows it prints something other
+    /// than paths or search results, such as its help or counts, or runs other commands or
+    /// changes files (see [`crate::commands`]), which a finder won't run. So an alias such as
+    /// `rg='delta tui rg'` changes only what rg does in a terminal when it lists rows.
     pub fn runs_itself(
         &self,
         stdin_is_terminal: bool,
@@ -202,7 +204,13 @@ impl Args {
             Some(command) if command.search_command()?.is_ok() => command.argv()?,
             _ => return None,
         };
-        (!stdin_is_terminal || !stdout_is_terminal).then_some(argv)
+        let lists_rows = || match crate::commands::model(&argv) {
+            Some(Ok(model)) => {
+                model.output != crate::commands::Output::NotRows && !model.runs_commands
+            }
+            _ => true,
+        };
+        (!stdin_is_terminal || !stdout_is_terminal || !lists_rows()).then_some(argv)
     }
 
     /// Whether delta tui opens a finder: over a search command, or a finder app.
@@ -646,6 +654,21 @@ mod tests {
             runs_itself(&["rg", "-n", "--", "-c"], false, false),
             argv(&["rg", "-n", "--", "-c"])
         );
+    }
+
+    /// In a terminal, a search command that prints something other than rows, such as its
+    /// help, or that runs other commands, runs as it is: an alias such as `fd='delta tui fd'`
+    /// still gives fd's help, and `fd -x` runs.
+    #[test]
+    fn a_search_command_that_prints_no_rows_or_runs_commands_runs_itself() {
+        for args in [
+            &["rg", "--help"][..],
+            &["rg", "-c", "x"],
+            &["fd", "-x", "rm"],
+        ] {
+            assert_eq!(runs_itself(args, true, true), argv(args), "{args:?}");
+        }
+        assert_eq!(runs_itself(&["rg", "-i", "x"], true, true), None);
     }
 
     /// `--log` writes to `delta-tui.log`, and `--help` says so.
