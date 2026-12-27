@@ -182,6 +182,12 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         )?;
         return Ok(0);
     }
+    if let Some(cli::Commands::Filter { exact, terms }) = &args.command {
+        let dir = std::env::current_dir().map_err(Error::Term)?;
+        let kept =
+            finder::filter::run(*exact, terms, io::stdin().lock(), io::stdout().lock(), &dir)?;
+        return Ok(if kept { 0 } else { 1 });
+    }
     needs_terminal(io::stdout().is_terminal())?;
     // Before anything slower, and before reading the input: the git process on
     // the other end of a pipe exits as soon as its output fits in the pipe, and

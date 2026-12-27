@@ -33,7 +33,7 @@ While working, run only the tests near the change, with `cargo fmt` and `cargo c
 - **Environment.** git's dates, names and global config are fixed; `GITU_SHOW_EDITOR=true`. Streaming is off (`RenderParams::streaming`) except in the streaming tests.
 - **The terminal.** `TestBuffer` ([`src/term.rs`](src/term.rs)) records each frame, and shows what the TUI is busy with in place of the spinner until the TUI next draws.
 - **Held commands.** `Held` ([`src/tests/helpers/held.rs`](src/tests/helpers/held.rs)) wraps a command so that each run records its start and finish, prints what `print_first` gave it, and waits until the test releases it (all runs, or one). A run never released gives up after 10s, so a UI that wrongly waits for it fails rather than hangs. A run killed soon after it starts may be killed before it records its start, so a test counting runs leaves time between the keys it means to start runs.
-- **Finder apps.** [`src/tests/finder.rs`](src/tests/finder.rs) tests the files app, and `finder_search.rs`, `finder_prs.rs`, `finder_issues.rs`, `finder_config.rs` and `finder_palette.rs` the others (prs and issues with a stand-in `gh`, from `fake_gh`, put in place of `gh ` in the apps' parts), and `finder_piped.rs` what a finder is given: rows piped in and commands given on the command line; the stand-in for delta that draws grep rows is `grep_renderer` in `helpers/ui.rs`; [`src/tests/finder_apps.rs`](src/tests/finder_apps.rs) tests each part of an app, and runs the tests of not waiting, of stale runs and of returning over every app in the default config (`every_app`), so a new built-in app is covered by them.
+- **Finder apps.** [`src/tests/finder.rs`](src/tests/finder.rs) tests the files app, and `finder_search.rs`, `finder_prs.rs`, `finder_issues.rs`, `finder_config.rs` and `finder_palette.rs` the others (prs and issues with a stand-in `gh`, from `fake_gh`, put in place of `gh ` in the apps' parts), `finder_filter.rs` checks `delta tui filter` prints what a finder lists, and `finder_piped.rs` what a finder is given: rows piped in and commands given on the command line; the stand-in for delta that draws grep rows is `grep_renderer` in `helpers/ui.rs`; [`src/tests/finder_apps.rs`](src/tests/finder_apps.rs) tests each part of an app, and runs the tests of not waiting, of stale runs and of returning over every app in the default config (`every_app`), so a new built-in app is covered by them.
 - **Finder frames.** [`src/tests/helpers/finder.rs`](src/tests/helpers/finder.rs) splits a frame into the finder's preview, input row and list (`ctx.finder()`, `FinderFrame::parse`), with what the finder held after the last update (`FinderState`: count, mode, texts, whether the tree is shown, the cursor's row), since the screen does not say it: every row of the list starts with a bar, so a frame's text does not show which is the cursor's; `ctx.wait_for`/`wait_for_finder` update until a condition holds, and `ctx.frames()` has every frame drawn. In `keys()`, `-<down>` is typed as the text `<down>`.
 - **GitHub.** Tests never reach the real `gh`: apps get `NoGitHub` ([`src/tests/helpers/github.rs`](src/tests/helpers/github.rs)); review tests use `FakeGitHub` ([`src/tests/pr.rs`](src/tests/pr.rs)), which can hold its answers and panics if asked on the main thread. Tests against real GitHub ([`src/tests/real_github.rs`](src/tests/real_github.rs), `cargo test-github`) push branches and create PRs in the private repository `dandavison/delta-test`: run them only when asked.
 - **Snapshots** are insta's. A style change changes only a snapshot's `styles_hash`.
@@ -301,13 +301,12 @@ Speed on large inputs is measured with criterion benches in `benches/` (a key ty
 
 ## Open work
 
-Moving to the command line, each step a failing test first:
-1. `delta tui filter [--exact] <terms>`.
-2. The line parser and the safety check, running the checked argv directly.
-3. The input row as one plain line, with shell mode, live mode and the enter rule.
-4. Tab stops.
-5. Apps' sources live with one word in place of `{query}`.
-6. Deleting what this replaces.
+Moving to the command line, each step a failing test first (`delta tui filter` is built, [`src/finder/filter.rs`](src/finder/filter.rs), sharing the finder's matching through `list::kept`):
+1. The line parser and the safety check, running the checked argv directly.
+2. The input row as one plain line, with shell mode, live mode and the enter rule; Δ's `--exact` in the line replacing `List::exact`, `finder-exact` only choosing what the built-in apps' lines start with.
+3. Tab stops.
+4. Apps' sources live with one word in place of `{query}`.
+5. Deleting what this replaces.
 
 Until then the code has three input modes (command, filter and a minimal row, `finder::Mode`) switched by tab, each with its own text; the command row edits only within the segment the cursor is in (`CommandRow`), with the query between quotes it draws; every source runs under `sh -c`, re-run on each edit with no safety check beyond refusing a command whose model says it runs commands, writes files or prints no rows, unknown options taken as flags; `finder-pipeline` and an app's `start` choose how the row is drawn and which mode it starts in.
 

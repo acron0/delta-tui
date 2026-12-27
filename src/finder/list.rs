@@ -306,6 +306,56 @@ fn exact(filter: &str) -> String {
         .join(" ")
 }
 
+/// Make `nucleo` match `filter`, matching each term exactly if `exact`; `append` if `filter`
+/// is the filter it matched with more typed at its end.
+fn reparse<T: Send + Sync + 'static>(
+    nucleo: &mut Nucleo<T>,
+    filter: &str,
+    is_exact: bool,
+    append: bool,
+) {
+    let filter = if is_exact {
+        exact(filter)
+    } else {
+        filter.to_owned()
+    };
+    // Typing on narrows the matches in either mode: a term made longer, or given `$`, is
+    // matched by no more rows.
+    nucleo.pattern.reparse(
+        0,
+        &filter,
+        CaseMatching::Smart,
+        Normalization::Smart,
+        append,
+    );
+}
+
+/// The lines of `text`, read as a finder in `dir` reads rows given to it, that `filter` keeps, in
+/// the order a finder lists them: what `delta tui filter` prints.
+pub(crate) fn kept(text: &str, filter: &str, is_exact: bool, dir: &Path) -> Vec<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let how = How::Kind(kind_of_rows(&lines, dir));
+    let mut nucleo = nucleo::<String>();
+    let injector = nucleo.injector();
+    for line in lines {
+        if let Ok(Some(item)) = Item::of_line(line, how, dir, "") {
+            injector.push(line.to_owned(), |_, columns| {
+                columns[0] = item.matched.as_str().into();
+            });
+        }
+    }
+    reparse(&mut nucleo, filter, is_exact, false);
+    while nucleo.tick(TICK_MS).running {}
+    let snapshot = nucleo.snapshot();
+    snapshot
+        .matched_items(..)
+        .map(|item| item.data.clone())
+        .collect()
+}
+
 /// One run of the source command.
 struct Run {
     killer: Killer,
@@ -445,7 +495,7 @@ struct Next {
     returning: bool,
 }
 
-fn nucleo() -> Nucleo<Item> {
+fn nucleo<T: Send + Sync + 'static>() -> Nucleo<T> {
     Nucleo::new(
         nucleo::Config::DEFAULT.match_paths(),
         Arc::new(|| {}),
@@ -648,20 +698,7 @@ impl List {
     }
 
     fn reparse(&mut self, append: bool) {
-        let filter = if self.exact {
-            exact(&self.filter)
-        } else {
-            self.filter.clone()
-        };
-        // Typing on narrows the matches in either mode: a term made longer, or given `$`, is
-        // matched by no more rows.
-        self.nucleo.pattern.reparse(
-            0,
-            &filter,
-            CaseMatching::Smart,
-            Normalization::Smart,
-            append,
-        );
+        reparse(&mut self.nucleo, &self.filter, self.exact, append);
     }
 
     /// The file each item leads to (see [`Item::path`]), matched or not.
