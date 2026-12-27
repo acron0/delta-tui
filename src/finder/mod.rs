@@ -109,6 +109,9 @@ pub(crate) enum Mode {
     Command,
     /// What filters the items the command last listed.
     Filter,
+    /// The minimal row: the query alone, edited in its command, if the command has one, with no
+    /// filter; else the filter alone, with no command.
+    Minimal,
 }
 
 impl Mode {
@@ -117,6 +120,7 @@ impl Mode {
         match self {
             Mode::Command => "command",
             Mode::Filter => "filter",
+            Mode::Minimal => "minimal",
         }
     }
 }
@@ -305,9 +309,24 @@ impl Finder {
     /// command, the query if the command has one, else the command.
     fn remembered(&self) -> Remembered {
         match self.mode {
-            Mode::Filter => Remembered::Filter,
-            Mode::Command if self.command.contains(QUERY) => Remembered::Query,
+            Mode::Command | Mode::Minimal if self.command.contains(QUERY) => Remembered::Query,
             Mode::Command => Remembered::Command,
+            Mode::Filter | Mode::Minimal => Remembered::Filter,
+        }
+    }
+
+    /// Whether the minimal row edits the query, as it does when the command has one, rather
+    /// than the filter.
+    pub(crate) fn minimal_edits_query(&self) -> bool {
+        self.command.contains(QUERY)
+    }
+
+    /// Whether what is typed edits the filter.
+    fn edits_filter(&self) -> bool {
+        match self.mode {
+            Mode::Filter => true,
+            Mode::Minimal => !self.minimal_edits_query(),
+            Mode::Command => false,
         }
     }
 
@@ -392,23 +411,37 @@ impl Finder {
         self.list.set_filter(self.input.value.as_str());
     }
 
-    /// Switch to the other input mode, as tab and shift+tab do: rows piped in have only the
-    /// filter.
-    fn switch_mode(&mut self) {
-        let mode = match self.mode {
-            _ if self.piped => Mode::Filter,
-            Mode::Command => Mode::Filter,
-            Mode::Filter => Mode::Command,
-        };
-        self.go_to_mode(mode);
+    /// The input modes tab goes through, in order: rows piped in have no command, and a
+    /// provider's list and a chooser show only what is typed already, so have only the filter.
+    fn modes(&self) -> &'static [Mode] {
+        match () {
+            _ if self.stdin => &[Mode::Filter, Mode::Minimal],
+            _ if self.piped => &[Mode::Filter],
+            _ => &[Mode::Command, Mode::Filter, Mode::Minimal],
+        }
     }
 
-    /// Go to the input mode `mode`: in the command, with the text cursor at the end of the query.
+    /// Switch to the next input mode, as tab does, or with `back` the one before, as shift+tab
+    /// does.
+    fn switch_mode(&mut self, back: bool) {
+        let modes = self.modes();
+        let at = modes
+            .iter()
+            .position(|&mode| mode == self.mode)
+            .unwrap_or(0);
+        let to = match back {
+            false => (at + 1) % modes.len(),
+            true => (at + modes.len() - 1) % modes.len(),
+        };
+        self.go_to_mode(modes[to]);
+    }
+
+    /// Go to the input mode `mode`: where the query is edited, with the text cursor at its end.
     fn go_to_mode(&mut self, mode: Mode) {
         self.mode = mode;
         self.history = None;
         self.query_selected = false;
-        if mode == Mode::Command {
+        if !self.edits_filter() {
             self.row_cursor = query_end(&self.command, &self.query);
         }
     }
@@ -425,9 +458,9 @@ impl Finder {
     /// What is typed in the mode the finder is in: in the command, the command row.
     #[cfg(test)]
     pub(crate) fn typed(&self) -> TextInput {
-        match self.mode {
-            Mode::Command => self.row(),
-            Mode::Filter => self.input.clone(),
+        match self.edits_filter() {
+            false => self.row(),
+            true => self.input.clone(),
         }
     }
 
@@ -435,12 +468,13 @@ impl Finder {
     /// filter again.
     fn edit(&mut self, apply: impl Fn(&mut TextInput)) {
         let changed = match self.mode {
-            Mode::Command => self.edit_command(apply),
-            Mode::Filter => {
+            _ if self.edits_filter() => {
                 let before = self.input.value.clone();
                 apply(&mut self.input);
                 self.input.value != before
             }
+            Mode::Minimal => self.edit_query(apply),
+            _ => self.edit_command(apply),
         };
         if changed {
             self.typed_changed();
@@ -497,14 +531,37 @@ impl Finder {
         false
     }
 
+    /// Edit the query alone as `apply` edits a text input, the text cursor kept within it, as
+    /// the minimal row does: the rest of the command is not edited there. A key that edits
+    /// replaces a selected query. Says whether the query changed.
+    fn edit_query(&mut self, apply: impl Fn(&mut TextInput)) -> bool {
+        let start = command_row(&self.command, &self.query).1[0].start;
+        let mut input = TextInput::default();
+        input.value = self.query.clone();
+        input.move_to(self.row_cursor.saturating_sub(start));
+        input.killed = std::mem::take(&mut self.row_killed);
+        if std::mem::take(&mut self.query_selected) {
+            let mut edited = input.clone();
+            apply(&mut edited);
+            if edited.value != input.value {
+                input.value.clear();
+            }
+        }
+        apply(&mut input);
+        self.row_killed = std::mem::take(&mut input.killed);
+        self.row_cursor = start + input.position();
+        let changed = input.value != self.query;
+        self.query = input.value;
+        changed
+    }
+
     /// What was typed changed: filter the list, or run the command again once the debounce
     /// is over.
     fn typed_changed(&mut self) {
-        match self.mode {
-            Mode::Filter => self.filter(),
-            Mode::Command => {
-                self.run_due = Some(Instant::now() + self.app.debounce);
-            }
+        if self.edits_filter() {
+            self.filter();
+        } else {
+            self.run_due = Some(Instant::now() + self.app.debounce);
         }
     }
 
@@ -1278,7 +1335,7 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
     if toggle {
         finder.toggle_tree();
     } else if (switch || switch_back) && finder.tree.is_none() {
-        finder.switch_mode();
+        finder.switch_mode(switch_back);
     } else if let Some(tree) = finder.tree.as_mut() {
         // Nothing is typed in the tree: right and left unfold and fold, and keys act on files.
         let on_dir = tree.selected().is_some_and(tree::Row::is_dir);
@@ -1444,7 +1501,7 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
         // key that edits.
         None if finder.app.tree
             && finder.tree.is_none()
-            && finder.mode == Mode::Filter
+            && finder.edits_filter()
             && action.target == Target::Edit
             && !typed.is_empty() =>
         {

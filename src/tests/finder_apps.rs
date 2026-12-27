@@ -835,7 +835,7 @@ fn with_finder_pipeline_the_input_row_is_a_pipeline() {
     assert_eq!(input_row(&ctx), "echo zz 'a b' | Δ 'x y'");
 
     // Back to the command, the cursor at the end of the query.
-    ctx.update(&mut app, keys("<tab>z"));
+    ctx.update(&mut app, keys("<shift+tab>z"));
     assert_eq!(input_row(&ctx), "echo zz 'a bz' | Δ 'x y'");
 }
 
@@ -871,7 +871,7 @@ fn the_querys_slot_shows_the_query_between_quotes_in_every_mode() {
 
     // The filter, then the command, with no query.
     assert_eq!(input_row(&ctx), "echo zz '' | Δ ''");
-    ctx.update(&mut app, keys("<tab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     assert_eq!(input_row(&ctx), "echo zz '' | Δ ''");
 
     // The filter, with a query.
@@ -959,7 +959,7 @@ fn an_app_starting_in_the_query_is_refused() {
 
     assert!(
         ctx.redact_buffer()
-            .contains("app test: start is 'query', which is not filter or command"),
+            .contains("app test: start is 'query', which is not filter, command or minimal"),
         "{}",
         ctx.redact_buffer()
     );

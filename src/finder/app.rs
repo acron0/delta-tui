@@ -135,7 +135,11 @@ impl App {
             name,
             parts,
             "start",
-            &[("filter", Mode::Filter), ("command", Mode::Command)],
+            &[
+                ("filter", Mode::Filter),
+                ("command", Mode::Command),
+                ("minimal", Mode::Minimal),
+            ],
         )?;
         let query = part("query").unwrap_or_default().to_owned();
         if !query.is_empty() && !source.contains("{query}") {

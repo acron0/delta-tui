@@ -208,8 +208,9 @@ impl InputRow {
 /// the command, each query in it between `dim` quotes, `''` when empty, a selected query in the
 /// style of the list's selected row; in the filter the filter; with `finder-pipeline`,
 /// `<command> | Δ '<filter>'`, the filter between quotes as the query is, the part the input mode
-/// does not edit `dim`, the command `<stdin>` for rows piped in. In the tree, where nothing is
-/// typed, none.
+/// does not edit `dim`, the command `<stdin>` for rows piped in. In the minimal row, the command
+/// with only its query bright, or the filter alone, with nothing else. In the tree, where
+/// nothing is typed, none.
 fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<InputRow> {
     use crate::finder::Mode;
     if finder.tree.is_some() {
@@ -256,6 +257,23 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
                 row.typed(&finder.input, Style::new());
             }
         }
+        // The command with its query, the rest `dim`, as only the query is edited.
+        Mode::Minimal if finder.minimal_edits_query() => {
+            let (text, slots) = crate::finder::command_row(&finder.command, &finder.query);
+            let slot = slots[0].clone();
+            let chars: Vec<char> = text.chars().collect();
+            row.lead(&chars[..slot.start].iter().collect::<String>(), dim);
+            let mut query = crate::text_input::TextInput::default();
+            query.value = finder.query.clone();
+            query.move_to(finder.row().position().saturating_sub(slot.start));
+            let style = match finder.query_selected {
+                true => finder.selected_style(config),
+                false => Style::new(),
+            };
+            row.typed(&query, style);
+            row.trail(&chars[slot.end..].iter().collect::<String>(), dim);
+        }
+        Mode::Minimal => row.typed(&finder.input, Style::new()),
     }
     Some(row)
 }

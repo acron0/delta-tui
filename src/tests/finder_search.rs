@@ -539,7 +539,7 @@ fn a_command_given_on_the_command_line_runs_again_as_it_is_edited() {
         init_with_command_line(&mut ctx, &["git", "grep", "-n", "--untracked", "zzneedle"]);
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
 
-    ctx.update(&mut app, keys("<tab><ctrl+w>again"));
+    ctx.update(&mut app, keys("<shift+tab><ctrl+w>again"));
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(rows(finder.items()), ["zz-b.txt:1:zzneedle again"]);
@@ -638,7 +638,7 @@ fn grep_output_piped_in_opens_search_over_its_rows() {
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
     assert_eq!(finder.state().command, "");
-    ctx.update(&mut app, keys("<tab>zz-a"));
+    ctx.update(&mut app, keys("zz-a"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(
         (finder.state().mode, finder.typed().as_str()),
@@ -838,8 +838,8 @@ fn a_command_after_dashes_opens_search_over_what_it_prints() {
     );
 }
 
-/// tab moves to the next part of the input row that can be edited, as ctrl+s does: the command
-/// and the filter; shift+tab to the one before.
+/// tab moves to the next input mode: from the command to the filter, then to the minimal row,
+/// then back to the command; shift+tab to the one before.
 #[test]
 fn tab_moves_between_the_parts_of_the_input_row() {
     let mut ctx = setup_clone!();
@@ -849,13 +849,39 @@ fn tab_moves_between_the_parts_of_the_input_row() {
 
     for (key, mode) in [
         ("<tab>", "filter"),
+        ("<tab>", "minimal"),
         ("<tab>", "command"),
+        ("<shift+tab>", "minimal"),
         ("<shift+tab>", "filter"),
         ("<shift+tab>", "command"),
     ] {
         ctx.update(&mut app, keys(key));
         assert_eq!(ctx.finder().state().mode, mode, "{key}");
     }
+}
+
+/// In search's minimal row there is only the command with its query, and no filter: what is
+/// typed edits the query, and the text cursor does not leave it, as the rest of the command is
+/// not edited there.
+#[test]
+fn searchs_minimal_row_is_the_command_with_only_its_query_edited() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+
+    ctx.update(&mut app, keys("<tab><tab>"));
+    assert_eq!(
+        ctx.finder().input.trim(),
+        "git grep -n --untracked -e 'zzneedle'"
+    );
+
+    ctx.update(&mut app, keys("<ctrl+a><left><left>x"));
+    let state = ctx.finder().state().clone();
+    assert_eq!(
+        (state.command.as_str(), state.query.as_str()),
+        ("git grep -n --untracked -e {query}", "xzzneedle")
+    );
 }
 
 /// The preview of a result is the file view enter opens, with the result's line highlighted

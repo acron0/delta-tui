@@ -53,6 +53,22 @@ fn rows_piped_in_show_stdin_in_place_of_a_command() {
     }
 }
 
+/// Rows piped in have no command: tab moves between the filter and the minimal row, the filter
+/// alone.
+#[test]
+fn rows_piped_in_have_the_filter_and_the_minimal_row() {
+    let mut ctx = setup_clone!();
+    files(&ctx);
+    let mut app = ctx.init_app_with_patch("zz-a.txt\nsub/zz-b.txt\n".to_owned());
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() > 0);
+    ctx.update(&mut app, keys("zz"));
+
+    ctx.update(&mut app, keys("<tab>"));
+    assert_eq!(input_row(&ctx), "zz█");
+    ctx.update(&mut app, keys("<tab>"));
+    assert_eq!(input_row(&ctx), "<stdin> | Δ 'zz'");
+}
+
 /// A finder over rows piped in is a screen to use, not text paged: it is not taken for empty,
 /// which would end delta tui at once, nor printed when it fits, as `--quit-if-one-screen` does
 /// with text.

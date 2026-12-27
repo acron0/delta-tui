@@ -112,11 +112,11 @@ fn finder_keys(app: &App, finder: &super::Finder) -> Vec<(String, String)> {
         (&bindings.previous, "move the cursor up"),
         (
             &bindings.switch_input,
-            "switch between editing the command and the filter",
+            "edit the next of the command, the filter and the minimal row",
         ),
         (
             &bindings.switch_input_back,
-            "switch between editing the command and the filter",
+            "edit the one before of the command, the filter and the minimal row",
         ),
         (
             &bindings.toggle_list,

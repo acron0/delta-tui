@@ -280,8 +280,8 @@ confirm_discard = "line"
 #              again), and any other fields; or `grep`, each a row of a grep command's output,
 #              with the fields `text`, `file` and `line`. delta draws the rows of `rg` and
 #              `git grep`; a row of another command that is a path has that file.
-#   start    - the input mode the app starts in: `filter` (the default) or `command`, where
-#              the text cursor starts at the end of the query.
+#   start    - the input mode the app starts in: `filter` (the default), `command`, where
+#              the text cursor starts at the end of the query, or `minimal`.
 #   query    - the query the app starts with, selected, so that what is typed first replaces
 #              it; none by default.
 #   debounce - how long typing in the query or the command must stop before the source runs
@@ -547,8 +547,9 @@ picker.cancel = ["esc", "ctrl+c"]
 # In theme mode, switch between the one row showing the theme on screen and the
 # list of every theme, where typing searches them.
 picker.toggle_list = ["ctrl+l"]
-# In a finder, move to the other part of the input row that can be edited: the command, with
-# the text cursor at the end of the query, or the filter; and back.
+# In a finder, move to the next input mode, and back: the command, with the text cursor at the
+# end of the query; the filter; and the minimal row, which edits the query alone in its command,
+# with no filter, or, with no query, the filter alone.
 picker.switch_input = ["tab"]
 picker.switch_input_back = ["shift+tab"]
 # Cancel in theme mode's one row, where letters are not typed, and in the
