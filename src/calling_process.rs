@@ -758,6 +758,7 @@ fn alias(own: &[String], name: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn git(args: &[&str]) -> GitCommand {
         GitCommand::of(args.iter().map(|arg| (*arg).to_owned()).collect()).unwrap()
@@ -1068,6 +1069,65 @@ mod tests {
         ] {
             assert!(git.edited(line).is_ok(), "{line}");
         }
+    }
+
+    /// Every subcommand an edit may ask for runs as delta tui asks it.
+    #[test]
+    fn every_subcommand_an_edit_may_ask_for_runs() {
+        let dir = std::env::temp_dir().join(format!(
+            "delta-tui-edited-subcommands-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(["-c", "user.name=a", "-c", "user.email=a@a"])
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        };
+        run(&["init", "-q"]);
+        fs::write(dir.join("f"), "a\n").unwrap();
+        run(&["add", "f"]);
+        run(&["commit", "-qm", "a"]);
+        let lines = [
+            "git diff",
+            "git show",
+            "git log -p",
+            "git blame f",
+            "git grep a",
+            "git shortlog HEAD",
+            "git reflog",
+            "git ls-files",
+            "git describe --always",
+            "git status",
+        ];
+        for subcommand in READ_ONLY {
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.split(' ').nth(1) == Some(subcommand)),
+                "{subcommand}"
+            );
+        }
+        for line in lines {
+            let output = git(&["git", "diff"])
+                .edited(line)
+                .unwrap()
+                .command(None)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{line}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The paths a command asks for are what the user wrote, so they can be
