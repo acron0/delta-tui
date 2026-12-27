@@ -658,7 +658,7 @@ impl LocalBackend {
 
     /// The commit `oid` if this repository has it.
     fn commit_here(&self, oid: &str) -> Option<Oid> {
-        Oid::from_str(oid)
+        crate::git::oid(oid)
             .ok()
             .filter(|oid| self.repo.find_commit(*oid).is_ok())
     }
@@ -816,7 +816,7 @@ impl LocalBackend {
                 }
             }
         }
-        Oid::from_str(&pr.base_oid)
+        crate::git::oid(&pr.base_oid)
             .ok()
             .filter(|oid| self.repo.find_commit(*oid).is_ok())
             .ok_or_else(|| Error::Gh(missing_commit("base", &pr.base_oid, &pr.base_ref)))
@@ -1408,7 +1408,7 @@ impl LocalBackend {
         // A thread's line is numbered as in the PR's head on GitHub, or where it branched from
         // its base for the old side, which must be in the repository to anchor it.
         let commit = |oid: &str, branch: &str, which: &str| {
-            Oid::from_str(oid)
+            crate::git::oid(oid)
                 .ok()
                 .filter(|oid| self.repo.find_commit(*oid).is_ok())
                 .ok_or_else(|| {

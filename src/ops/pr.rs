@@ -48,9 +48,9 @@ pub(crate) fn pr_current() -> Option<Action> {
             .collect();
         if !commit_oids.is_empty() && commit_oids.len() == selected.len() {
             let repo = app.state.repo()?;
-            let head = git2::Oid::from_str(commit_oids[0])
+            let head = crate::git::oid(commit_oids[0])
                 .map_err(|e| Error::LocalPr(format!("Invalid commit hash: {e}")))?;
-            let oldest_oid = git2::Oid::from_str(commit_oids[commit_oids.len() - 1])
+            let oldest_oid = crate::git::oid(commit_oids[commit_oids.len() - 1])
                 .map_err(|e| Error::LocalPr(format!("Invalid commit hash: {e}")))?;
             let merge_base = repo
                 .find_commit(oldest_oid)

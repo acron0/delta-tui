@@ -738,7 +738,7 @@ fn blob(repo: &Repository, id: &str) -> Option<(Oid, String)> {
 /// unstaged change is: git names it without writing it to the repository.
 fn work_tree_file(repo: &Repository, path: &str, id: &str) -> Option<(Oid, String)> {
     let bytes = fs::read(repo.workdir()?.join(path)).ok()?;
-    let oid = Oid::hash_object(ObjectType::Blob, &bytes).ok()?;
+    let oid = Oid::hash_object_ext(ObjectType::Blob, &bytes, repo.object_format()).ok()?;
     if !oid.to_string().starts_with(id) {
         return None;
     }

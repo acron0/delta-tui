@@ -2601,7 +2601,7 @@ pub(crate) fn build_walkthrough_items(
         let is_past = chapter_i + 1 < chapter_count;
         let from_short = &chapter.from_oid[..chapter.from_oid.len().min(7)];
         let to_short = &chapter.to_oid[..chapter.to_oid.len().min(7)];
-        let superseded = match (head_oid, git2::Oid::from_str(&chapter.to_oid).ok()) {
+        let superseded = match (head_oid, crate::git::oid(&chapter.to_oid).ok()) {
             (Some(head), Some(to)) if to != head => {
                 !repo.graph_descendant_of(head, to).unwrap_or(false)
             }

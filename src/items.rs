@@ -1841,7 +1841,7 @@ fn action_prefixed(
 /// A commit as gitu would show it in the built-in log, for when no log command
 /// rendered it.
 fn commit_row(config: &Config, repo: &Repository, oid: &str) -> RenderedRow {
-    let commit = Oid::from_str(oid)
+    let commit = crate::git::oid(oid)
         .ok()
         .and_then(|oid| repo.find_commit(oid).ok());
     let Some(commit) = commit else {

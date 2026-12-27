@@ -10,7 +10,6 @@ use super::{
 };
 use crate::pr::local::Version;
 use crate::{Res, error::Error};
-use git2::Oid;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -593,7 +592,7 @@ fn version_of(message: &StoredMessage) -> Res<Option<Version>> {
         return Ok(None);
     }
     let oid = |id: &str| {
-        Oid::from_str(id).map_err(|e| {
+        crate::git::oid(id).map_err(|e| {
             Error::Threads(format!(
                 "Couldn't read message {}: {id} is not a commit id: {e}",
                 message.id

@@ -505,7 +505,7 @@ impl WorkspaceThreads {
 
         let on_screen_set: std::collections::HashSet<&str> =
             on_screen.iter().map(|(oid, _)| oid.as_str()).collect();
-        let top_oid = git2::Oid::from_str(&on_screen[0].0).ok();
+        let top_oid = crate::git::oid(&on_screen[0].0).ok();
 
         let mut candidates: Vec<&StoredThread> = Vec::new();
         for thread in commit_threads {
@@ -522,7 +522,7 @@ impl WorkspaceThreads {
             }
             // Reachability guard: if the commit is still an ancestor of the log's top commit, it
             // wasn't rewritten — it's just outside the displayed slice (e.g. `-n`).
-            if let (Some(top), Ok(orig)) = (top_oid, git2::Oid::from_str(oid))
+            if let (Some(top), Ok(orig)) = (top_oid, crate::git::oid(oid))
                 && (top == orig || repo.graph_descendant_of(top, orig).unwrap_or(false))
             {
                 continue;
@@ -1100,7 +1100,7 @@ pub(crate) fn commit_metadata(repo: &Repository, rev: &str) -> Res<(String, Stri
 
 /// Lines of `path` in `oid`'s tree (`Side::New`) or its first parent's tree (`Side::Old`).
 fn commit_file_lines(repo: &Repository, oid: &str, side: Side, path: &str) -> Vec<String> {
-    let Ok(oid) = git2::Oid::from_str(oid) else {
+    let Ok(oid) = crate::git::oid(oid) else {
         return vec![];
     };
     let Ok(commit) = repo.find_commit(oid) else {
