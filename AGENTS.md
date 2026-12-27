@@ -269,7 +269,7 @@ An app is `app = <name> <part> <value>` lines in git config, opened with `featur
 - **source**: a shell command whose lines are the items, run in the project's root, with no comment in it; `{query}`, a word of its own, once, is filled in with what is typed in its place, and with nothing there the line lists nothing; a line that is the source with one word in place of `{query}` is live. `provider config` is a list delta tui gives.
 - **items**: `rows` (the default), read by what the command prints (see "Anatomy of a finder"); or `json`, an object a line with `display`, optionally `match` and `id`, and any other fields.
 - **preview**: `file <path> [<line>]`, `markdown <command>`, or `rows <command>`.
-- **a key**: `open`, `edit` or `alt-edit <path> [<line>]`, `review <number or URL>`, `run <command>`, or `op replace`. `{name}` is the item's field, quoted for the shell; `$(<command>)` is what it prints. left and right move the text cursor, so an app that binds either is refused.
+- **a key**: `open`, `edit` or `alt-edit <path> [<line>]`, `review <number or URL>`, `run <command>`, or `op replace`. `{name}` is the item's field, quoted for the shell, so an app with one inside quotes in a command is refused; `$(<command>)` is what it prints. left and right move the text cursor, so an app that binds either is refused.
 - **query**, **debounce**: the query it starts with, selected so that the first key that edits replaces it (search's is `.`, listing every line), and how long typing must stop before a live line runs again.
 
 A built-in app needing something a user's app cannot express is a gap in the format to close, not a special case. The format is not yet settled by a real user app: only the notion example above has been written against it.
