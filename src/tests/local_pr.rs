@@ -4232,7 +4232,7 @@ fn draw_at(
     app: &mut crate::app::App,
     time: chrono::DateTime<chrono::FixedOffset>,
 ) {
-    app.screen().threads.as_ref().unwrap().now.set(Some(time));
+    app.screen().threads().unwrap().now.set(Some(time));
     app.update(&mut ctx.term, None).unwrap();
 }
 
@@ -4326,8 +4326,7 @@ fn a_keypress_does_not_redecorate_a_pulsing_pr() {
     // Advance time to the blue half of the pulse, then send a keypress: the pulse does not
     // redecorate during key input, and advances on the next tick.
     app.screen()
-        .threads
-        .as_ref()
+        .threads()
         .unwrap()
         .now
         .set(Some(since + chrono::Duration::seconds(1)));
@@ -4889,7 +4888,7 @@ fn a_thread_pulses_from_when_send_message_command_sends_a_message_about_it() {
         keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
     assert!(
-        app.screen().threads.as_ref().unwrap().pulsing.get(),
+        app.screen().threads().unwrap().pulsing.get(),
         "thread should start pulsing immediately after @ sends via send-message-command"
     );
 
@@ -4910,7 +4909,7 @@ fn a_named_prompt_pulses_immediately_with_send_message_command() {
     ctx.update(&mut app, keys("RRgg@/walkthrough<enter>"));
 
     assert!(
-        app.screen().threads.as_ref().unwrap().pulsing.get(),
+        app.screen().threads().unwrap().pulsing.get(),
         "named prompt should start pulsing immediately after sending via send-message-command"
     );
 }
@@ -5095,7 +5094,7 @@ fn send_message_command_streams_jsonl_progress_and_reply() {
         "message should be marked done after reply: {file}"
     );
     assert!(
-        !app.screen().threads.as_ref().unwrap().pulsing.get(),
+        !app.screen().threads().unwrap().pulsing.get(),
         "pulsing should stop after reply"
     );
 }

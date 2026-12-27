@@ -259,7 +259,7 @@ fn layout_agent_status<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usi
     let Some(screen) = state.screens.last() else {
         return;
     };
-    let Some(threads) = screen.threads.as_ref() else {
+    let Some(threads) = screen.threads() else {
         return;
     };
     let dir = state.config_dir();

@@ -986,13 +986,7 @@ fn git_diff_refuses_commenting_on_deleted_lines() {
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("deleted line"), "{screen}");
     assert!(
-        app.screen()
-            .threads
-            .as_ref()
-            .unwrap()
-            .editor
-            .borrow()
-            .is_none(),
+        app.screen().threads().unwrap().editor.borrow().is_none(),
         "editor should not open on a deleted line"
     );
 }
@@ -1027,13 +1021,7 @@ fn git_diff_cached_takes_comments_when_matching_worktree_and_refuses_when_diverg
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("unstaged"), "{screen}");
     assert!(
-        app.screen()
-            .threads
-            .as_ref()
-            .unwrap()
-            .editor
-            .borrow()
-            .is_none(),
+        app.screen().threads().unwrap().editor.borrow().is_none(),
         "editor should not open when staged file has unstaged edits"
     );
 
@@ -1067,21 +1055,16 @@ fn editing_git_command_updates_workspace_threads() {
 
     // Switch to `git show HEAD`: switches to commit-only threads (working-tree comment hidden).
     ctx.update(&mut app, keys(":<ctrl+u>git show HEAD<enter>"));
-    assert!(
-        app.screen()
-            .threads
-            .as_ref()
-            .is_some_and(|t| t.commits_only)
-    );
+    assert!(app.screen().threads().is_some_and(|t| t.commits_only));
     assert!(!super::pr::screen_text(&ctx).contains("workdir note"));
 
     // Switch to `git diff HEAD~1..HEAD`: workspace threads detach completely.
     ctx.update(&mut app, keys(":<ctrl+u>git diff HEAD~1..HEAD<enter>"));
-    assert!(app.screen().threads.is_none());
+    assert!(app.screen().threads().is_none());
 
     // Switch back to `git diff`: workspace threads re-attach and show the comment.
     ctx.update(&mut app, keys(":<ctrl+u>git diff<enter>"));
-    assert!(app.screen().threads.is_some());
+    assert!(app.screen().threads().is_some());
     assert!(super::pr::screen_text(&ctx).contains("workdir note"));
 }
 
@@ -1144,13 +1127,7 @@ fn status_screen_takes_comments_on_unstaged_and_cleanly_staged_changes() {
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("unstaged"), "{screen}");
     assert!(
-        app.screen()
-            .threads
-            .as_ref()
-            .unwrap()
-            .editor
-            .borrow()
-            .is_none(),
+        app.screen().threads().unwrap().editor.borrow().is_none(),
         "editor should not open on a staged file with unstaged edits"
     );
 }

@@ -22,8 +22,7 @@ impl OpTrait for ToggleImage {
             return Some(Rc::new(move |app, _term| {
                 let comment = app
                     .screen()
-                    .threads
-                    .as_ref()
+                    .threads()
                     .and_then(|threads| threads.comment(&thread_id, &comment_id));
                 let Some(comment) = comment else {
                     app.display_error("The comment is no longer there");

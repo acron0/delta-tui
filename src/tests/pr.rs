@@ -1129,7 +1129,7 @@ fn side_by_side(ctx: &mut TestContext) {
 /// delta is given, which is the 80 columns but for the two gitu keeps for the
 /// cursor and those it keeps for a file's checkbox. The screen's column 0 is
 /// the cursor's.
-const RIGHT_PANEL: usize = 1 + (80 - 2 - crate::pr::FILE_PREFIX_WIDTH as usize) / 2;
+const RIGHT_PANEL: usize = 1 + (80 - 2 - crate::threads::FILE_PREFIX_WIDTH as usize) / 2;
 
 /// In side-by-side, delta draws the new file in the right panel.
 #[test]
@@ -2280,7 +2280,7 @@ fn esc_removes_an_empty_box() {
         ctx.redact_buffer()
     );
     assert_eq!(app.state.screens.len(), screens);
-    assert!(app.screen().threads.is_some());
+    assert!(app.screen().threads().is_some());
 }
 
 #[test]

@@ -37,80 +37,55 @@ pub struct Paged {
     pub truncated: bool,
 }
 
+/// The view of what git piped, or of the command git ran, with the workspace's threads where it
+/// shows the working tree or commits.
 pub(crate) fn create(
     repo: Option<Rc<Repository>>,
     workspace_root: Option<std::path::PathBuf>,
     params: RenderParams,
     paged: Paged,
 ) -> Res<Screen> {
-    create_decorated(repo, workspace_root, params, paged, None)
-}
-
-/// Rows of gitu's own added to those built from the output, each time they are
-/// built: given the rows built so far and what they were rendered with, it
-/// returns them with its own among them.
-pub(crate) type Decorate = Rc<dyn Fn(&RenderParams, Vec<Item>) -> Vec<Item>>;
-
-fn create_decorated(
-    repo: Option<Rc<Repository>>,
-    workspace_root: Option<std::path::PathBuf>,
-    params: RenderParams,
-    paged: Paged,
-    decorate: Option<Decorate>,
-) -> Res<Screen> {
     let source = Source::of(paged, &params.config.general.hide);
-    let workspace = if decorate.is_none() {
-        if let Some(repo) = repo.as_deref() {
-            if repo.workdir().is_some()
-                && let Some(git) = source.git_command()
-            {
-                let git = git.borrow();
-                if git.is_workdir_diff(repo) {
-                    Some(crate::ops::pr::open_workspace_threads(repo)?)
-                } else if git.is_commit_view() {
-                    Some(crate::ops::pr::open_commit_threads(repo, git.is_log())?)
-                } else {
-                    None
-                }
+    let threads = if let Some(repo) = repo.as_deref() {
+        if repo.workdir().is_some()
+            && let Some(git) = source.git_command()
+        {
+            let git = git.borrow();
+            if git.is_workdir_diff(repo) {
+                Some(crate::ops::pr::open_workspace_threads(repo)?)
+            } else if git.is_commit_view() {
+                Some(crate::ops::pr::open_commit_threads(repo, git.is_log())?)
             } else {
                 None
             }
-        } else if matches!(source, Source::Patch { .. })
-            && let Some(root) = workspace_root
-        {
-            Some(crate::ops::pr::open_workspace_threads_for_root(root)?)
         } else {
             None
         }
+    } else if matches!(source, Source::Patch { .. })
+        && let Some(root) = workspace_root
+    {
+        Some(crate::ops::pr::open_workspace_threads_for_root(root)?)
     } else {
         None
     };
-    let (threads, decorate) = match workspace {
-        Some((threads, decorator)) => (Some(threads), Some(decorator)),
-        None => (None, decorate),
-    };
-    let mut screen = of_source(repo, params, source, decorate)?;
-    if let Some(threads) = threads {
-        screen.show_threads(threads);
-    }
-    Ok(screen)
+    of_source(repo, params, source, threads)
 }
 
 /// A screen showing the file at `disk_path` whole (displayed as `display_path`), as a patch every
-/// line of which is context, so that its lines are numbered and take threads as a diff's do,
-/// with gitu's own rows added by `decorate`. Works with or without a git repository.
+/// line of which is context, so that its lines are numbered and take `threads` as a diff's do.
+/// Works with or without a git repository.
 pub(crate) fn whole(
     repo: Option<Rc<Repository>>,
     params: RenderParams,
     disk_path: std::path::PathBuf,
     display_path: String,
-    decorate: Decorate,
+    threads: Rc<crate::threads::OpenThreads>,
 ) -> Res<Screen> {
     let source = Source::File {
         disk_path,
         display_path,
     };
-    of_source(repo, params, source, Some(decorate))
+    of_source(repo, params, source, Some(threads))
 }
 
 /// A file's first lines, as rendered on another thread for a finder's preview: the patch the
@@ -246,14 +221,15 @@ fn of_source(
     repo: Option<Rc<Repository>>,
     params: RenderParams,
     source: Source,
-    decorate: Option<Decorate>,
+    threads: Option<Rc<crate::threads::OpenThreads>>,
 ) -> Res<Screen> {
-    let config = Arc::clone(&params.config);
+    let starts_folded = params.config.general.start_folded == StartFolded::On;
     let git_command = source.git_command();
     let screen_repo = repo.clone();
 
     let mut screen = Screen::streamed(
         params,
+        threads,
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.
             let config = Arc::clone(&params.config);
@@ -266,11 +242,8 @@ fn of_source(
             }
         }),
     )?;
-    if let Some(decorate) = decorate {
-        screen.set_decorate(decorate);
-    }
     screen.git_command = git_command;
-    let lazy_difftastic = config.general.start_folded == StartFolded::On
+    let lazy_difftastic = starts_folded
         || screen
             .git_command
             .as_ref()
@@ -336,14 +309,13 @@ pub(crate) fn live(
     live_in(repo, params, git_argv, String::new())
 }
 
-/// A PR screen backed by `pr`, switching between its full diff, its since-last-reviewed diff,
-/// and its guided walkthrough view on rebuild.
-pub(crate) fn pr_decorated(
+/// A review's screen, with its threads, switching between its full diff, its since-last-reviewed
+/// diff, and its guided walkthrough view on rebuild.
+pub(crate) fn review(
     repo: Rc<Repository>,
     params: RenderParams,
     pr: Rc<crate::pr::OpenThreads>,
     git_argv: Vec<String>,
-    decorate: Decorate,
 ) -> Res<Screen> {
     let git = GitCommand::of(git_argv)
         .ok_or_else(|| Error::LocalPr("Invalid git diff command".into()))?;
@@ -357,10 +329,13 @@ pub(crate) fn pr_decorated(
             .map(|glob| format!("!{glob}")),
     );
     let source = Source::Pr {
-        pr,
+        pr: Rc::clone(&pr),
         git: Rc::new(RefCell::new(git.asking_for(&patterns))),
     };
-    of_source(Some(repo), params, source, Some(decorate))
+    let mut screen = of_source(Some(repo), params, source, Some(pr))?;
+    // A review starts on its first file, not on the first hunk as other diffs do.
+    screen.select_matching(|data| matches!(data, ItemData::Delta { .. }));
+    Ok(screen)
 }
 
 /// [`live`], for a command run in `prefix` (see [`GitCommand::prefix`]).

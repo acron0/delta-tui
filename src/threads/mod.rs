@@ -535,6 +535,15 @@ impl OpenThreads {
         self.pr().map(|pr| &pr.local)
     }
 
+    /// The directory the threads are drawn for: comments' settings are read from git config
+    /// there, and the images they link to are found from it.
+    pub(crate) fn dir(&self) -> &std::path::Path {
+        match &self.of {
+            ThreadsOf::Workspace(ws) => ws.root(),
+            ThreadsOf::Review(pr) => pr.local.workdir(),
+        }
+    }
+
     /// The workspace's threads, if these are the workspace's.
     pub(crate) fn workspace(&self) -> Option<&workspace::WorkspaceThreads> {
         match &self.of {

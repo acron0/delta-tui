@@ -59,7 +59,7 @@ fn my_comment(state: &State, data: &crate::item_data::ItemData) -> bool {
     state
         .screens
         .last()
-        .and_then(|screen| screen.threads.as_ref())
+        .and_then(|screen| screen.threads())
         .and_then(|threads| threads.comment(&thread_id, &comment_id))
         .is_some_and(|comment| comment.editable)
 }
@@ -89,10 +89,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         .list(&pending.menu)
         .filter(|keybind| !(state.read_only && keybind.op.writes()))
         .partition(|keybind| keybind.op.clone().implementation().is_target_op());
-    let open_threads = state
-        .screens
-        .last()
-        .and_then(|screen| screen.threads.as_ref());
+    let open_threads = state.screens.last().and_then(|screen| screen.threads());
     let has_review = open_threads.is_some();
     let is_pr = open_threads.is_some_and(|t| t.pr().is_some());
     let has_walkthrough = open_threads

@@ -201,7 +201,7 @@ fn session_of(app: &App, target: &ItemData) -> Option<String> {
         return session.clone();
     }
     let (thread_id, _) = crate::ops::pr::comment_of(target)?;
-    app.screen().threads.as_ref()?.session(&thread_id)
+    app.screen().threads()?.session(&thread_id)
 }
 
 /// `template` with each placeholder in `values` replaced by `written` of its
@@ -266,7 +266,7 @@ fn file_of(target: &ItemData) -> Option<String> {
 /// The file the thread of the comment under the cursor is on.
 fn file_of_comment(app: &App, target: &ItemData) -> Option<String> {
     let (thread_id, _) = crate::ops::pr::comment_of(target)?;
-    let threads = app.screen().threads.as_ref()?.threads.borrow();
+    let threads = app.screen().threads()?.threads.borrow();
     let path = &threads.iter().find(|t| t.id == thread_id)?.path;
     (!path.is_empty()).then(|| path.clone())
 }
@@ -275,7 +275,7 @@ fn file_of_comment(app: &App, target: &ItemData) -> Option<String> {
 /// file now has it.
 fn line_of_comment(app: &App, target: &ItemData) -> Option<u32> {
     let (thread_id, _) = crate::ops::pr::comment_of(target)?;
-    let threads = app.screen().threads.as_ref()?.threads.borrow();
+    let threads = app.screen().threads()?.threads.borrow();
     match threads.iter().find(|t| t.id == thread_id)?.line? {
         (crate::threads::Side::New, line) => Some(line),
         (crate::threads::Side::Old, _) => None,

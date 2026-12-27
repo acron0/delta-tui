@@ -67,11 +67,7 @@ impl OpTrait for FoldOrBack {
             // it: q closes it.
             if !app.screen_mut().fold_unfolded_here()?
                 && app.state.screens.len() > 1
-                && !app
-                    .screen()
-                    .threads
-                    .as_ref()
-                    .is_some_and(|t| t.pr().is_some())
+                && !app.screen().threads().is_some_and(|t| t.pr().is_some())
             {
                 app.state.screens.pop();
                 app.screen_mut().come_back()?;
@@ -83,7 +79,7 @@ impl OpTrait for FoldOrBack {
 
     fn display(&self, state: &State) -> String {
         let screen = state.screens.last().unwrap();
-        if screen.has_unfolded_here() || screen.threads.as_ref().is_some_and(|t| t.pr().is_some()) {
+        if screen.has_unfolded_here() || screen.threads().is_some_and(|t| t.pr().is_some()) {
             "Fold".into()
         } else {
             "Back".into()

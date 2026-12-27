@@ -30,7 +30,7 @@ pub(crate) struct LogCurrent;
 impl OpTrait for LogCurrent {
     fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, _term: &mut Term| {
-            let range = match app.screen().threads.as_ref().and_then(|t| t.local()) {
+            let range = match app.screen().threads().and_then(|t| t.local()) {
                 Some(local) => Some(local.log_range()?),
                 None => None,
             };

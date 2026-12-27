@@ -264,6 +264,11 @@ impl WorkspaceThreads {
         self
     }
 
+    /// The project root the threads are in.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// The messages to agents about the threads.
     pub fn messages(&self) -> &Messages {
         &self.messages

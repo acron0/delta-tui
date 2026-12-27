@@ -166,7 +166,66 @@ fn rendered_markdown_rows(
         .collect()
 }
 
-pub(crate) fn with_threads(
+impl OpenThreads {
+    /// `items`, as built from what a screen shows, with these threads and the comment being
+    /// written among them, drawn as `params` say.
+    pub(crate) fn decorate(
+        &self,
+        params: &crate::items::RenderParams,
+        items: Vec<Item>,
+    ) -> Vec<Item> {
+        let dir = self.dir();
+        self.attach_commit_threads(&items, dir);
+        let options = crate::ops::pr::comment_options(self, &params.config, dir, &params.features);
+        with_threads(items, self, &options, params, dir)
+    }
+
+    /// Attach a workspace's commit threads to the commits of `items` they are about, if those
+    /// are not the commits they were attached to last.
+    fn attach_commit_threads(&self, items: &[Item], dir: &std::path::Path) {
+        let Some(ws) = self.workspace() else {
+            return;
+        };
+        let on_screen: Vec<(String, String)> = items
+            .iter()
+            .filter_map(|item| match &item.data {
+                ItemData::Commit { oid, summary, .. } => Some((oid.clone(), summary.clone())),
+                _ => None,
+            })
+            .collect();
+        if on_screen.is_empty() {
+            return;
+        }
+        let needs_resolve = self.commit_resolution.borrow().as_ref().is_none_or(|c| {
+            c.on_screen_oids.len() != on_screen.len()
+                || c.on_screen_oids
+                    .iter()
+                    .zip(on_screen.iter())
+                    .any(|(a, (b, _))| a != b)
+        });
+        if needs_resolve
+            && let Ok(repo) = Repository::open(dir)
+            && let Ok(res) = ws.resolve_commit_threads(&repo, &on_screen)
+        {
+            let mut list = self.threads.borrow_mut();
+            for thread in list.iter_mut() {
+                if thread.subject == pr::Subject::Commit
+                    && let Some((new_oid, changed)) = res.attached.get(&thread.id)
+                {
+                    thread.path = new_oid.clone();
+                    if let Some((_, subj)) = on_screen.iter().find(|(o, _)| o == new_oid) {
+                        thread.commit_subject = Some(subj.clone());
+                    }
+                    thread.anchor_changed = *changed;
+                }
+            }
+            drop(list);
+            *self.commit_resolution.borrow_mut() = Some(res);
+        }
+    }
+}
+
+fn with_threads(
     items: Vec<Item>,
     pr: &OpenThreads,
     options: &CommentOptions,

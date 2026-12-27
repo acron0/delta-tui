@@ -300,15 +300,14 @@ pub(crate) struct Screen {
     /// does not add to it.
     unfolded: HashSet<ItemId>,
     search: Option<Search>,
-    /// Line-anchored threads open on this screen (workspace files or a PR).
-    pub(crate) threads: Option<Rc<crate::threads::OpenThreads>>,
+    /// The threads shown among the rows (a workspace's or a review's), added to the rows each
+    /// time they are built (see [`crate::threads::OpenThreads::decorate`]).
+    threads: Option<Rc<crate::threads::OpenThreads>>,
     /// For the file view, the file it shows whole, by its path.
     pub(crate) file: Option<String>,
-    /// What adds rows of gitu's own to those built, such as a PR's review threads, each time
-    /// they are built (see [`crate::screen::pager::Decorate`]).
-    decorate: Option<crate::screen::pager::Decorate>,
-    /// The rows as built, before `decorate`, so that it can be applied again without building
-    /// them again, as typing in a comment box needs.
+    /// While threads are shown, the rows as built, before the threads were added, so that they
+    /// can be added again without building the rows again, as typing in a comment box needs.
+    /// Without threads, the rows as built are `items`.
     undecorated: Vec<Item>,
     /// The finder this screen is, if it is one: then it is drawn and keyed as the finder, and its
     /// own rows are empty.
@@ -322,11 +321,18 @@ impl Screen {
     pub(crate) fn new(params: RenderParams, refresh_items: RefreshItems) -> Res<Self> {
         Self::streamed(
             params,
+            None,
             Box::new(move |params| refresh_items(params).map(Items::from)),
         )
     }
 
-    pub(crate) fn streamed(params: RenderParams, refresh_items: RefreshStreamed) -> Res<Self> {
+    /// A screen of the rows `refresh_items` builds, some perhaps later, with `threads` among
+    /// them.
+    pub(crate) fn streamed(
+        params: RenderParams,
+        threads: Option<Rc<crate::threads::OpenThreads>>,
+        refresh_items: RefreshStreamed,
+    ) -> Res<Self> {
         let collapsed = params
             .config
             .general
@@ -360,9 +366,8 @@ impl Screen {
             seen: HashSet::new(),
             unfolded: HashSet::new(),
             search: None,
-            threads: None,
+            threads,
             file: None,
-            decorate: None,
             undecorated: vec![],
             finder: None,
             cut_rows: false,
@@ -383,15 +388,34 @@ impl Screen {
         Ok(screen)
     }
 
-    /// Attach `threads` (workspace files or a PR) to this screen. For a PR, its rows were rendered
-    /// narrower than the screen by [`crate::threads::FILE_PREFIX_WIDTH`] to leave room for Viewed
-    /// checkboxes.
+    /// The threads shown among the rows.
+    pub(crate) fn threads(&self) -> Option<&Rc<crate::threads::OpenThreads>> {
+        self.threads.as_ref()
+    }
+
+    /// Show a workspace's `threads` among the rows, in place of any shown. A review's threads,
+    /// whose checkboxes make its rows narrower, are given to the screen as it is made.
     pub(crate) fn show_threads(&mut self, threads: Rc<crate::threads::OpenThreads>) {
-        if threads.pr().is_some() {
-            self.params.size.0 += crate::threads::FILE_PREFIX_WIDTH;
-            self.rendered_width += crate::threads::FILE_PREFIX_WIDTH;
+        debug_assert!(threads.pr().is_none(), "a review's threads after its rows");
+        if self.threads.is_none() {
+            self.undecorated = if self.empty {
+                vec![]
+            } else {
+                std::mem::take(&mut self.items)
+            };
         }
         self.threads = Some(threads);
+        self.redecorate();
+    }
+
+    /// Show no threads among the rows.
+    pub(crate) fn hide_threads(&mut self) {
+        if self.threads.take().is_some() {
+            let items = std::mem::take(&mut self.undecorated);
+            self.install_items(items);
+            self.invalidate();
+            self.update_cursor();
+        }
     }
 
     /// What the rows are rendered with: the screen's own, less a review's checkboxes.
@@ -1337,32 +1361,12 @@ impl Screen {
         }
     }
 
-    /// Add rows of gitu's own to those built with `decorate`, now and each time they are built.
-    pub(crate) fn set_decorate(&mut self, decorate: crate::screen::pager::Decorate) {
-        self.undecorated = if self.empty {
-            vec![]
-        } else {
-            std::mem::take(&mut self.items)
-        };
-        self.decorate = Some(decorate);
-        self.redecorate();
-    }
-
-    pub(crate) fn clear_decorate(&mut self) {
-        if self.decorate.take().is_some() {
-            let items = std::mem::take(&mut self.undecorated);
-            self.install_items(items);
-            self.invalidate();
-            self.update_cursor();
-        }
-    }
-
-    /// Apply the screen's decoration again to the rows as they were built, without building
-    /// them again: what it adds has changed, as a comment box's text does with each key or a
-    /// thread grows/shrinks when an agent posts progress or a reply. Preserves the viewport
-    /// anchor and cursor by item id so the view does not jump when items above change height.
+    /// Add the threads again to the rows as they were built, without building them again: what
+    /// they add has changed, as a comment box's text does with each key or a thread grows/shrinks
+    /// when an agent posts progress or a reply. Preserves the viewport anchor and cursor by item
+    /// id so the view does not jump when items above change height.
     pub(crate) fn redecorate(&mut self) {
-        let Some(decorate) = &self.decorate else {
+        let Some(threads) = self.threads.clone() else {
             return;
         };
         let is_unique = |item: &Item| {
@@ -1418,7 +1422,7 @@ impl Screen {
         } else {
             None
         };
-        let items = decorate(&self.render_params(), self.undecorated.clone());
+        let items = threads.decorate(&self.render_params(), self.undecorated.clone());
         self.install_items(items);
         if let Some((base, offset, fallback_ids)) = was_anchor {
             if let Some((base_id, base_unselectable, delta)) = base
@@ -1483,15 +1487,15 @@ impl Screen {
         }
     }
 
-    /// Make `items`, as built, the screen's, with its decoration added.
+    /// Make `items`, as built, the screen's, with its threads added.
     fn take_items(&mut self, mut items: Vec<Item>) {
         if let Some(lazy) = &self.lazy_difftastic {
             lazy.splice(&mut items);
         }
-        let items = match &self.decorate {
-            Some(decorate) => {
+        let items = match &self.threads {
+            Some(threads) => {
                 self.undecorated = items.clone();
-                decorate(&self.render_params(), items)
+                threads.decorate(&self.render_params(), items)
             }
             None => items,
         };
@@ -1511,7 +1515,7 @@ impl Screen {
         let Some(lazy) = self.lazy_difftastic.as_mut().filter(|_| params.difftastic) else {
             return;
         };
-        let built = if self.decorate.is_some() {
+        let built = if self.threads.is_some() {
             &self.undecorated
         } else {
             &self.items
@@ -1550,7 +1554,7 @@ impl Screen {
         let Some(lazy) = self.lazy_difftastic.as_mut().filter(|_| params.difftastic) else {
             return false;
         };
-        if self.decorate.is_some() {
+        if self.threads.is_some() {
             if !lazy.render(id, &self.undecorated, &params) {
                 return false;
             }

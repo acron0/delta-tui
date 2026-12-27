@@ -909,7 +909,7 @@ fn walkthrough_request_shows_bottom_agent_status_and_progress_until_set() {
         "expected queued bottom status bar:\n{queued}"
     );
     assert!(
-        !app.screen().threads.as_ref().unwrap().pulsing.get(),
+        !app.screen().threads().unwrap().pulsing.get(),
         "queued request should not pulse before an agent picks it up"
     );
 
@@ -926,7 +926,7 @@ fn walkthrough_request_shows_bottom_agent_status_and_progress_until_set() {
         "expected live progress in bottom status bar:\n{working}"
     );
     assert!(
-        app.screen().threads.as_ref().unwrap().pulsing.get(),
+        app.screen().threads().unwrap().pulsing.get(),
         "active progress should pulse the bottom status bar"
     );
 
@@ -994,7 +994,7 @@ fn review_request_shows_bottom_agent_status_and_clears_on_progress_done() {
         "expected live review progress in bottom status bar:\n{working}"
     );
     assert!(
-        app.screen().threads.as_ref().unwrap().pulsing.get(),
+        app.screen().threads().unwrap().pulsing.get(),
         "active review progress should pulse the bottom status bar"
     );
 

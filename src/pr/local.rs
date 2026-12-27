@@ -953,6 +953,11 @@ impl LocalBackend {
         &self.head
     }
 
+    /// The working tree of the repository, or its git directory if it has none.
+    pub(crate) fn workdir(&self) -> &std::path::Path {
+        self.repo.workdir().unwrap_or(self.repo.path())
+    }
+
     pub fn base(&self) -> &str {
         &self.base
     }

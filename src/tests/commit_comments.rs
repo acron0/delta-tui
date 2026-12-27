@@ -273,12 +273,7 @@ fn log_view_stays_still_when_commit_thread_above_viewport_grows_and_shrinks() {
         "line 1\nline 2\nline 3\nline 4\n",
     )
     .unwrap();
-    app.screen()
-        .threads
-        .as_ref()
-        .unwrap()
-        .reread_threads()
-        .unwrap();
+    app.screen().threads().unwrap().reread_threads().unwrap();
     app.screen_mut().redecorate();
     ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
 
@@ -300,12 +295,7 @@ fn log_view_stays_still_when_commit_thread_above_viewport_grows_and_shrinks() {
         "Done.\n",
     )
     .unwrap();
-    app.screen()
-        .threads
-        .as_ref()
-        .unwrap()
-        .reread_threads()
-        .unwrap();
+    app.screen().threads().unwrap().reread_threads().unwrap();
     app.screen_mut().redecorate();
     ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
 
@@ -340,7 +330,7 @@ fn scrolling_past_cursor_while_thread_pulses_does_not_jump_viewport_or_cursor() 
         &mut app,
         keys("ll/commit 20<enter>iquestion<ctrl+s>/question<enter>@go<enter>"),
     );
-    assert!(app.screen().threads.as_ref().unwrap().pulsing.get());
+    assert!(app.screen().threads().unwrap().pulsing.get());
 
     // Scroll the viewport down with ctrl+e until the cursor (on commit 20's thread) is off screen.
     for _ in 0..15 {

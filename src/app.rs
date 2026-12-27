@@ -581,7 +581,7 @@ impl App {
                 self.ask_github(asking)?;
             }
             for screen in &mut self.state.screens {
-                if screen.threads.is_some() {
+                if screen.threads().is_some() {
                     screen.redecorate();
                 }
             }
@@ -621,13 +621,7 @@ impl App {
 
         // A thread an agent is working on pulses: its PR is drawn again on each tick, until none
         // is. Skip during input events so scrolling does not redecorate the whole PR on every key.
-        if is_tick
-            && self
-                .screen()
-                .threads
-                .as_ref()
-                .is_some_and(|t| t.pulsing.get())
-        {
+        if is_tick && self.screen().threads().is_some_and(|t| t.pulsing.get()) {
             self.screen_mut().redecorate();
             self.stage_redraw();
         }
@@ -734,7 +728,7 @@ impl App {
         let mut agent_news = false;
         let top = self.state.screens.len().saturating_sub(1);
         for (i, screen) in self.state.screens.iter().enumerate() {
-            if let Some(threads) = &screen.threads {
+            if let Some(threads) = screen.threads() {
                 let activity = threads.whole_activity();
                 match threads.pr() {
                     None => threads.reread_threads()?,
@@ -881,9 +875,7 @@ impl App {
                 if self.state.pending_cmd.is_none() {
                     self.state.current_cmd_log.clear();
                     self.state.flash_until = None;
-                    if let Some(threads) =
-                        self.state.screens.last().and_then(|s| s.threads.as_ref())
-                    {
+                    if let Some(threads) = self.state.screens.last().and_then(|s| s.threads()) {
                         threads.dismiss_answers();
                     }
                 }
@@ -1163,7 +1155,7 @@ impl App {
     /// Draw the screens showing `pr` again, without rendering their diffs again.
     pub(crate) fn redecorate_pr(&mut self, pr: &Rc<crate::pr::OpenThreads>) {
         for screen in &mut self.state.screens {
-            if screen.threads.as_ref().is_some_and(|on| Rc::ptr_eq(on, pr)) {
+            if screen.threads().is_some_and(|on| Rc::ptr_eq(on, pr)) {
                 screen.redecorate();
             }
         }

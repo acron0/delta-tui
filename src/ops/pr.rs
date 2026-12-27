@@ -85,7 +85,7 @@ pub(crate) struct PrOpenOnGithub;
 impl OpTrait for PrOpenOnGithub {
     fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
-            let on_screen = app.screen().threads.clone();
+            let on_screen = app.screen().threads().cloned();
             let url = if let Some(local) = on_screen.as_ref().and_then(|t| t.local()) {
                 match local.url() {
                     Some(url) => Some(url),
@@ -126,7 +126,7 @@ pub(crate) struct PrToggleWalkthrough;
 impl OpTrait for PrToggleWalkthrough {
     fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
-            let Some(threads) = app.screen().threads.clone() else {
+            let Some(threads) = app.screen().threads().cloned() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -255,7 +255,7 @@ impl OpTrait for PrSync {
             app.take_github_answer(true)?;
             // The PR on screen, if it is a local PR's, which may be into another base than the
             // default.
-            let on_screen = app.screen().threads.clone();
+            let on_screen = app.screen().threads().cloned();
             let for_current_branch;
             let local = match on_screen.as_ref().and_then(|pr| pr.local()) {
                 Some(local) => local,
@@ -414,10 +414,14 @@ fn is_thread(data: &ItemData) -> bool {
 fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
     // With no threads on screen (or on the status screen, which carries workspace threads for its
     // unstaged diff), open the current branch's review, as `R R` does.
-    if app.screen().threads.is_none() || app.screen().is_status {
+    if app.screen().threads().is_none() || app.screen().is_status {
         open_current(app, term, None)?;
     }
-    let threads = app.screen().threads.clone().expect("threads just opened");
+    let threads = app
+        .screen()
+        .threads()
+        .cloned()
+        .expect("threads just opened");
     let pattern = Rc::new(std::cell::RefCell::new(String::new()));
     let (view_threads, view_pattern, repo) = (
         Rc::clone(&threads),
@@ -529,22 +533,14 @@ fn show_pr_at(
     let pr_state = pr.pr().expect("a review's threads");
     let repo = app.state.repo()?;
 
-    let (threads_pr, decor_repo) = (Rc::clone(&pr), Rc::clone(&repo));
-    let (width, height) = term.size().map_err(Error::Term)?;
-    let mut screen = screen::pager::pr_decorated(
-        Rc::clone(&repo),
-        app.render_params((width.saturating_sub(pr::FILE_PREFIX_WIDTH), height)),
+    let size = term.size().map_err(Error::Term)?;
+    let screen = screen::pager::review(
+        repo,
+        app.render_params(size),
         Rc::clone(&pr),
         vec!["git".into(), "diff".into(), pr_state.diff_range()?],
-        Rc::new(move |params, items| {
-            let config = &params.config;
-            let dir = decor_repo.workdir().unwrap_or(decor_repo.path());
-            let options = comment_options(&threads_pr, config, dir, &params.features);
-            screen::threads::with_threads(items, &threads_pr, &options, params, dir)
-        }),
     )?;
     *pr_state.git.borrow_mut() = screen.git_command.clone();
-    screen.show_threads(Rc::clone(&pr));
     app.state.screens.push(screen);
     tell_finished_pr(app, &pr);
     Ok(pr)
@@ -576,99 +572,25 @@ impl OpTrait for OpenFile {
     }
 }
 
-/// Build the decorator that inserts workspace threads and the comment editor into a screen's rows.
-pub(crate) fn workspace_decorator(
-    threads: Rc<OpenThreads>,
-    config_dir: std::path::PathBuf,
-) -> screen::pager::Decorate {
-    Rc::new(move |params, items| {
-        if let Some(ws) = threads.workspace() {
-            let on_screen: Vec<(String, String)> = items
-                .iter()
-                .filter_map(|item| match &item.data {
-                    ItemData::Commit { oid, summary, .. } => Some((oid.clone(), summary.clone())),
-                    _ => None,
-                })
-                .collect();
-            if !on_screen.is_empty() {
-                let needs_resolve = threads.commit_resolution.borrow().as_ref().is_none_or(|c| {
-                    c.on_screen_oids.len() != on_screen.len()
-                        || c.on_screen_oids
-                            .iter()
-                            .zip(on_screen.iter())
-                            .any(|(a, (b, _))| a != b)
-                });
-                if needs_resolve
-                    && let Ok(repo) = git2::Repository::open(&config_dir)
-                    && let Ok(res) = ws.resolve_commit_threads(&repo, &on_screen)
-                {
-                    let mut list = threads.threads.borrow_mut();
-                    for thread in list.iter_mut() {
-                        if thread.subject == pr::Subject::Commit
-                            && let Some((new_oid, changed)) = res.attached.get(&thread.id)
-                        {
-                            thread.path = new_oid.clone();
-                            if let Some((_, subj)) = on_screen.iter().find(|(o, _)| o == new_oid) {
-                                thread.commit_subject = Some(subj.clone());
-                            }
-                            thread.anchor_changed = *changed;
-                        }
-                    }
-                    drop(list);
-                    *threads.commit_resolution.borrow_mut() = Some(res);
-                }
-            }
-        }
-        let config = &params.config;
-        let options = comment_options(&threads, config, &config_dir, &params.features);
-        screen::threads::with_threads(items, &threads, &options, params, &config_dir)
-    })
-}
-
-/// Open workspace threads for `repo`'s working tree, returning the threads handle and its screen
-/// decorator.
-pub(crate) fn open_workspace_threads(
-    repo: &git2::Repository,
-) -> Res<(Rc<OpenThreads>, screen::pager::Decorate)> {
+/// Open workspace threads for `repo`'s working tree.
+pub(crate) fn open_workspace_threads(repo: &git2::Repository) -> Res<Rc<OpenThreads>> {
     let ws = WorkspaceThreads::for_repo(repo)?;
-    let threads = Rc::new(OpenThreads::for_workspace(ws)?);
-    let config_dir = repo.workdir().unwrap_or(repo.path()).to_path_buf();
-    let decorator = workspace_decorator(Rc::clone(&threads), config_dir);
-    Ok((threads, decorator))
+    Ok(Rc::new(OpenThreads::for_workspace(ws)?))
 }
 
-/// Open workspace threads for `root` without a git repository, returning the threads handle and
-/// its screen decorator.
-pub(crate) fn open_workspace_threads_for_root(
-    root: std::path::PathBuf,
-) -> Res<(Rc<OpenThreads>, screen::pager::Decorate)> {
-    let ws = WorkspaceThreads::new(root.clone(), None)?;
-    let threads = Rc::new(OpenThreads::for_workspace(ws)?);
-    let decorator = workspace_decorator(Rc::clone(&threads), root);
-    Ok((threads, decorator))
+/// Open workspace threads for `root` without a git repository.
+pub(crate) fn open_workspace_threads_for_root(root: std::path::PathBuf) -> Res<Rc<OpenThreads>> {
+    let ws = WorkspaceThreads::new(root, None)?;
+    Ok(Rc::new(OpenThreads::for_workspace(ws)?))
 }
 
 /// Open workspace threads in commit-only mode (for `git log` / `git show`).
 pub(crate) fn open_commit_threads(
     repo: &git2::Repository,
     show_unattached: bool,
-) -> Res<(Rc<OpenThreads>, screen::pager::Decorate)> {
+) -> Res<Rc<OpenThreads>> {
     let ws = WorkspaceThreads::for_repo(repo)?;
-    let threads = Rc::new(OpenThreads::for_commits(ws, show_unattached)?);
-    let config_dir = repo.workdir().unwrap_or(repo.path()).to_path_buf();
-    let decorator = workspace_decorator(Rc::clone(&threads), config_dir);
-    Ok((threads, decorator))
-}
-
-/// Attach `repo`'s workspace threads to `screen` and decorate its rows with them.
-pub(crate) fn attach_workspace_threads(
-    screen: &mut screen::Screen,
-    repo: &git2::Repository,
-) -> Res<()> {
-    let (threads, decorator) = open_workspace_threads(repo)?;
-    screen.show_threads(threads);
-    screen.set_decorate(decorator);
-    Ok(())
+    Ok(Rc::new(OpenThreads::for_commits(ws, show_unattached)?))
 }
 
 /// After `:` edits a pager screen's git command, attach workspace threads if the new command diffs
@@ -678,7 +600,7 @@ pub(crate) fn sync_workspace_threads(
     screen: &mut screen::Screen,
     repo: &git2::Repository,
 ) -> Res<()> {
-    if screen.threads.as_ref().is_some_and(|t| t.pr().is_some()) {
+    if screen.threads().is_some_and(|t| t.pr().is_some()) {
         return Ok(());
     }
     let mode = if repo.workdir().is_some() {
@@ -696,21 +618,15 @@ pub(crate) fn sync_workspace_threads(
         None
     };
     let current = screen
-        .threads
-        .as_ref()
+        .threads()
         .map(|t| (t.commits_only, t.show_unattached_commits));
     if mode != current {
         match mode {
-            Some((false, _)) => attach_workspace_threads(screen, repo)?,
+            Some((false, _)) => screen.show_threads(open_workspace_threads(repo)?),
             Some((true, show_unattached)) => {
-                let (threads, decorator) = open_commit_threads(repo, show_unattached)?;
-                screen.show_threads(threads);
-                screen.set_decorate(decorator);
+                screen.show_threads(open_commit_threads(repo, show_unattached)?);
             }
-            None => {
-                screen.threads = None;
-                screen.clear_decorate();
-            }
+            None => screen.hide_threads(),
         }
     }
     Ok(())
@@ -727,16 +643,9 @@ pub(crate) fn file_screen(
     display_path: String,
     line: Option<u32>,
 ) -> Res<crate::screen::Screen> {
-    let config_dir = repo
-        .as_deref()
-        .map(|r| r.workdir().unwrap_or(r.path()).to_path_buf())
-        .unwrap_or_else(|| root.clone());
     let ws = WorkspaceThreads::new(root, repo.as_deref())?;
     let threads = Rc::new(OpenThreads::for_workspace(ws)?);
-    let decorator = workspace_decorator(Rc::clone(&threads), config_dir);
-    let mut screen =
-        screen::pager::whole(repo, params, disk_path, display_path.clone(), decorator)?;
-    screen.show_threads(threads);
+    let mut screen = screen::pager::whole(repo, params, disk_path, display_path.clone(), threads)?;
     screen.file = Some(display_path);
     if let Some(line) = line {
         screen.select_matching(|data| new_line_of(data) == Some(line));
@@ -808,7 +717,7 @@ pub(crate) fn new_line_of(data: &ItemData) -> Option<u32> {
 /// Once a push is done, ask GitHub again for the PR on screen, if there is one, as GitHub may
 /// have it at the commits pushed, waiting for GitHub to have them (see [`local::ask`]).
 pub(crate) fn after_push(app: &mut App, _term: &mut Term) -> Res<()> {
-    let Some(pr) = app.screen().threads.clone() else {
+    let Some(pr) = app.screen().threads().cloned() else {
         return Ok(());
     };
     let Some(local) = pr.local() else {
@@ -823,7 +732,7 @@ pub(crate) fn after_push(app: &mut App, _term: &mut Term) -> Res<()> {
 /// Read the checkboxes and threads of the screen again, as recorded here, as they may have
 /// changed elsewhere, such as by an agent.
 pub(crate) fn reread_pr(app: &mut App) -> Res<()> {
-    if let Some(threads) = app.screen().threads.clone() {
+    if let Some(threads) = app.screen().threads().cloned() {
         if let Some(pr) = threads.pr() {
             *pr.viewed.borrow_mut() = pr.local.viewed()?;
         }
@@ -839,7 +748,7 @@ pub(crate) fn reread_pr(app: &mut App) -> Res<()> {
 pub(crate) fn refresh_pr(app: &mut App) -> Res<()> {
     reread_pr(app)?;
     app.update_screens()?;
-    match app.screen().threads.clone() {
+    match app.screen().threads().cloned() {
         Some(pr) if pr.pr().is_some() => app.ask_github(ask_github(app, pr, None, None)),
         _ => Ok(()),
     }
@@ -948,11 +857,7 @@ pub(crate) fn apply_answer(
             true => app.redecorate_pr(&pr),
             false => {
                 for screen in &mut app.state.screens {
-                    if screen
-                        .threads
-                        .as_ref()
-                        .is_some_and(|on| Rc::ptr_eq(on, &pr))
-                    {
+                    if screen.threads().is_some_and(|on| Rc::ptr_eq(on, &pr)) {
                         screen.refresh()?;
                     }
                 }
@@ -1022,7 +927,7 @@ impl OpTrait for ToggleViewed {
         };
         Some(Rc::new(move |app, _term| {
             app.take_github_answer(true)?;
-            let Some(threads) = app.screen().threads.clone() else {
+            let Some(threads) = app.screen().threads().cloned() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -1129,7 +1034,7 @@ impl OpTrait for ToggleLocalOnly {
     fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let (thread_id, comment_id) = comment_of(target)?;
         Some(Rc::new(move |app, _term| {
-            let Some(threads) = app.screen().threads.clone() else {
+            let Some(threads) = app.screen().threads().cloned() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -1485,7 +1390,7 @@ fn expand_prompt_placeholders(
 /// Send the named canned prompt `name` to an agent for the threads on screen (about the thread
 /// under the cursor, or else the whole PR / workspace).
 pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
-    let Some(threads) = app.screen().threads.clone() else {
+    let Some(threads) = app.screen().threads().cloned() else {
         app.display_error(NO_REVIEW);
         return Ok(());
     };
@@ -1655,7 +1560,7 @@ impl OpTrait for MessageAgent {
             return None;
         }
         Some(Rc::new(move |app, term| {
-            let Some(threads) = app.screen().threads.clone() else {
+            let Some(threads) = app.screen().threads().cloned() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -1827,7 +1732,7 @@ impl OpTrait for CancelAgent {
     fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let thread = comment_of(target).map(|(thread_id, _)| thread_id);
         Some(Rc::new(move |app, _term| {
-            let current_threads = app.screen().threads.clone();
+            let current_threads = app.screen().threads().cloned();
             let target_running = if let Some(tid) = thread.as_deref() {
                 app.state
                     .running_messages
@@ -1868,7 +1773,7 @@ impl OpTrait for ShowOnGithub {
     fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         if let ItemData::PrSummary | ItemData::PrBodyHeader | ItemData::PrBodyLine { .. } = target {
             return Some(Rc::new(|app, _term| {
-                let Some(threads) = app.screen().threads.clone() else {
+                let Some(threads) = app.screen().threads().cloned() else {
                     app.display_error(NO_REVIEW);
                     return Ok(());
                 };
@@ -1899,7 +1804,7 @@ impl OpTrait for ShowOnGithub {
         let path = pr::file_path(diff, file_i);
         let line = line_of(target);
         Some(Rc::new(move |app, _term| {
-            let Some(threads) = app.screen().threads.clone() else {
+            let Some(threads) = app.screen().threads().cloned() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -2067,7 +1972,7 @@ impl OpTrait for WriteComment {
             .filter(|(diff, _)| diff.diff_type == crate::git::diff::DiffType::IndexToTree)
             .map(|(diff, file_i)| pr::file_path(diff, file_i));
         Some(Rc::new(move |app, term| {
-            let Some(pr) = app.screen().threads.clone() else {
+            let Some(pr) = app.screen().threads().cloned() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -2169,7 +2074,7 @@ impl OpTrait for EditComment {
     fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let (thread_id, comment_id) = comment_of(target)?;
         Some(Rc::new(move |app, term| {
-            let Some(pr) = app.screen().threads.clone() else {
+            let Some(pr) = app.screen().threads().cloned() else {
                 app.display_error(NO_REVIEW);
                 return Ok(());
             };
@@ -2257,7 +2162,7 @@ const PUBLIC_DELETE: &str = "This comment is public on GitHub: delete it there? 
 pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
     Rc::new(move |app, term| {
         app.take_github_answer(true)?;
-        let Some(pr) = app.screen().threads.clone() else {
+        let Some(pr) = app.screen().threads().cloned() else {
             app.display_error(NO_REVIEW);
             return Ok(());
         };
@@ -2341,7 +2246,7 @@ pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
 /// Reattach a commit thread to a commit chosen from the commits currently on screen.
 pub(crate) fn reattach_commit_thread(thread_id: String) -> Action {
     Rc::new(move |app, term| {
-        let Some(threads) = app.screen().threads.clone() else {
+        let Some(threads) = app.screen().threads().cloned() else {
             app.display_error(NO_REVIEW);
             return Ok(());
         };
@@ -2414,8 +2319,7 @@ pub(crate) fn comment_of(target: &ItemData) -> Option<(String, String)> {
 /// Whether keys go to a comment box on the screen.
 pub(crate) fn editor_has_focus(app: &App) -> bool {
     app.screen()
-        .threads
-        .as_ref()
+        .threads()
         .is_some_and(|t| t.editor.borrow().is_some())
 }
 
@@ -2457,7 +2361,7 @@ impl OpTrait for CommentSubmitAndMessage {
 /// Edit the comment box that has focus as `key` says, or leave it: a box with nothing written in
 /// it goes when left.
 pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<()> {
-    let Some(pr) = app.screen().threads.clone() else {
+    let Some(pr) = app.screen().threads().cloned() else {
         return Ok(());
     };
     let bound_op = app
@@ -2521,7 +2425,7 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
 /// message for the thread. What was written is kept if it is not posted.
 fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
     app.take_github_answer(true)?;
-    let Some(pr) = app.screen().threads.clone() else {
+    let Some(pr) = app.screen().threads().cloned() else {
         return Ok(());
     };
     let Some((target, body)) = pr
@@ -2689,7 +2593,7 @@ fn select_saved_comment(app: &mut App, written: &Written) {
 
 /// Insert a paste into the comment box that has focus.
 pub(crate) fn paste_into_editor(app: &mut App, text: &str) {
-    if let Some(pr) = app.screen().threads.clone()
+    if let Some(pr) = app.screen().threads().cloned()
         && let Some(editor) = pr.editor.borrow_mut().as_mut()
     {
         editor.text.insert_str(text);
@@ -2702,7 +2606,7 @@ pub(crate) fn paste_into_editor(app: &mut App, text: &str) {
 fn show_editor(app: &mut App) {
     let screen = app.screen_mut();
     screen.redecorate();
-    let Some(pr) = screen.threads.clone() else {
+    let Some(pr) = screen.threads().cloned() else {
         return;
     };
     let row = match pr.editor.borrow().as_ref() {
