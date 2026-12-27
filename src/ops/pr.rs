@@ -7,9 +7,9 @@ use crate::{
     Res,
     app::{App, KeyUse, PromptParams},
     error::Error,
+    finder::Choice,
     git::diff::Diff,
     item_data::ItemData,
-    picker::{PickerData, PickerItem},
     pr::{
         self, CommentEditor, EditorTarget, OpenThreads, Side, ThreadsOf, ViewedState, Written,
         github::{GitHubPr, PrState as GitHubPrState},
@@ -1363,9 +1363,9 @@ pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> R
 /// send the chosen prompt.
 fn pick_and_send_prompt(app: &mut App, term: &mut Term) -> Res<()> {
     let prompts = all_agent_prompts(&app.state.config);
-    let items: Vec<PickerItem> = prompts
+    let items: Vec<Choice> = prompts
         .keys()
-        .map(|name| PickerItem::new(name.clone(), PickerData::Item(name.clone())))
+        .map(|name| Choice::new(name.clone(), name.clone()))
         .collect();
     crate::finder::choose(
         app,
@@ -2126,7 +2126,7 @@ pub(crate) fn reattach_commit_thread(thread_id: String) -> Action {
             app.display_error("Only commit threads can be reattached");
             return Ok(());
         }
-        let commits: Vec<PickerItem> = app
+        let commits: Vec<Choice> = app
             .screen()
             .items()
             .iter()
@@ -2136,10 +2136,7 @@ pub(crate) fn reattach_commit_thread(thread_id: String) -> Action {
                     short_id,
                     summary,
                     ..
-                } => Some(PickerItem::new(
-                    format!("{short_id} {summary}"),
-                    PickerData::Item(oid.clone()),
-                )),
+                } => Some(Choice::new(format!("{short_id} {summary}"), oid.clone())),
                 _ => None,
             })
             .collect();

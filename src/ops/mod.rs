@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Res,
     app::{App, State},
-    item_data::{ItemData, Rev},
+    finder::Choice,
+    item_data::{ItemData, Ref, Rev},
     menu::Menu,
     rebase_todo::TodoAction,
     screen::Screen,
@@ -21,12 +22,38 @@ pub(crate) fn choose_rev(
     chosen: crate::finder::Chosen,
 ) -> Res<()> {
     let repo = app.state.repo()?;
-    let items = crate::picker::ref_items(
+    let choices = ref_choices(
         &crate::git::branches_tags(&repo)?,
         crate::git::head_ref(&repo)?.as_ref(),
         default.as_ref(),
     );
-    crate::finder::choose(app, term, prompt, items, true, chosen)
+    crate::finder::choose(app, term, prompt, choices, true, chosen)
+}
+
+/// `refs`, tags shown with `tag: `, `default` first, without `exclude`.
+fn ref_choices(refs: &[Ref], exclude: Option<&Ref>, default: Option<&Rev>) -> Vec<Choice> {
+    let choice = |r: &Ref| match r {
+        Ref::Tag(name) => Choice::new(format!("tag: {name}"), r.to_full_refname()),
+        _ => Choice::new(r.shorthand(), r.shorthand()),
+    };
+    let default_choice = default.map(|default| match default {
+        Rev::Ref(r) => choice(r),
+        Rev::Commit(c) => Choice::new(c.clone(), c.clone()),
+    });
+    default_choice
+        .into_iter()
+        .chain(
+            refs.iter()
+                .filter(|r| {
+                    exclude.is_none_or(|e| e != *r)
+                        && default.is_none_or(|d| match d {
+                            Rev::Ref(d) => d != *r,
+                            _ => true,
+                        })
+                })
+                .map(choice),
+        )
+        .collect()
 }
 
 pub(crate) mod apply;
@@ -1081,4 +1108,169 @@ pub(crate) fn confirm(app: &mut App, term: &mut Term, prompt: &'static str) -> R
 
 pub(crate) fn selected_rev(app: &App) -> Option<Rev> {
     app.selected_rev()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ref_choices_basic_sorting() {
+        // Test that items are sorted as: default -> branches -> tags -> remotes
+        let refs = &[
+            Ref::Tag("v1.0.0".to_string()),
+            Ref::Remote("origin/main".to_string()),
+            Ref::Head("feature".to_string()),
+            Ref::Head("main".to_string()),
+            Ref::Tag("v2.0.0".to_string()),
+        ];
+
+        let choices = ref_choices(refs, None, None);
+
+        let items: Vec<_> = choices.iter().map(|c| c.display.as_str()).collect();
+
+        // Order is preserved from input
+        assert_eq!(
+            items,
+            &[
+                "tag: v1.0.0",
+                "origin/main",
+                "feature",
+                "main",
+                "tag: v2.0.0"
+            ]
+        )
+    }
+
+    #[test]
+    fn test_ref_choices_empty_list() {
+        let choices = ref_choices(&[], None, None);
+
+        assert!(choices.is_empty());
+    }
+
+    #[test]
+    fn test_ref_choices_with_default() {
+        // Test that default ref is shown first
+        let refs = &[
+            Ref::Head("feature".to_string()),
+            Ref::Head("main".to_string()),
+            Ref::Tag("v1.0.0".to_string()),
+        ];
+
+        let default = Some(Rev::Ref(Ref::Head("main".to_string())));
+        let choices = ref_choices(refs, None, default.as_ref());
+
+        let items: Vec<_> = choices.iter().map(|c| c.display.as_str()).collect();
+
+        // Default should be first, then remaining in input order
+        assert_eq!(&items, &["main", "feature", "tag: v1.0.0"]);
+    }
+
+    #[test]
+    fn test_ref_choices_exclude_ref() {
+        // Test that excluded ref is not shown
+        let refs = &[
+            Ref::Head("feature".to_string()),
+            Ref::Head("main".to_string()),
+            Ref::Tag("v1.0.0".to_string()),
+        ];
+
+        let choices = ref_choices(refs, Some(&Ref::Head("main".to_string())), None);
+
+        let items: Vec<_> = choices.iter().map(|c| c.display.as_str()).collect();
+
+        // main should be excluded
+        assert_eq!(&items, &["feature", "tag: v1.0.0"])
+    }
+
+    #[test]
+    fn test_ref_choices_duplicate_names() {
+        // Tag and branch with same name are disambiguated by "tag: " prefix
+        let refs = &[
+            Ref::Head("v1.0.0".to_string()),
+            Ref::Tag("v1.0.0".to_string()),
+            Ref::Head("main".to_string()),
+        ];
+
+        let choices = ref_choices(refs, None, None);
+
+        let items: Vec<_> = choices.iter().map(|c| c.display.as_str()).collect();
+
+        assert_eq!(&items, &["v1.0.0", "tag: v1.0.0", "main"])
+    }
+
+    #[test]
+    fn test_ref_choices_duplicate_with_default() {
+        // Tag default shown with "tag: " prefix
+        let refs = &[
+            Ref::Head("v1.0.0".to_string()),
+            Ref::Tag("v1.0.0".to_string()),
+            Ref::Head("main".to_string()),
+        ];
+
+        let choices = ref_choices(refs, None, Some(&Rev::Ref(Ref::Tag("v1.0.0".to_string()))));
+
+        let items: Vec<_> = choices.iter().map(|c| c.display.as_str()).collect();
+
+        assert_eq!(items, &["tag: v1.0.0", "v1.0.0", "main"])
+    }
+
+    #[test]
+    fn test_ref_choices_exclude_and_default_same() {
+        // Test when exclude and default are the same
+        // The implementation adds default first, then filters exclude from remaining items
+        // So if default == exclude, default is still added, then exclude filters it from the rest
+        let refs = &[
+            Ref::Head("feature".to_string()),
+            Ref::Head("main".to_string()),
+        ];
+
+        let choices = ref_choices(
+            refs,
+            Some(&Ref::Head("main".to_string())),
+            Some(&Rev::Ref(Ref::Head("main".to_string()))),
+        );
+
+        let items: Vec<_> = choices.iter().map(|c| c.display.as_str()).collect();
+
+        // Default is added first, then exclude filters remaining items
+        // So we get: main (default) + feature (not excluded)
+        assert_eq!(&items, &["main", "feature"])
+    }
+
+    #[test]
+    fn test_ref_choices_exclude_tag_sibling() {
+        // If branch is excluded, remaining tag still shows "tag: " prefix
+        let refs = &[
+            Ref::Head("v1.0.0".to_string()),
+            Ref::Tag("v1.0.0".to_string()),
+        ];
+
+        let choices = ref_choices(refs, Some(&Ref::Head("v1.0.0".to_string())), None);
+
+        let items: Vec<_> = choices.iter().map(|c| c.display.as_str()).collect();
+
+        assert_eq!(&items, &["tag: v1.0.0"]);
+    }
+
+    #[test]
+    fn test_ref_choices_remote_tracking_default() {
+        let refs = &[
+            Ref::Head("main".to_string()),
+            Ref::Remote("origin/main".to_string()),
+            Ref::Remote("origin/feature".to_string()),
+        ];
+
+        let choices = ref_choices(
+            refs,
+            None,
+            Some(&Rev::Ref(Ref::Remote("origin/main".to_string()))),
+        );
+
+        let items: Vec<_> = choices.iter().map(|c| c.display.as_str()).collect();
+
+        // Default remote-tracking branch shown first as shorthand, then remaining
+        assert_eq!(&items, &["origin/main", "main", "origin/feature"]);
+    }
 }

@@ -36,7 +36,6 @@ use crate::items::RenderParams;
 use crate::menu::Menu;
 use crate::menu::PendingMenu;
 use crate::ops::Op;
-use crate::picker::PickerData;
 use crate::picker::PickerState;
 use crate::picker::{Picked, PickerStatus};
 use crate::prompt;
@@ -1700,8 +1699,8 @@ impl App {
         &mut self,
         term: &mut Term,
         picker_state: PickerState,
-        preview: &mut dyn FnMut(&mut App, &PickerData) -> Res<()>,
-    ) -> Res<Option<PickerData>> {
+        preview: &mut dyn FnMut(&mut App, &str) -> Res<()>,
+    ) -> Res<Option<String>> {
         let result = self.asking(term, |app, term| {
             app.state.picker = Some(picker_state);
             let result = app.handle_picker(term, preview);
@@ -1789,7 +1788,7 @@ impl App {
     fn handle_picker(
         &mut self,
         term: &mut Term,
-        preview: &mut dyn FnMut(&mut App, &PickerData) -> Res<()>,
+        preview: &mut dyn FnMut(&mut App, &str) -> Res<()>,
     ) -> Res<Option<Picked>> {
         self.redraw_now(term)?;
         let selected = |app: &App| {
@@ -1797,7 +1796,7 @@ impl App {
                 .picker
                 .as_ref()
                 .and_then(|picker| picker.selected())
-                .map(|item| item.data.clone())
+                .map(|item| item.value.clone())
         };
         let mut previewed = selected(self);
 
@@ -1806,7 +1805,7 @@ impl App {
             self.handle_event(term, event)?;
 
             if let Some(ref picker) = self.state.picker {
-                let selected = || picker.selected().map(|item| item.data.clone());
+                let selected = || picker.selected().map(|item| item.value.clone());
                 match *picker.status() {
                     PickerStatus::Done => return Ok(selected().map(Picked::Item)),
                     PickerStatus::KeySet(key) => {

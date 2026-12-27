@@ -3,6 +3,7 @@ use crate::{
     Res,
     app::{App, PromptParams},
     error::Error,
+    finder::Choice,
     git::{
         self, does_branch_exist, get_current_branch, get_current_branch_name, is_branch_merged,
         remote::get_branch_upstream,
@@ -125,12 +126,29 @@ fn choose_branch(
     exclude: Option<Ref>,
     chosen: crate::finder::Chosen,
 ) -> Res<()> {
-    let items = crate::picker::branch_items(
+    let choices = branch_choices(
         &git::branches(&*app.state.repo()?, None)?,
         exclude.as_ref(),
         default.as_ref(),
     );
-    crate::finder::choose(app, term, prompt, items, false, chosen)
+    crate::finder::choose(app, term, prompt, choices, false, chosen)
+}
+
+/// The local branches among `refs` by shorthand name, `default` first, without `exclude`.
+fn branch_choices(refs: &[Ref], exclude: Option<&Ref>, default: Option<&Rev>) -> Vec<Choice> {
+    let default_name = default.map(|r| r.shorthand().to_string());
+    let exclude_name = exclude.map(|r| r.shorthand().to_string());
+    default_name
+        .iter()
+        .map(|name| Choice::new(name.clone(), name.clone()))
+        .chain(
+            refs.iter()
+                .filter(|r| matches!(r, Ref::Head(_)))
+                .filter(|r| exclude_name.as_deref().is_none_or(|e| e != r.shorthand()))
+                .filter(|r| default_name.as_deref().is_none_or(|d| d != r.shorthand()))
+                .map(|r| Choice::new(r.shorthand(), r.shorthand())),
+        )
+        .collect()
 }
 
 pub fn delete_branch(app: &mut App, term: &mut Term, branch_name: &str) -> Res<()> {

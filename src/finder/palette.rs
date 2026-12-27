@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crossterm::event::{Event, KeyCode, KeyEvent};
 use unicode_width::UnicodeWidthStr;
 
-use crate::{Res, app::App, feature_key::FeatureKey, menu::Menu, ops::Op, picker, term::Term};
+use crate::{Res, app::App, feature_key::FeatureKey, menu::Menu, ops::Op, term::Term};
 
 /// Open the palette over the screen or finder in view.
 pub(crate) fn open(app: &mut App, term: &mut Term) -> Res<()> {
@@ -21,7 +21,7 @@ pub(crate) fn open(app: &mut App, term: &mut Term) -> Res<()> {
         .into_iter()
         .map(|(keys, what)| {
             let pad = " ".repeat(width - keys.width() + 2);
-            picker::PickerItem::new(format!("{keys}{pad}{what}"), picker::PickerData::Item(keys))
+            super::Choice::new(format!("{keys}{pad}{what}"), keys)
         })
         .collect();
     super::choose(app, term, "Keys", items, false, Rc::new(press))

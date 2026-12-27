@@ -526,7 +526,7 @@ fn calculate_visible_range(cursor: usize, total: usize, max_items: usize) -> usi
 mod tests {
     use super::*;
     use crate::config::Config;
-    use crate::picker::{PickerData, PickerItem, PickerState};
+    use crate::picker::{PickerItem, PickerState};
     use crate::ui::layout::LayoutTree;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use itertools::Itertools;
@@ -552,11 +552,11 @@ mod tests {
 
     fn create_test_items() -> Vec<PickerItem> {
         vec![
-            PickerItem::new("main", PickerData::Item("main".to_string())),
-            PickerItem::new("develop", PickerData::Item("develop".to_string())),
-            PickerItem::new("feature/test", PickerData::Item("feature/test".to_string())),
-            PickerItem::new("feature/new", PickerData::Item("feature/new".to_string())),
-            PickerItem::new("bugfix/123", PickerData::Item("bugfix/123".to_string())),
+            PickerItem::new("main", "main".to_string()),
+            PickerItem::new("develop", "develop".to_string()),
+            PickerItem::new("feature/test", "feature/test".to_string()),
+            PickerItem::new("feature/new", "feature/new".to_string()),
+            PickerItem::new("bugfix/123", "bugfix/123".to_string()),
         ]
     }
 
@@ -593,7 +593,7 @@ mod tests {
     #[test]
     fn test_picker_empty_input() {
         let items = create_test_items();
-        let state = PickerState::new("Select branch", items, false);
+        let state = PickerState::new("Select branch", items);
         let config = test_config();
 
         let mut layout = LayoutTree::new();
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn test_picker_with_filter() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select branch", items, false);
+        let mut state = PickerState::new("Select branch", items);
 
         // Type "fea" to filter
         state
@@ -632,7 +632,7 @@ mod tests {
     #[test]
     fn test_picker_cursor_movement() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select branch", items, false);
+        let mut state = PickerState::new("Select branch", items);
 
         // Move cursor to third item
         state.next();
@@ -651,15 +651,10 @@ mod tests {
     fn test_picker_scroll_many_items() {
         // Create 20 items to test scrolling
         let items: Vec<_> = (0..20)
-            .map(|i| {
-                PickerItem::new(
-                    format!("branch-{:02}", i),
-                    PickerData::Item(format!("branch-{:02}", i)),
-                )
-            })
+            .map(|i| PickerItem::new(format!("branch-{:02}", i), format!("branch-{:02}", i)))
             .collect();
 
-        let mut state = PickerState::new("Select branch", items, false);
+        let mut state = PickerState::new("Select branch", items);
         let config = test_config();
 
         // Move cursor to middle (position 10)
@@ -678,15 +673,10 @@ mod tests {
     fn test_picker_scroll_near_end() {
         // Create 20 items to test scrolling near the end
         let items: Vec<_> = (0..20)
-            .map(|i| {
-                PickerItem::new(
-                    format!("branch-{:02}", i),
-                    PickerData::Item(format!("branch-{:02}", i)),
-                )
-            })
+            .map(|i| PickerItem::new(format!("branch-{:02}", i), format!("branch-{:02}", i)))
             .collect();
 
-        let mut state = PickerState::new("Select branch", items, false);
+        let mut state = PickerState::new("Select branch", items);
         let config = test_config();
 
         // Move cursor near end (position 18)
@@ -704,7 +694,7 @@ mod tests {
     #[test]
     fn test_picker_filtered_with_navigation() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select branch", items, false);
+        let mut state = PickerState::new("Select branch", items);
 
         // Filter to get feature branches
         state
@@ -731,32 +721,9 @@ mod tests {
     }
 
     #[test]
-    fn test_picker_with_custom_input() {
-        let items = create_test_items();
-        let mut state = PickerState::new("New branch", items, true);
-
-        // Type a custom branch name
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::empty()));
-        state.update_filter();
-
-        let config = test_config();
-
-        let mut layout = LayoutTree::new();
-        layout.col(crate::ui::layout::opts(), |layout| {
-            layout_picker(layout, &state, &config, 40);
-        });
-        insta::assert_snapshot!(render_to_string(layout.compute([40, 15]), 40, 15));
-    }
-
-    #[test]
     fn test_picker_no_matches() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select branch", items, false);
+        let mut state = PickerState::new("Select branch", items);
 
         // Type something that doesn't match
         state
@@ -782,7 +749,7 @@ mod tests {
     #[test]
     fn test_picker_narrow_width() {
         let items = create_test_items();
-        let state = PickerState::new("Select", items, false);
+        let state = PickerState::new("Select", items);
         let config = test_config();
 
         let mut layout = LayoutTree::new();

@@ -8,7 +8,7 @@ use crate::{
     error::Error,
     item_data::ItemData,
     menu::PendingMenu,
-    picker::{Picked, PickerData, PickerItem, PickerState, PickerStatus},
+    picker::{Picked, PickerItem, PickerState, PickerStatus},
     screen::NavMode,
     term::Term,
 };
@@ -289,9 +289,9 @@ pub(crate) fn file_patterns() -> Option<Action> {
         let files = files_covered(app, &git.borrow())?;
         let items = files
             .into_iter()
-            .map(|file| PickerItem::new(file.clone(), PickerData::Item(file)))
+            .map(|file| PickerItem::new(file.clone(), file))
             .collect();
-        let picker = PickerState::new("Files", items, false).switched_by(Op::FilePatterns);
+        let picker = PickerState::new("Files", items).switched_by(Op::FilePatterns);
         let picker = app.pick_listed(term, picker)?;
         let typed = picker.pattern().to_owned();
         match picker.status() {
@@ -299,7 +299,7 @@ pub(crate) fn file_patterns() -> Option<Action> {
             PickerStatus::Done => {
                 let patterns: Vec<String> = picker
                     .filtered_items()
-                    .map(|(_, item)| crate::calling_process::including(item.data.display()))
+                    .map(|(_, item)| crate::calling_process::including(&item.value))
                     .collect();
                 if patterns.is_empty() {
                     app.display_error(format!("No file matches {typed}"));
@@ -492,22 +492,22 @@ pub(crate) fn renderer_features() -> Option<Action> {
                 .chain(named_items(app, &commands))
                 .chain(named_items(app, &views))
                 .collect();
-            let picker = PickerState::new("Features", items, false)
+            let picker = PickerState::new("Features", items)
                 .assigning_keys()
                 .in_columns(vec!["Features", "Commands", "Views"], columns.clone())
                 .closed_by(Op::RendererFeatures)
                 .with_cursor(cursor);
             match app.pick_or_set_key(term, picker)? {
                 None => return Ok(()),
-                Some(Picked::Item(picked)) if is_command(picked.display()) => {
-                    return crate::ops::command::run(app, term, picked.display());
+                Some(Picked::Item(picked)) if is_command(&picked) => {
+                    return crate::ops::command::run(app, term, &picked);
                 }
-                Some(Picked::Item(picked)) if is_view(picked.display()) => {
-                    return crate::ops::command::open_view(app, term, picked.display());
+                Some(Picked::Item(picked)) if is_view(&picked) => {
+                    return crate::ops::command::open_view(app, term, &picked);
                 }
-                Some(Picked::Item(picked)) => return toggle_feature(app, picked.display()),
+                Some(Picked::Item(picked)) => return toggle_feature(app, &picked),
                 Some(Picked::KeySet(key, picked)) => {
-                    let name = picked.display();
+                    let name = picked.as_str();
                     cursor = names.iter().position(|held| *held == name).unwrap_or(0);
                     // Space enables or disables a feature and keeps the list open; any
                     // other key becomes the feature's, command's or view's key.
@@ -562,14 +562,14 @@ pub(crate) fn renderer_themes() -> Option<Action> {
             .and_then(|theme| themes.iter().position(|held| &held.name == theme))
             .map_or(0, |i| i + 1);
         // The first item is no theme: the user's own configuration as it is.
-        let items = std::iter::once(PickerItem::new(NO_THEME, PickerData::Item(String::new())))
+        let items = std::iter::once(PickerItem::new(NO_THEME, String::new()))
             .chain(themes.iter().map(|theme| {
                 let display = match theme.mode {
                     Some(ColorMode::Dark) if other(theme) => format!("{} (dark)", theme.name),
                     Some(ColorMode::Light) if other(theme) => format!("{} (light)", theme.name),
                     _ => theme.name.clone(),
                 };
-                let item = PickerItem::new(display, PickerData::Item(theme.name.clone()));
+                let item = PickerItem::new(display, theme.name.clone());
                 if other(theme) {
                     item.only_in_list()
                 } else {
@@ -577,7 +577,7 @@ pub(crate) fn renderer_themes() -> Option<Action> {
                 }
             }))
             .collect();
-        let picker = PickerState::new("Theme", items, false)
+        let picker = PickerState::new("Theme", items)
             .one_row()
             .closed_by(Op::RendererThemes)
             .with_cursor(cursor);
@@ -605,8 +605,8 @@ pub(crate) fn renderer_themes() -> Option<Action> {
 
 const NO_THEME: &str = "(no theme)";
 
-fn theme_of(data: &PickerData) -> Option<String> {
-    Some(data.display().to_owned()).filter(|theme| !theme.is_empty())
+fn theme_of(value: &str) -> Option<String> {
+    Some(value.to_owned()).filter(|theme| !theme.is_empty())
 }
 
 /// Each feature, marked if it is enabled, beside its key if it has one.
@@ -621,10 +621,7 @@ fn feature_items(app: &App, offered: &[String]) -> Vec<PickerItem> {
                 ' '
             };
             let key = key_column(app, feature);
-            PickerItem::new(
-                format!("{mark} {key} {feature}"),
-                PickerData::Item(feature.clone()),
-            )
+            PickerItem::new(format!("{mark} {key} {feature}"), feature.clone())
         })
         .collect()
 }
@@ -635,7 +632,7 @@ fn named_items(app: &App, names: &[String]) -> Vec<PickerItem> {
         .iter()
         .map(|name| {
             let key = key_column(app, name);
-            PickerItem::new(format!("{key} {name}"), PickerData::Item(name.clone()))
+            PickerItem::new(format!("{key} {name}"), name.clone())
         })
         .collect()
 }

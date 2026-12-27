@@ -287,20 +287,35 @@ fn selected_background(app: &App) -> Option<crate::style::Color> {
         .bg
 }
 
-/// Open a finder over the screen in view, asking `prompt`, to choose one of `items`, or what is
-/// typed if `typed`; it closes once one is chosen with enter and does `chosen` with it.
+/// One of what a chooser lists: what it shows, and what choosing it gives.
+pub(crate) struct Choice {
+    pub(crate) display: String,
+    pub(crate) value: String,
+}
+
+impl Choice {
+    pub(crate) fn new(display: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            display: display.into(),
+            value: value.into(),
+        }
+    }
+}
+
+/// Open a finder over the screen in view, asking `prompt`, to choose one of `choices`, or what is
+/// typed if `typed`; it closes once one is chosen with enter and does `chosen` with its value.
 pub(crate) fn choose(
     app: &mut App,
     term: &mut Term,
     prompt: &str,
-    items: Vec<crate::picker::PickerItem>,
+    choices: Vec<Choice>,
     typed: bool,
     chosen: Chosen,
 ) -> Res<()> {
-    let rows: Vec<String> = items
+    let rows: Vec<String> = choices
         .iter()
-        .map(|item| {
-            serde_json::json!({"display": item.display, "id": item.data.display()}).to_string()
+        .map(|choice| {
+            serde_json::json!({"display": choice.display, "id": choice.value}).to_string()
         })
         .collect();
     let definition = app::App {

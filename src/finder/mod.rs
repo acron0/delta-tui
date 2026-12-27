@@ -34,7 +34,7 @@ pub(crate) use keys::{handle_key, handle_mouse, paste};
 use line::{Line, Parsed};
 use list::{Kind, List};
 use open::Chooser;
-pub(crate) use open::{Chosen, Given, choose, finder_screen, open_app};
+pub(crate) use open::{Choice, Chosen, Given, choose, finder_screen, open_app};
 pub(crate) use preview::View;
 use preview::{Preview, Wanted};
 use run::Job;
