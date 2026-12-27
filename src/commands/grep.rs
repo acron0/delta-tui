@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn a_long_option_may_be_shortened() {
         assert_eq!(ok("grep --files-with-m foo a").output, Output::Paths);
-        assert!(ok("grep --files foo -r .").unknown_options);
+        assert_eq!(ok("grep --files foo -r .").unknown_options, ["--files"]);
     }
 
     /// An option the model doesn't know is taken as a flag: the rest of the command line is read

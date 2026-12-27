@@ -883,7 +883,7 @@ fn plan(command: &str, in_dir: &Path) -> Result<Option<(Kind, String)>, String> 
         }
     };
     // An option the model doesn't know may change what the command prints: its rows say.
-    if model.unknown_options {
+    if !model.unknown_options.is_empty() {
         return Ok(None);
     }
     // ls prints the names in the directory it lists; a file it is given, as it is.

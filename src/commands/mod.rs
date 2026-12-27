@@ -55,11 +55,11 @@ pub(crate) struct Model {
     /// The directory its paths are relative to, relative to where it runs, when that is not
     /// where it runs: `ls src` prints `main.rs` for `src/main.rs`, so Some("src").
     pub(crate) base: Option<String>,
-    /// Whether it has options this model doesn't know, as a newer version of the program, or a
-    /// wrapper of the same name, may: each is taken as a flag, so `output` may not be what it
-    /// prints, and an unknown option taking its value as the next word would be read as a
+    /// The options it has that this model doesn't know, as a newer version of the program, or a
+    /// wrapper of the same name, may have: each is taken as a flag, so `output` may not be what
+    /// it prints, and an unknown option taking its value as the next word would be read as a
     /// positional argument.
-    pub(crate) unknown_options: bool,
+    pub(crate) unknown_options: Vec<String>,
 }
 
 /// The model of `argv`, if its program is one modelled here (rg, grep, git grep, git ls-files,
@@ -77,15 +77,49 @@ pub(crate) fn model(argv: &[String]) -> Option<Result<Model, String>> {
         "ls" => ls::model(argv),
         "git" => {
             let at = crate::calling_process::subcommand_at(argv)?;
-            match argv[at].as_str() {
+            let subcommand = match argv[at].as_str() {
                 "grep" => git_grep::model(argv, at + 1),
                 "ls-files" => git_ls_files::model(argv, at + 1),
                 _ => return None,
-            }
+            };
+            subcommand.and_then(|mut model| {
+                let own = parse(&GIT, &argv[..at], 1)?;
+                model.runs_commands |= own.runs_commands;
+                model.unknown_options.extend(own.unknown_options);
+                Ok(model)
+            })
         }
         _ => return None,
     })
 }
+
+/// git's own options, before its subcommand.
+const GIT: Program = Program {
+    name: "git",
+    options: &[
+        valued("-C"),
+        valued("--git-dir"),
+        valued("--work-tree"),
+        valued("--namespace"),
+        flag("-P --no-pager"),
+        flag("--bare"),
+        flag("--literal-pathspecs"),
+        flag("--glob-pathspecs"),
+        flag("--noglob-pathspecs"),
+        flag("--icase-pathspecs"),
+        flag("--no-optional-locks"),
+        flag("--no-replace-objects"),
+        flag("--no-lazy-fetch"),
+        flag("--no-advice"),
+        // Config can name programs git runs, such as a pager; so can these.
+        valued("-c").to(Effect::RunsCommands),
+        valued("--config-env").to(Effect::RunsCommands),
+        optional("--exec-path").to(Effect::RunsCommands),
+        flag("-p --paginate").to(Effect::RunsCommands),
+    ],
+    abbreviations: false,
+    operators: &[],
+};
 
 impl Model {
     fn new(output: Output) -> Self {
@@ -95,7 +129,7 @@ impl Model {
             pattern_prefix: String::new(),
             runs_commands: false,
             base: None,
-            unknown_options: false,
+            unknown_options: vec![],
         }
     }
 }
@@ -122,11 +156,75 @@ pub(crate) fn check(argv: &[String]) -> Result<Checked, String> {
 }
 
 /// [`check`], with rg's config file's text, if there is one.
-fn checked(
-    _argv: &[String],
-    _rg_config: Option<Result<String, String>>,
-) -> Result<Checked, String> {
-    todo!()
+fn checked(argv: &[String], rg_config: Option<Result<String, String>>) -> Result<Checked, String> {
+    let program = argv.first().map_or("", String::as_str);
+    let model =
+        model(argv).ok_or_else(|| format!("delta tui doesn't know what {program} does"))??;
+    if let Some(option) = model.unknown_options.first() {
+        let name = match crate::calling_process::subcommand_at(argv) {
+            Some(at) => format!("{program} {}", argv[at]),
+            None => program.to_owned(),
+        };
+        return Err(format!("delta tui doesn't know {name}'s option {option}"));
+    }
+    if model.runs_commands {
+        return Err(format!(
+            "{} runs other commands or changes files",
+            argv.join(" ")
+        ));
+    }
+    let reads_config = Path::new(program)
+        .file_stem()
+        .is_some_and(|stem| stem == "rg")
+        && !argv.iter().any(|arg| arg == "--no-config");
+    let Some(config) = rg_config.filter(|_| reads_config) else {
+        return Ok(Checked {
+            argv: argv.to_vec(),
+            model,
+        });
+    };
+    let given = rg_config_arguments(&config?);
+    // The config's options are checked as they are read, so that what is wrong is said of the
+    // words that make it so.
+    let mut good = 0;
+    for read in 1..=given.len() {
+        let words = [&argv[..1], &given[..read]].concat();
+        match self::model(&words) {
+            Some(Ok(model)) if model.runs_commands || !model.unknown_options.is_empty() => {
+                return Err(format!(
+                    "rg's config gives {}, which {}",
+                    given[good..read].join(" "),
+                    match model.runs_commands {
+                        true => "runs other commands or changes files",
+                        false => "delta tui doesn't know",
+                    }
+                ));
+            }
+            Some(Ok(_)) => good = read,
+            _ => {}
+        }
+    }
+    let argv = [
+        &argv[..1],
+        &["--no-config".to_owned()],
+        &given[..],
+        &argv[1..],
+    ]
+    .concat();
+    let model = self::model(&argv)
+        .expect("rg is modelled")
+        .map_err(|error| format!("With rg's config: {error}"))?;
+    Ok(Checked { argv, model })
+}
+
+/// The arguments rg's config file `text` gives: one a line, as rg reads it, without blank lines
+/// and comments.
+fn rg_config_arguments(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Whether an option takes a value.
@@ -269,8 +367,8 @@ struct Parsed {
     paths: bool,
     not_rows: bool,
     runs_commands: bool,
-    /// Whether an option was not one the model knows (see [`Model::unknown_options`]).
-    unknown_options: bool,
+    /// The options that are not ones the model knows (see [`Model::unknown_options`]).
+    unknown_options: Vec<String>,
 }
 
 impl Parsed {
@@ -306,7 +404,7 @@ impl Parsed {
     fn model(&self, default: Output) -> Model {
         Model {
             runs_commands: self.runs_commands,
-            unknown_options: self.unknown_options,
+            unknown_options: self.unknown_options.clone(),
             ..Model::new(self.output(default))
         }
     }
@@ -372,7 +470,7 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
                 None => (long, None),
             };
             let Some(opt) = program.long(name) else {
-                parsed.unknown_options = true;
+                parsed.unknown_options.push(format!("--{name}"));
                 continue;
             };
             let value = match (opt.value, attached) {
@@ -396,7 +494,7 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
             let mut last = None;
             for (at, c) in cluster.char_indices() {
                 let Some(opt) = program.short(c) else {
-                    parsed.unknown_options = true;
+                    parsed.unknown_options.push(format!("-{c}"));
                     continue;
                 };
                 let rest = &cluster[at + c.len_utf8()..];
