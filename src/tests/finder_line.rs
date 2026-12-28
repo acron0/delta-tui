@@ -107,7 +107,7 @@ fn typing_at_first_filters() {
     assert_eq!(finder.items(), ["zz-two.txt"]);
 }
 
-/// `finder-exact` starts the filter with `--exact`.
+/// `finder-exact` starts the filter with `-e`, short for `--exact`.
 #[test]
 fn finder_exact_starts_the_filter_exact() {
     let mut ctx = setup_clone!();
@@ -116,7 +116,7 @@ fn finder_exact_starts_the_filter_exact() {
     let _app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
     assert_eq!(
         state(&ctx).line,
-        "ls zz-one.txt zz-two.txt | delta filter --exact "
+        "ls zz-one.txt zz-two.txt | delta filter -e "
     );
 }
 

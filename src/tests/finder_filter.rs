@@ -71,6 +71,16 @@ fn filter_joins_its_words_into_one_filter() {
     assert_eq!(filter(&["a", "b"], rows, dir).0, "ab\nba\n");
 }
 
+/// `-e` is short for `--exact`.
+#[test]
+fn filter_takes_e_for_exact() {
+    let dir = Path::new(".");
+    let rows = "ab\na_b\n";
+    assert_eq!(filter(&["-e", "ab"], rows, dir).0, "ab\n");
+    assert_eq!(filter(&["--exact", "ab"], rows, dir).0, "ab\n");
+    assert_eq!(filter(&["ab"], rows, dir).0, rows);
+}
+
 /// A term may start with `!` or `^`, and a term starting with `-` follows `--`.
 #[test]
 fn filter_takes_terms_starting_with_punctuation() {

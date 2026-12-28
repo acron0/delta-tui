@@ -663,7 +663,7 @@ mod tests {
         for line in [
             "fd | delta filter --exact a b",
             "fd | delta filter --exact 'a b'",
-            "fd | delta filter --exact a 'b'",
+            "fd | delta filter -e a 'b'",
         ] {
             let filter = parse(line).unwrap().filter.unwrap();
             assert_eq!(
