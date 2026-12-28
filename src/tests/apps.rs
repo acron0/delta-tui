@@ -158,7 +158,7 @@ fn a_failed_runs_message_goes_once_the_line_runs_again() {
 /// built-in apps have nothing user apps cannot have.
 #[test]
 fn an_app_defined_as_files_is_drawn_as_files_is() {
-    fn finder_after(open: &str, name: &str) -> Vec<String> {
+    fn finder_after(open: &str) -> Vec<String> {
         let mut ctx = setup_clone!();
         fs::create_dir_all(ctx.dir.join("zz-dir")).unwrap();
         fs::write(ctx.dir.join("zz-dir").join("zz-one.txt"), "one contents\n").unwrap();
@@ -193,15 +193,9 @@ fn an_app_defined_as_files_is_drawn_as_files_is() {
         });
         drawn.push(ctx.redact_buffer());
         drawn
-            .into_iter()
-            .map(|frame| frame.replace(name, "NAME"))
-            .collect()
     }
 
-    assert_eq!(
-        finder_after(&KEY.to_string(), "filez"),
-        finder_after(".", "files")
-    );
+    assert_eq!(finder_after(&KEY.to_string()), finder_after("."));
 }
 
 #[test]
@@ -821,6 +815,9 @@ fn search_given_on_the_command_line_searches_the_repository() {
 /// it was given in.
 #[test]
 fn an_app_given_outside_a_repository_lists_where_it_was_given() {
+    if !super::helpers::finder::files_lists_outside_a_repository() {
+        return;
+    }
     let mut ctx = setup_clone!();
     let outside = temp_dir::TempDir::new().unwrap();
     fs::write(outside.path().join("zz-notes.txt"), "zzneedle\n").unwrap();

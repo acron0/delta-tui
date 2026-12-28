@@ -1,17 +1,11 @@
 use super::*;
+use crate::tests::helpers::sh_path;
 use std::path::Path;
 
 /// A change difftastic sees as the code's structure changing around expressions that stay the
 /// same: a boolean expression rewritten as a `match`.
 const OLD: &str = include_str!("fixtures/difftastic/match/old.rs");
 const NEW: &str = include_str!("fixtures/difftastic/match/new.rs");
-
-/// A path formatted for MSYS2 `sh` on Windows as well as Unix: without the `\\?\` prefix
-/// `fs::canonicalize` adds on Windows, and with forward slashes.
-fn sh_path(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/")
-}
 
 /// difftastic as the tests run it: whatever it is asked, it prints the output real difftastic
 /// printed for the fixture `name`.

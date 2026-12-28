@@ -2589,7 +2589,11 @@ fn visits_logged(log: &std::path::Path, count: usize) -> Vec<String> {
 /// A `visit-command` that appends its `{location}` to a log in the repository's git directory.
 fn log_visits(ctx: &mut TestContext) -> std::path::PathBuf {
     let log = ctx.dir.join(".git").join("visits.log");
-    ctx.config().general.visit_command = Some(format!("echo {{location}} >> '{}'", log.display()));
+    // printf, as the echo of Git for Windows' sh reads a `\\` in the location as an escape.
+    ctx.config().general.visit_command = Some(format!(
+        "printf '%s\\n' {{location}} >> '{}'",
+        crate::tests::helpers::sh_path(&log)
+    ));
     log
 }
 
