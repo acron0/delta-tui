@@ -35,7 +35,8 @@ pub(crate) struct Job {
 /// Why a finder won't run a line.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Refusal {
-    /// What is wrong with the line, as [`line::parse`] says: a quote not closed, or Δ not last.
+    /// What is wrong with the line, as [`line::parse`] says: a quote not closed, or the
+    /// filter not last.
     Line(String),
     /// Its command is a pipeline.
     Pipeline,

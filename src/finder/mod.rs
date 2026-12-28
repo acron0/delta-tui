@@ -3,8 +3,8 @@
 //! does with an item is a finder app, defined in config ([`app`]). It is a screen on the stack,
 //! so what it opens goes on top of it, and coming back finds it as it was.
 //!
-//! The line ([`line`]) is a command and `| Δ <terms>`, the filter, edited as plain text. Its
-//! command runs again as the line is edited while the line is live, if it is one a finder may run
+//! The line ([`line`]) is a command and `| delta filter <terms>`, the filter, edited as plain
+//! text. Its command runs again as the line is edited while the line is live, if it is one a finder may run
 //! ([`run`]); no other ever runs.
 //!
 //! [`open`] makes finders, [`keys`] handles what is pressed in them, [`list`] runs the line's

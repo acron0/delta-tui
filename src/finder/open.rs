@@ -157,7 +157,10 @@ pub(crate) fn finder_screen(
 /// `command` followed by the filter with no terms, exact if `exact`, the text cursor at the end,
 /// where terms are typed.
 fn with_filter(command: &str, exact: bool) -> Line {
-    let text = format!("{command} | Δ {}", if exact { "--exact " } else { "" });
+    let text = format!(
+        "{command} | delta filter {}",
+        if exact { "--exact " } else { "" }
+    );
     let cursor = text.chars().count();
     Line::new(text, cursor, None)
 }

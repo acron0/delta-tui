@@ -15,7 +15,7 @@ pub mod error;
 mod feature_key;
 mod file_watcher;
 mod finder;
-/// `delta filter`, which `Δ` in a finder's command line stands for.
+/// `delta filter`, the filter at the end of a finder's command line.
 pub use finder::filter;
 mod git;
 mod gitu_diff;

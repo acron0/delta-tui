@@ -1,5 +1,5 @@
-//! A finder's command line, as the shell would read it: a command, then `| Δ <terms>`, the
-//! filter, which is `delta filter <terms>`.
+//! A finder's command line, as the shell would read it: a command, then the filter,
+//! `| delta filter <terms>`.
 
 use std::ops::Range;
 
@@ -341,7 +341,7 @@ pub(crate) struct Parsed {
     pub(crate) filter: Option<Filter>,
 }
 
-/// The filter that ends a line: `Δ [--exact] <terms>`.
+/// The filter that ends a line: `delta filter [--exact] <terms>`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Filter {
     /// The terms, joined by spaces.
@@ -351,7 +351,7 @@ pub(crate) struct Filter {
     pub(crate) stop: usize,
 }
 
-const FILTER_LAST: &str = "Δ must come last";
+const FILTER_LAST: &str = "delta filter must come last";
 
 /// What `line` runs and filters with, or what is wrong with it.
 pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
@@ -360,12 +360,12 @@ pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
         .split(|token| matches!(token, Token::Pipe(_)))
         .collect();
     let (last, before) = stages.split_last().expect("split gives a stage");
-    if before.iter().any(|stage| filter_name(stage).is_some()) {
+    if before.iter().any(|stage| is_filter(stage)) {
         return Err(FILTER_LAST.to_owned());
     }
     let chars: Vec<char> = line.chars().collect();
-    let (command_end, filter) = match filter_name(last) {
-        Some(name) => {
+    let (command_end, filter) = match is_filter(last) {
+        true => {
             // What is before the pipe the filter follows.
             let end = tokens
                 .iter()
@@ -375,9 +375,9 @@ pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
                     _ => None,
                 })
                 .unwrap_or(0);
-            (end, Some(filter(&last[name..], chars.len())?))
+            (end, Some(filter(&last[2..], chars.len())?))
         }
-        None => (chars.len(), None),
+        false => (chars.len(), None),
     };
     let command: String = chars[..command_end]
         .iter()
@@ -419,9 +419,8 @@ pub(crate) fn filter_alone(line: &str, exact: bool) -> Parsed {
     }
 }
 
-/// How many words name the filter at the start of `stage`, if it starts with it: `Δ`, `∆`
-/// (which macOS's option+j types), or `delta filter`.
-fn filter_name(stage: &[Token]) -> Option<usize> {
+/// Whether `stage` starts with `delta filter`.
+fn is_filter(stage: &[Token]) -> bool {
     let values: Vec<&str> = stage
         .iter()
         .take(2)
@@ -430,11 +429,7 @@ fn filter_name(stage: &[Token]) -> Option<usize> {
             _ => None,
         })
         .collect();
-    match values[..] {
-        ["Δ" | "∆", ..] => Some(1),
-        ["delta", "filter"] => Some(2),
-        _ => None,
-    }
+    values == ["delta", "filter"]
 }
 
 /// The filter whose arguments are `arguments`, in a line `len` chars long.
@@ -445,7 +440,7 @@ fn filter(arguments: &[Token], len: usize) -> Result<Filter, String> {
             Token::Word(Word {
                 expands: Some(c), ..
             }) => {
-                return Err(format!("Δ's terms can't use the shell's {c}"));
+                return Err(format!("delta filter's terms can't use the shell's {c}"));
             }
             Token::Word(word) => words.push(word),
             _ => return Err(FILTER_LAST.to_owned()),
@@ -461,7 +456,7 @@ fn filter(arguments: &[Token], len: usize) -> Result<Filter, String> {
             "--" if options => options = false,
             option if options && option.starts_with('-') && option.len() > 1 => {
                 return Err(format!(
-                    "Δ has no option {option}. Put -- before a term starting with -"
+                    "delta filter has no option {option}. Put -- before a term starting with -"
                 ));
             }
             _ => {
