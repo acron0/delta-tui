@@ -311,7 +311,6 @@ Decisions for the owner:
 - `?`: the help menu, or the command palette.
 - Default keys for prs, issues and config.
 - When to retire rgi (`;`, the `rgi` crate, fzf), and whether `delta rgi` then opens search.
-- Whether `finder-exact` defaults to true; the owner sets it true.
 - Whether a pipeline of more than one command before the filter can be live: each command in it would need a model (`sort -o` and `tee` write files).
 - Whether ctrl+u, which kills the whole line in every text input, should kill only back to the line's start, as readline's does; clearing the filter alone takes backspaces.
 
