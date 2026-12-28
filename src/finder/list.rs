@@ -820,12 +820,12 @@ impl List {
 }
 
 /// How a run's rows are to be read: as known before it runs, its paths from a directory within
-/// the project's root; as search results drawn by delta as the `Grep` says; or as its first rows
-/// decide, drawn by delta as the `Grep` says if they are search results.
+/// the project's root; as search results drawn by delta as the `Grep` says, told the command
+/// that wrote them; or as its first rows decide, drawn so if they are search results.
 enum Plan {
     Known(How, String),
-    Draw(Grep),
-    Decide(Grep),
+    Draw(Grep, String),
+    Decide(Grep, String),
 }
 
 /// The process that runs `exec`, if it runs one.
@@ -864,17 +864,22 @@ fn start(job: &Job, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
         .model
         .as_ref()
         .and_then(|model| known(model, &runs.root.join(&runs.dir)));
+    // delta reads rows by the command that wrote them, which is the argv run, not the line.
+    let wrote = match &job.exec {
+        Exec::Argv(argv) => super::line::join(argv),
+        _ => job.text.clone(),
+    };
     let (process, plan) = match (&job.exec, known) {
         (Exec::Argv(argv), Some((Kind::Matches, _))) if drawn_by_delta(argv) => (
             grep.running(argv),
             Plan::Known(How::Kind(Kind::Matches), runs.dir.clone()),
         ),
-        (_, Some((Kind::Matches, _))) => (process, Plan::Draw(grep.clone())),
+        (_, Some((Kind::Matches, _))) => (process, Plan::Draw(grep.clone(), wrote)),
         (_, Some((kind, base))) => (
             process,
             Plan::Known(How::Kind(kind), format!("{}{base}", runs.dir)),
         ),
-        (_, None) => (process, Plan::Decide(grep.clone())),
+        (_, None) => (process, Plan::Decide(grep.clone(), wrote)),
     };
     spawn(process, None, &job.text, plan, runs, nucleo)
 }
@@ -1038,13 +1043,13 @@ fn spawn(
                 }
                 add(lines, how, &root, &paths_from, &injector)
             }
-            Plan::Draw(grep) => {
+            Plan::Draw(grep, wrote) => {
                 let _ = kind.set(Kind::Matches);
-                draw(&grep, &command, lines, &root, &dir, &injector)
+                draw(&grep, &wrote, lines, &root, &dir, &injector)
             }
             // Decided by the first row that is not blank, so that a command that prints a row
             // and goes on running shows it: a command's rows are all of one kind.
-            Plan::Decide(grep) => {
+            Plan::Decide(grep, wrote) => {
                 let mut first = vec![];
                 for line in lines.by_ref() {
                     let blank = line.trim().is_empty();
@@ -1058,7 +1063,7 @@ fn spawn(
                 let _ = kind.set(decided);
                 let rows = first.into_iter().chain(lines);
                 match decided {
-                    Kind::Matches => draw(&grep, &command, rows, &root, &dir, &injector),
+                    Kind::Matches => draw(&grep, &wrote, rows, &root, &dir, &injector),
                     other => add(rows, How::Kind(other), &root, &dir, &injector),
                 }
             }

@@ -168,9 +168,9 @@ pub(crate) struct Checked {
 
 /// `argv` checked to only read, so that it may run again on every edit of a finder's line, or
 /// why it may not: a program delta tui has no model of, an option its model doesn't know, or
-/// one that runs other commands or changes files. rg's config, from `RIPGREP_CONFIG_PATH`, is
-/// checked too, and given in the argv to run, after `--no-config`, so that what runs is what
-/// was checked.
+/// one that runs other commands or changes files. What runs is what was checked: rg's config,
+/// from `RIPGREP_CONFIG_PATH`, is checked too, and given in the argv to run, after
+/// `--no-config`; and a grep or git grep is given `-n` if it needs it (see [`numbered`]).
 pub(crate) fn check(argv: &[String]) -> Result<Checked, String> {
     let config = std::env::var_os("RIPGREP_CONFIG_PATH").map(|path| {
         std::fs::read_to_string(&path)
@@ -181,6 +181,7 @@ pub(crate) fn check(argv: &[String]) -> Result<Checked, String> {
 
 /// [`check`], with rg's config file's text, if there is one.
 fn checked(argv: &[String], rg_config: Option<Result<String, String>>) -> Result<Checked, String> {
+    let argv = &numbered(argv);
     let program = argv.first().map_or("", String::as_str);
     let model =
         model(argv).ok_or_else(|| format!("delta tui doesn't know what {program} does"))??;
@@ -242,6 +243,41 @@ fn checked(argv: &[String], rg_config: Option<Result<String, String>>) -> Result
         ));
     }
     Ok(Checked { argv, model })
+}
+
+/// `argv`, with `-n` added if it is a grep or git grep printing matches without line numbers,
+/// as rows without a line can be neither previewed nor opened at their match. `-n` goes before
+/// the rest of grep's or git grep's arguments, so before any `--` and the pattern. git's
+/// `grep.lineNumber` may already give line numbers; `-n` then changes nothing. A command with an
+/// option its model doesn't know is left as it is, as what it prints is not known.
+pub(crate) fn numbered(argv: &[String]) -> Vec<String> {
+    let mut argv = argv.to_vec();
+    if let Some(at) = needs_line_numbers_at(&argv) {
+        argv.insert(at, "-n".to_owned());
+    }
+    argv
+}
+
+/// Where `-n` goes in `argv`, if it is a grep or git grep printing matches without line numbers:
+/// at the start of grep's or git grep's own arguments.
+fn needs_line_numbers_at(argv: &[String]) -> Option<usize> {
+    let model = model(argv)?.ok()?;
+    if model.output != Output::Matches || !model.unknown_options.is_empty() {
+        return None;
+    }
+    let (table, start) = match program(&argv[0])? {
+        "grep" => (&grep::GREP, 1),
+        "git" => (
+            &git_grep::GIT_GREP,
+            crate::calling_process::subcommand_at(argv)? + 1,
+        ),
+        _ => return None,
+    };
+    let parsed = parse(table, argv, start).ok()?;
+    let numbered = ["-n", "--no-line-number"]
+        .iter()
+        .any(|option| parsed.has(option));
+    (!numbered).then_some(start)
 }
 
 /// The arguments rg's config file `text` gives: one a line, as rg reads it, without blank lines

@@ -129,6 +129,7 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Result<Job, String>> {
         // What is checked is what runs: rg's config is given in the argv the check made.
         (Some(_), Some(checked)) => (Exec::Argv(checked.argv), Some(checked.model)),
         (Some(argv), None) => {
+            let argv = crate::commands::numbered(&argv);
             let model = crate::commands::model(&argv).and_then(Result::ok);
             (Exec::Argv(argv), model)
         }

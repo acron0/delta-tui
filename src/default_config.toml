@@ -275,7 +275,8 @@ confirm_discard = "line"
 #              Windows, git ls-files); search searches with rg, else with git grep.
 #   items    - how its lines are read: `rows` (the default), read by what the command prints:
 #              paths, each with the fields `text`, `file` and an empty `line`, shown as a tree
-#              by ctrl+l; search results, drawn by delta, each with `text`, `file` and `line`;
+#              by ctrl+l; search results, drawn by delta, each with `text`, `file` and `line`
+#              (a grep or git grep without `-n` is run with it, so that each has a line);
 #              or other text, each with `text`. delta tui knows what rg, grep, git grep, git
 #              ls-files, fd, find and ls print from their options, and decides any other
 #              command's from its first rows. Or `json`, each line an object with `display`,
