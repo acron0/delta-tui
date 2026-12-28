@@ -359,7 +359,7 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 separator = { mods = "DIM" }
 # The box around a finder's line while it runs again as it is edited: dimmed, as the separator
 # is, while its command may do more than read, and runs only on enter.
-finder_live = { fg = "green" }
+finder_live = { fg = "green", mods = "BOLD" }
 
 # A message saying what was done.
 info_msg = { fg = "green", mods = "BOLD" }
