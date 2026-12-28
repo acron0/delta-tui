@@ -2077,10 +2077,7 @@ fn editor_body(
 
     let chars: Vec<char> = editor.text.value().chars().collect();
     let (cursor_row, cursor_column) = editor.text.cursor_at(editor.width);
-    let cursor_style = text.patch(Style {
-        add_modifier: Modifier::REVERSED,
-        ..Style::new()
-    });
+    let cursor_style = text.patch(Style::cursor());
     let mut rows = vec![(EDITOR_HEADER, padded(header))];
     for (row_i, range) in editor.text.rows(editor.width).into_iter().enumerate() {
         let row: String = chars[range].iter().collect();

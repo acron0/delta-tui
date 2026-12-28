@@ -1053,7 +1053,7 @@ fn the_input_row_is_the_command_with_the_query_in_it_above_the_results() {
     assert_eq!(
         // The cursor, at the end of the query, is on the space after it.
         rows[separator - 1],
-        format!("┃{:78}┃", " git grep -n --untracked zzneedle | Δ ")
+        format!("┃{:78}┃", " git grep -n --untracked zzneedle█| Δ ")
     );
     assert!(rows[separator + 1].contains("zz-a.txt:2:"), "{rows:#?}");
     assert!(rows[separator + 2].contains("zz-b.txt:1:"), "{rows:#?}");

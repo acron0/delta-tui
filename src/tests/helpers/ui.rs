@@ -1,4 +1,3 @@
-use crate::style::Modifier;
 use crate::{
     app::App,
     capped_input::Capped,
@@ -365,13 +364,8 @@ impl TestContext {
         let mut line = String::new();
         for column in 0..buffer.width {
             let cell = &buffer.cells[row as usize * buffer.width as usize + column as usize];
-            // The block standing on its own is the cursor; a reversed cell is
-            // the cursor standing on a character.
-            if cell.symbol == "\u{2588}" {
-                line.push('|');
-                continue;
-            }
-            if cell.modifier.contains(Modifier::REVERSED) {
+            // The terminal's cursor is before the cell it is on.
+            if buffer.text_cursor == Some((column, row)) {
                 line.push('|');
             }
             line.push_str(&cell.symbol);
@@ -398,6 +392,18 @@ impl TestContext {
             .into_owned();
 
         debug_output
+    }
+
+    /// Where the terminal's own cursor is shown, and the cell there, if it is shown.
+    pub fn text_cursor(&self) -> Option<((u16, u16), crate::term::TestCell)> {
+        let TermBackend::Test { buffer, .. } = &self.term else {
+            unreachable!();
+        };
+        let (x, y) = buffer.text_cursor?;
+        Some((
+            (x, y),
+            buffer.cells[y as usize * buffer.width as usize + x as usize].clone(),
+        ))
     }
 
     /// Every row as it stands on the terminal, links and all.

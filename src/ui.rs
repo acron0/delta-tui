@@ -21,7 +21,6 @@ pub(crate) mod layout;
 mod menu;
 pub mod picker;
 
-const CARET: &str = "\u{2588}";
 const DASHES: &str = "────────────────────────────────────────────────────────────────";
 const BLANKS: &str = "                                                                ";
 
@@ -201,8 +200,10 @@ fn draw(
     );
 
     term.begin_sync_update();
-    let res = print_spans(term, size, items, highlight, &covered)
-        .and_then(|()| term.queue_images(placements, &kept));
+    let res = print_spans(term, size, items, highlight, &covered).and_then(|text_cursor| {
+        term.queue_images(placements, &kept)?;
+        term.queue_text_cursor(text_cursor)
+    });
     term.end_sync_update();
     res?;
     log::debug!(
@@ -417,24 +418,16 @@ fn layout_prompt<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usize) {
     }
 }
 
-/// Draws the cursor over the char it's on, so that it takes up no width of its
-/// own. Past the end of the value there's nothing to draw it over.
+/// The char the text cursor is on, where the terminal's own cursor is shown (see
+/// [`Style::cursor`]): past the end of the text, a space.
 pub(crate) fn layout_cursor<'a>(layout: &mut UiTree<'a>, at_cursor: impl Into<Cow<'a, str>>) {
     let at_cursor = at_cursor.into();
-    if at_cursor.is_empty() {
-        layout_span(layout, (CARET.into(), Style::new()));
+    let at_cursor = if at_cursor.is_empty() {
+        Cow::Borrowed(" ")
     } else {
-        layout_span(
-            layout,
-            (
-                at_cursor,
-                Style {
-                    add_modifier: Modifier::REVERSED,
-                    ..Style::new()
-                },
-            ),
-        );
-    }
+        at_cursor
+    };
+    layout.leaf(Span(at_cursor, Style::cursor()));
 }
 
 fn layout_picker<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usize) {
@@ -555,8 +548,10 @@ fn print_spans(
     items: Vec<LayoutItem<Payload<'_, Span<'_>, Style>, u16>>,
     highlight: &Highlight,
     covered: &Covered,
-) -> Result<(), Error> {
+) -> Result<Option<(u16, u16)>, Error> {
     let mut at = [0, 0];
+    // Where text with the text cursor on it was printed (see [`Style::cursor`]).
+    let mut text_cursor = None;
     let mut bg = Style::new();
     let mut bg_end = 0;
     for item in items {
@@ -575,6 +570,9 @@ fn print_spans(
                 if covered.writable(pos[0], pos[1], item_size[0]) == item_size[0] {
                     term.queue_move_cursor(pos[0], pos[1])?;
                     print_span(term, span, highlight.within(index), highlight.style)?;
+                    if span.1.cursor {
+                        text_cursor = Some((pos[0], pos[1]));
+                    }
                 }
 
                 at[0] = pos[0].saturating_add(item_size[0]);
@@ -586,7 +584,7 @@ fn print_spans(
         }
     }
     blank_until(term, &mut at, [0, size.1], size.0, bg, bg_end, covered)?;
-    Ok(())
+    Ok(text_cursor)
 }
 
 pub(crate) fn print_span(

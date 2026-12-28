@@ -581,7 +581,14 @@ mod tests {
             let x0 = item.pos[0] as usize;
             let y0 = item.pos[1] as usize;
             let item_width = item.size[0] as usize;
+            // The text cursor past the end of the text, on a blank, as a terminal draws a
+            // block cursor.
             let text = match item.data {
+                crate::ui::layout::Payload::Leaf(crate::ui::Span(cow, style))
+                    if style.cursor && cow == " " =>
+                {
+                    "█"
+                }
                 crate::ui::layout::Payload::Leaf(crate::ui::Span(cow, _)) => cow.as_ref(),
                 crate::ui::layout::Payload::Container(_style) => "",
             };
@@ -792,6 +799,7 @@ mod tests {
     fn text_after_the_cursor_stays_put_as_the_cursor_moves_and_is_cut_at_its_end() {
         let line = "abc | Δ longfilter";
         assert_eq!(input_row(line, 0, 12), " abc | Δ lo…");
-        assert_eq!(input_row(line, 3, 12), " abc | Δ lo…");
+        // The terminal's cursor, on the space after `abc`, drawn as a block cursor is.
+        assert_eq!(input_row(line, 3, 12), " abc█| Δ lo…");
     }
 }

@@ -174,6 +174,36 @@ fn files_command_is_the_one_chosen_by_what_is_installed() {
     assert_eq!(finder.input.trim(), format!("{} | Δ █", chosen["files"]));
 }
 
+/// The text cursor is the terminal's own, so that it has the shape the user's terminal gives it,
+/// shown where typing goes, with the char under it drawn as any other; with nothing to type in it
+/// is hidden.
+#[test]
+fn the_text_cursor_is_the_terminals_own() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_file_command(&mut ctx, "ls zz-*");
+    assert_eq!(ctx.text_cursor(), None);
+
+    ctx.update(&mut app, keys(".zz<left>"));
+
+    let ((x, y), cell) = ctx.text_cursor().expect("the terminal's cursor is shown");
+    assert_eq!(cell.symbol, "z");
+    assert!(
+        !cell.modifier.contains(crate::style::Modifier::REVERSED),
+        "{cell:?}"
+    );
+    let row: String = ctx
+        .redact_buffer()
+        .lines()
+        .nth(y as usize)
+        .unwrap()
+        .chars()
+        .collect();
+    assert_eq!(row.chars().nth(x as usize - 1), Some('z'), "{row}");
+
+    ctx.update(&mut app, keys("<esc>"));
+    assert_eq!(ctx.text_cursor(), None);
+}
+
 /// The input row is the line: the finder's command piped to its filter.
 #[test]
 fn the_input_row_is_the_line() {

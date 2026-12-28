@@ -782,7 +782,7 @@ impl From<&StyleConfigEntry> for Style {
             fg: val.fg,
             bg: val.bg,
             add_modifier: val.mods.unwrap_or(Modifier::empty()),
-            sub_modifier: Modifier::empty(),
+            ..Style::new()
         }
     }
 }
@@ -793,7 +793,7 @@ impl From<&SymbolStyleConfigEntry> for Style {
             fg: val.fg,
             bg: val.bg,
             add_modifier: val.mods.unwrap_or(Modifier::empty()),
-            sub_modifier: Modifier::empty(),
+            ..Style::new()
         }
     }
 }
