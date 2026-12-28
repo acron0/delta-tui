@@ -171,9 +171,7 @@ pub(super) const RG: Program = Program {
 pub(super) fn model(argv: &[String]) -> Result<Model, String> {
     let parsed = parse(&RG, argv, 1)?;
     if parsed.has(FILES) {
-        let mut model = parsed.model(Output::Paths);
-        model.runs_commands = parsed.runs_commands;
-        return Ok(model);
+        return Ok(parsed.model(Output::Paths));
     }
     Ok(parsed.searching(Output::Matches).0)
 }
@@ -262,8 +260,15 @@ mod tests {
 
     #[test]
     fn a_preprocessor_runs_commands() {
-        assert!(ok("rg --pre pdftotext foo").runs_commands);
-        assert!(!ok("rg foo").runs_commands);
+        assert_eq!(
+            ok("rg --pre pdftotext foo").side_effect,
+            Some(super::super::SideEffect {
+                program: "rg",
+                option: "--pre".to_owned(),
+                changes_files: false
+            })
+        );
+        assert_eq!(ok("rg foo").side_effect, None);
     }
 
     /// An option the model doesn't know is taken as a flag: the rest of the command line is read
@@ -277,10 +282,7 @@ mod tests {
 
     #[test]
     fn an_option_missing_its_value_is_an_error() {
-        assert_eq!(
-            err("rg -A"),
-            "rg's option -A needs a value: add one after it"
-        );
+        assert_eq!(err("rg -A"), "rg's -A needs a value");
     }
 
     /// Every long option `rg --help` mentions is in the table, but for find's `--print0`,

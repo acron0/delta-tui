@@ -92,10 +92,11 @@ pub(crate) fn finder_screen(
         }
         None => {
             let line = first_line(&definition.source, &definition.query, exact);
-            let parsed = line::parse(line.text()).map_err(|error| format!("{name}: {error}"))?;
+            let parsed = line::parse(line.text())
+                .map_err(|why| format!("{name}: {}", run::Refusal::Line(why).message()))?;
             // The app's own command, which runs without enter as its user chose it.
             let job = run::live(&parsed, &definition.source)
-                .map_err(|error| format!("{name}: {error}"))?;
+                .map_err(|refusal| format!("{name}: {}", refusal.message()))?;
             let runs = list::Runs {
                 root: root.clone(),
                 dir: String::new(),
@@ -114,9 +115,10 @@ pub(crate) fn finder_screen(
         // A command given on the command line runs as if enter were pressed on it.
         Some(Given::Command { command, dir }) => {
             let line = with_filter(&command, exact);
-            let parsed = line::parse(line.text()).map_err(|error| format!("{name}: {error}"))?;
-            let job = run::live(&parsed, &definition.source)
-                .map_err(|why| run::refused(&command, &why))?;
+            let parsed =
+                line::parse(line.text()).map_err(|why| run::Refusal::Line(why).message())?;
+            let job =
+                run::live(&parsed, &definition.source).map_err(|refusal| refusal.message())?;
             let runs = list::Runs {
                 root: root.clone(),
                 dir,

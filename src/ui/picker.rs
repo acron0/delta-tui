@@ -94,6 +94,13 @@ pub(crate) fn layout_finder_list<'a>(
         Some(tree) => (tree.cursor(), tree.rows().len()),
         None => (list.cursor(), list.matched_count()),
     };
+    // Why the line won't run takes the place of the items, dimmed as the box around the line is.
+    if let Some(refusal) = finder.refusal().filter(|_| tree.is_none()) {
+        let style = Style::from(&config.style.separator);
+        layout_row(layout, &[(refusal, style)], &[], None, false, config, width);
+        layout_blank_rows(layout, rows.saturating_sub(1));
+        return;
+    }
     // What a command that failed said comes first, and leaves the items the rest.
     let failure = list.failure().filter(|_| tree.is_none());
     let error_style = Style::from(&config.style.error_msg);

@@ -90,9 +90,9 @@ pub(crate) struct Word {
     pub(crate) span: Range<usize>,
     /// Where typing at the end of its text goes: before its closing quote, if it ends with one.
     pub(crate) text_end: usize,
-    /// Whether the shell would make it something else: a `$` before a name, `{` or `(`, a
-    /// backtick, or outside quotes a glob or a leading `~`.
-    pub(crate) expands: bool,
+    /// Where the shell would make it something else, the first char that makes it so: a `$`
+    /// before a name, `{` or `(`, a backtick, or outside quotes a glob's char or a leading `~`.
+    pub(crate) expands: Option<char>,
 }
 
 /// A part of a command line.
@@ -119,7 +119,9 @@ impl Token {
     /// Whether the shell reads `self` as it reads `other`: the same word, or the same operator.
     pub(crate) fn same_as(&self, other: &Token) -> bool {
         match (self, other) {
-            (Token::Word(a), Token::Word(b)) => a.value == b.value && a.expands == b.expands,
+            (Token::Word(a), Token::Word(b)) => {
+                a.value == b.value && a.expands.is_some() == b.expands.is_some()
+            }
             (Token::Pipe(_), Token::Pipe(_)) => true,
             (Token::Operator { text: a, .. }, Token::Operator { text: b, .. }) => a == b,
             _ => false,
@@ -133,7 +135,16 @@ const OPERATORS: [&str; 19] = [
     ")", "\n",
 ];
 
-const UNCLOSED: &str = "The line has a quote that isn't closed: close it";
+/// What is wrong with a line in which `c`, closing a quote or substitution, is missing.
+fn unclosed(c: char) -> String {
+    match c {
+        '`' => "a backtick isn't closed",
+        '}' => "a ${ isn't closed",
+        ')' => "a $( isn't closed",
+        _ => "a quote isn't closed",
+    }
+    .to_owned()
+}
 
 /// The parts of `line`, or what is wrong with it: a quote or substitution not closed. A `#`
 /// starting a word starts a comment, which is taken as an operator to the end of the line.
@@ -181,7 +192,7 @@ fn operator_at(chars: &[char]) -> Option<usize> {
 /// The word starting at `start`, which is not a space or an operator.
 fn word_at(chars: &[char], start: usize) -> Result<Word, String> {
     let mut value = String::new();
-    let mut expands = false;
+    let mut expands = None;
     let mut closed_by_quote = false;
     let mut i = start;
     while i < chars.len()
@@ -202,7 +213,7 @@ fn word_at(chars: &[char], start: usize) -> Result<Word, String> {
                 i += 1;
                 loop {
                     match chars.get(i) {
-                        None => return Err(UNCLOSED.to_owned()),
+                        None => return Err(unclosed('"')),
                         Some('"') => break,
                         Some('\\') if chars.get(i + 1).is_some_and(|c| "$`\"\\\n".contains(*c)) => {
                             value.push(chars[i + 1]);
@@ -210,7 +221,9 @@ fn word_at(chars: &[char], start: usize) -> Result<Word, String> {
                         }
                         Some('$' | '`') => {
                             let end = expansion_end(chars, i)?;
-                            expands |= end > i + 1;
+                            if end > i + 1 {
+                                expands = expands.or(Some(chars[i]));
+                            }
                             value.extend(&chars[i..end]);
                             i = end;
                         }
@@ -231,17 +244,19 @@ fn word_at(chars: &[char], start: usize) -> Result<Word, String> {
             }
             '$' | '`' => {
                 let end = expansion_end(chars, i)?;
-                expands |= end > i + 1;
+                if end > i + 1 {
+                    expands = expands.or(Some(c));
+                }
                 value.extend(&chars[i..end]);
                 i = end;
             }
             '*' | '?' | '[' | '{' => {
-                expands = true;
+                expands = expands.or(Some(c));
                 value.push(c);
                 i += 1;
             }
             '~' if i == start => {
-                expands = true;
+                expands = Some(c);
                 value.push(c);
                 i += 1;
             }
@@ -260,13 +275,14 @@ fn word_at(chars: &[char], start: usize) -> Result<Word, String> {
     })
 }
 
-/// The index of the first `c` from `from`, or that a quote isn't closed.
+/// The index of the first `c` from `from`, or that the quote or substitution it closes isn't
+/// closed.
 fn find(chars: &[char], from: usize, c: char) -> Result<usize, String> {
     chars[from.min(chars.len())..]
         .iter()
         .position(|&other| other == c)
         .map(|at| from + at)
-        .ok_or_else(|| UNCLOSED.to_owned())
+        .ok_or_else(|| unclosed(c))
 }
 
 /// Where the expansion at `at`, a `$` or a backtick, ends: after a substitution, a `${…}`, or
@@ -308,7 +324,7 @@ fn substitution_end(chars: &[char], open: usize) -> Result<usize, String> {
         }
         i += 1;
     }
-    Err(UNCLOSED.to_owned())
+    Err(unclosed(')'))
 }
 
 /// What a line runs, and how it filters what is listed.
@@ -335,8 +351,7 @@ pub(crate) struct Filter {
     pub(crate) stop: usize,
 }
 
-const FILTER_LAST: &str =
-    "Δ filters what a finder lists, so it can only be the last command in the line";
+const FILTER_LAST: &str = "Δ must come last";
 
 /// What `line` runs and filters with, or what is wrong with it.
 pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
@@ -376,7 +391,7 @@ pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
     let words = command_tokens
         .iter()
         .map(|token| match token {
-            Token::Word(word) if !word.expands => Some(word.clone()),
+            Token::Word(word) if word.expands.is_none() => Some(word.clone()),
             _ => None,
         })
         .collect::<Option<Vec<Word>>>()
@@ -427,11 +442,10 @@ fn filter(arguments: &[Token], len: usize) -> Result<Filter, String> {
     let mut words = vec![];
     for token in arguments {
         match token {
-            Token::Word(word) if word.expands => {
-                return Err(
-                    "Δ's terms are as they are written: quote a $, backtick or glob in them"
-                        .to_owned(),
-                );
+            Token::Word(Word {
+                expands: Some(c), ..
+            }) => {
+                return Err(format!("Δ's terms can't use the shell's {c}"));
             }
             Token::Word(word) => words.push(word),
             _ => return Err(FILTER_LAST.to_owned()),
@@ -447,7 +461,7 @@ fn filter(arguments: &[Token], len: usize) -> Result<Filter, String> {
             "--" if options => options = false,
             option if options && option.starts_with('-') && option.len() > 1 => {
                 return Err(format!(
-                    "Δ has no option {option}: put -- before a term starting with -"
+                    "Δ has no option {option}. Put -- before a term starting with -"
                 ));
             }
             _ => {
@@ -522,7 +536,7 @@ mod tests {
                 other => panic!("{other:?}"),
             })
             .collect();
-        assert!(read.iter().all(|word| !word.expands), "{line}");
+        assert!(read.iter().all(|word| word.expands.is_none()), "{line}");
         assert_eq!(
             read.iter().map(|word| &word.value).collect::<Vec<_>>(),
             given
@@ -555,18 +569,28 @@ mod tests {
             words("echo $(echo $(a) ')') x"),
             ["echo", "$(echo $(a) ')')", "x"]
         );
-        assert!(word("echo $(ls)", 1).expands);
+        assert_eq!(word("echo $(ls)", 1).expands, Some('$'));
     }
 
     #[test]
     fn a_word_expands_if_the_shell_would_change_it() {
-        for line in [
-            "$HOME", "${x}", "$1", "a*", "?", "[ab]", "~/x", "{a,b}", "\"$x\"", "`x`",
+        for (line, at) in [
+            ("$HOME", '$'),
+            ("${x}", '$'),
+            ("$1", '$'),
+            ("a*", '*'),
+            ("?", '?'),
+            ("[ab]", '['),
+            ("~/x", '~'),
+            ("{a,b}", '{'),
+            ("\"$x\"", '$'),
+            ("`x`", '`'),
+            ("'a'*$x", '*'),
         ] {
-            assert!(word(line, 0).expands, "{line}");
+            assert_eq!(word(line, 0).expands, Some(at), "{line}");
         }
         for line in ["'$HOME'", "'a*'", "foo$", "a~", "\\*", "'{a,b}'", "^ab"] {
-            assert!(!word(line, 0).expands, "{line}");
+            assert_eq!(word(line, 0).expands, None, "{line}");
         }
     }
 
@@ -582,9 +606,16 @@ mod tests {
 
     #[test]
     fn a_quote_that_is_not_closed_is_an_error() {
-        assert!(lex("rg 'foo").is_err());
-        assert!(lex("rg \"foo").is_err());
-        assert!(lex("echo $(ls").is_err());
+        for (line, said) in [
+            ("rg 'foo", "a quote isn't closed"),
+            ("rg \"foo", "a quote isn't closed"),
+            ("echo $(ls", "a $( isn't closed"),
+            ("echo $(ls ')", "a quote isn't closed"),
+            ("echo ${x", "a ${ isn't closed"),
+            ("echo `ls", "a backtick isn't closed"),
+        ] {
+            assert_eq!(lex(line), Err(said.to_owned()), "{line}");
+        }
     }
 
     #[test]
@@ -659,9 +690,14 @@ mod tests {
 
     #[test]
     fn delta_filters_only_as_the_last_command_and_with_terms_as_written() {
-        assert!(parse("Δ x | rg foo").is_err());
-        assert!(parse("rg foo | Δ x | head").is_err());
-        assert!(parse("rg foo | Δ $x").is_err());
-        assert!(parse("rg foo | Δ x > out").is_err());
+        for (line, said) in [
+            ("Δ x | rg foo", "Δ must come last"),
+            ("rg foo | Δ x | head", "Δ must come last"),
+            ("rg foo | Δ x > out", "Δ must come last"),
+            ("rg foo | Δ $x", "Δ's terms can't use the shell's $"),
+            ("rg foo | Δ 'a' b*", "Δ's terms can't use the shell's *"),
+        ] {
+            assert_eq!(parse(line), Err(said.to_owned()), "{line}");
+        }
     }
 }

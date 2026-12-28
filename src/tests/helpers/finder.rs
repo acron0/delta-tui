@@ -56,6 +56,8 @@ impl FinderState {
             },
             cursor_row: match tree {
                 Some(tree) => tree.cursor().checked_sub(tree.shown_from()),
+                // Why the line won't run is shown in place of the items.
+                None if finder.refusal().is_some() => None,
                 None => {
                     let failure = finder.list.failure().map_or(0, |text| text.lines().count());
                     (finder.list.matched_count() > 0)

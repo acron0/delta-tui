@@ -356,11 +356,11 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 # section_header = { bg = "light green", mods = "UNDERLINED|ITALIC" }
 
 # The line between the screen and what is drawn under it: a menu, a prompt, or
-# the log of commands run.
+# the log of commands run. Also a finder's box and list while its line won't run.
 separator = { mods = "DIM" }
-# The box of heavy lines around a finder's line while it runs again as it is edited. While its
-# command may do more than read, and won't run, the box is of light lines dimmed as the
-# separator is.
+# The box of heavy lines around a finder's line while it runs again as it is edited. While the
+# line won't run, the box is of light lines in the separator's style, and the list says why in
+# that style too.
 finder_live = { fg = "green", mods = "BOLD" }
 
 # A message saying what was done.

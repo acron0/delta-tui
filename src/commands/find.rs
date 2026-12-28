@@ -8,7 +8,7 @@
 //! an argument, so that an argument is not read as a primary; an argument of a primary it does
 //! not know that looks like one of those it knows (`-name -delete`) is read as that primary.
 
-use super::{Model, Output};
+use super::{Model, Output, SideEffect};
 
 /// Leading options that take the next word as their value: GNU's `-D debugopts` and BSD's
 /// `-f path`. GNU's `-O<level>` is one word.
@@ -20,12 +20,10 @@ const LEADING: [&str; 8] = ["-H", "-L", "-P", "-E", "-s", "-x", "-X", "-d"];
 /// Primaries that print something other than one path per line.
 const NOT_ROWS: [&str; 5] = ["-print0", "-printf", "-ls", "--help", "--version"];
 
-/// Primaries that run commands or write files.
-const RUNS: [&str; 9] = [
-    "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
-];
+/// Primaries that change files: delete them, or write what they print to one.
+const CHANGES_FILES: [&str; 5] = ["-delete", "-fprint", "-fprint0", "-fprintf", "-fls"];
 
-/// Primaries whose arguments are a command, ended by `;` or `{} +`.
+/// Primaries that run commands: their arguments are a command, ended by `;` or `{} +`.
 const COMMANDS: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
 
 /// Primaries that take one argument (GNU's and BSD's). `-newerXY` is matched by its prefix.
@@ -97,8 +95,13 @@ pub(super) fn model(argv: &[String]) -> Result<Model, String> {
         if NOT_ROWS.contains(&word) {
             model.output = Output::NotRows;
         }
-        if RUNS.contains(&word) {
-            model.runs_commands = true;
+        let changes_files = CHANGES_FILES.contains(&word);
+        if changes_files || COMMANDS.contains(&word) {
+            model.side_effect.get_or_insert_with(|| SideEffect {
+                program: "find",
+                option: word.to_owned(),
+                changes_files,
+            });
         }
         if COMMANDS.contains(&word) {
             for argument in words.by_ref() {
@@ -142,20 +145,29 @@ mod tests {
     }
 
     #[test]
-    fn some_primaries_run_commands() {
-        for command in [
-            "find . -name x -exec rm {} ;",
-            "find . -execdir rm {} +",
-            "find . -ok rm {} ;",
-            "find . -okdir rm {} ;",
-            "find . -delete",
-            "find . -fprint out",
-            "find . -fprint0 out",
-            "find . -fprintf out %p",
-            "find . -fls out",
+    fn some_primaries_run_commands_or_change_files() {
+        for (command, option, changes_files) in [
+            ("find . -name x -exec rm {} ;", "-exec", false),
+            ("find . -execdir rm {} +", "-execdir", false),
+            ("find . -ok rm {} ;", "-ok", false),
+            ("find . -okdir rm {} ;", "-okdir", false),
+            ("find . -delete", "-delete", true),
+            ("find . -fprint out", "-fprint", true),
+            ("find . -fprint0 out", "-fprint0", true),
+            ("find . -fprintf out %p", "-fprintf", true),
+            ("find . -fls out", "-fls", true),
+            ("find . -fls out -exec rm {} ;", "-fls", true),
         ] {
             let model = ok(command);
-            assert!(model.runs_commands, "{command}");
+            assert_eq!(
+                model.side_effect,
+                Some(SideEffect {
+                    program: "find",
+                    option: option.to_owned(),
+                    changes_files
+                }),
+                "{command}"
+            );
             assert_eq!(model.output, Output::Paths, "{command}");
         }
     }
@@ -165,7 +177,11 @@ mod tests {
         assert_eq!(
             ok("find . -exec echo -print0 ; -name x"),
             Model {
-                runs_commands: true,
+                side_effect: Some(SideEffect {
+                    program: "find",
+                    option: "-exec".to_owned(),
+                    changes_files: false
+                }),
                 ..printing(Output::Paths, None)
             }
         );

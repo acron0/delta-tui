@@ -73,7 +73,6 @@ pub(super) fn model(argv: &[String]) -> Result<Model, String> {
     let parsed = parse(&FD, argv, 1)?;
     Ok(Model {
         pattern: parsed.positionals.first().copied(),
-        runs_commands: parsed.runs_commands,
         base: parsed.value("-C").map(str::to_owned),
         ..parsed.model(Output::Paths)
     })
@@ -81,6 +80,7 @@ pub(super) fn model(argv: &[String]) -> Result<Model, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::SideEffect;
     use super::super::tests::{assert_knows, help, long_options, ok, printing};
     use super::*;
 
@@ -93,24 +93,33 @@ mod tests {
         assert_eq!(ok("fd -tf -- -foo"), printing(Output::Paths, Some(3)));
     }
 
+    /// A side effect of fd's, running `option`.
+    fn running(option: &str) -> Option<SideEffect> {
+        Some(SideEffect {
+            program: "fd",
+            option: option.to_owned(),
+            changes_files: false,
+        })
+    }
+
     #[test]
     fn exec_runs_commands() {
         assert_eq!(
             ok("fd -x rm"),
             Model {
-                runs_commands: true,
+                side_effect: running("-x"),
                 ..printing(Output::Paths, None)
             }
         );
         assert_eq!(
             ok("fd foo -X rm -f"),
             Model {
-                runs_commands: true,
+                side_effect: running("-X"),
                 ..printing(Output::Paths, Some(1))
             }
         );
         let model = ok("fd --exec rm {} ; -e rs foo");
-        assert!(model.runs_commands);
+        assert_eq!(model.side_effect, running("--exec"));
         assert_eq!(model.pattern, Some(7));
     }
 

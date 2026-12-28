@@ -45,10 +45,11 @@ pub(crate) struct Model {
     /// pattern positional. None when there is none (rg -f FILE, rg --files, fd with no
     /// pattern, find, ls, git ls-files).
     pub(crate) pattern: Option<usize>,
-    /// Whether it runs other commands or writes files (fd -x/--exec/-X/--exec-batch, find
-    /// -exec/-execdir/-ok/-okdir/-delete/-fprint/-fprint0/-fprintf/-fls, git grep
-    /// -O/--open-files-in-pager, rg --pre and --hostname-bin).
-    pub(crate) runs_commands: bool,
+    /// The first option that makes it run other commands or change files, if any does (fd
+    /// -x/--exec/-X/--exec-batch, find -exec/-execdir/-ok/-okdir/-delete/-fprint/-fprint0/
+    /// -fprintf/-fls, git grep -O/--open-files-in-pager, rg --pre and --hostname-bin, git's own
+    /// -c/--config-env/--exec-path/-p).
+    pub(crate) side_effect: Option<SideEffect>,
     /// The directory its paths are relative to, relative to where it runs, when that is not
     /// where it runs: `ls src` prints `main.rs` for `src/main.rs`, so Some("src").
     pub(crate) base: Option<String>,
@@ -59,36 +60,96 @@ pub(crate) struct Model {
     pub(crate) unknown_options: Vec<String>,
 }
 
-/// The model of `argv`, if its program is one modelled here (rg, grep, git grep, git ls-files,
-/// fd or fdfind, find, ls; the program as [`program`] has it, so `/usr/bin/rg` is rg and `./rg`
-/// is not), or what is wrong: an option missing its value, as
-/// `Err("rg's option -A needs a value: add one after it")`. An option the model doesn't know is
-/// taken as a flag (`Model::unknown_options`). `None` for any other program (including any git
-/// subcommand other than grep and ls-files).
+/// An option that makes a command do more than print: run other commands, or change files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SideEffect {
+    /// The program, as messages say it: `rg`, `git grep`, or `git` for git's own options.
+    pub(crate) program: &'static str,
+    /// The option as it is given: `--pre`, `-x`, `-delete`.
+    pub(crate) option: String,
+    /// Whether it changes files, rather than running other commands.
+    pub(crate) changes_files: bool,
+}
+
+/// A program modelled here: its name, as a command line runs it (a git subcommand after `git`),
+/// and the model of a command line running it, whose arguments to it start at the index given.
+struct Modelled {
+    name: &'static str,
+    model: fn(&[String], usize) -> Result<Model, String>,
+}
+
+/// Every program modelled here.
+const MODELLED: [Modelled; 7] = [
+    Modelled {
+        name: "rg",
+        model: |argv, _| rg::model(argv),
+    },
+    Modelled {
+        name: "grep",
+        model: |argv, _| grep::model(argv),
+    },
+    Modelled {
+        name: "git grep",
+        model: git_grep::model,
+    },
+    Modelled {
+        name: "git ls-files",
+        model: git_ls_files::model,
+    },
+    Modelled {
+        name: "fd",
+        model: |argv, _| fd::model(argv),
+    },
+    Modelled {
+        name: "find",
+        model: |argv, _| find::model(argv),
+    },
+    Modelled {
+        name: "ls",
+        model: |argv, _| ls::model(argv),
+    },
+];
+
+/// The names of the programs modelled here, as a sentence lists them: `rg, grep, …, find and
+/// ls`.
+pub(crate) fn modelled() -> String {
+    let names: Vec<&str> = MODELLED.iter().map(|modelled| modelled.name).collect();
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// The model of `argv`, if its program is one modelled here ([`MODELLED`], with fdfind as fd;
+/// the program as [`program`] has it, so `/usr/bin/rg` is rg and `./rg` is not), or what is
+/// wrong: an option missing its value, as `Err("rg's -A needs a value")`. An option the model
+/// doesn't know is taken as a flag (`Model::unknown_options`). `None` for any other program
+/// (including any git subcommand other than grep and ls-files).
 pub(crate) fn model(argv: &[String]) -> Option<Result<Model, String>> {
-    let program = program(argv.first()?)?;
-    Some(match program {
-        "rg" => rg::model(argv),
-        "grep" => grep::model(argv),
-        "fd" | "fdfind" => fd::model(argv),
-        "find" => find::model(argv),
-        "ls" => ls::model(argv),
+    let program = match program(argv.first()?)? {
+        "fdfind" => "fd",
+        program => program,
+    };
+    let (name, start) = match program {
         "git" => {
             let at = crate::calling_process::subcommand_at(argv)?;
-            let subcommand = match argv[at].as_str() {
-                "grep" => git_grep::model(argv, at + 1),
-                "ls-files" => git_ls_files::model(argv, at + 1),
-                _ => return None,
-            };
-            subcommand.and_then(|mut model| {
-                let own = parse(&GIT, &argv[..at], 1)?;
-                model.runs_commands |= own.runs_commands;
-                model.unknown_options.extend(own.unknown_options);
-                Ok(model)
-            })
+            (format!("git {}", argv[at]), at + 1)
         }
-        _ => return None,
-    })
+        program => (program.to_owned(), 1),
+    };
+    let modelled = MODELLED.iter().find(|modelled| modelled.name == name)?;
+    let model = (modelled.model)(argv, start);
+    if program != "git" {
+        return Some(model);
+    }
+    Some(model.and_then(|mut model| {
+        let own = parse(&GIT, &argv[..start - 1], 1)?;
+        // git's own options come first.
+        model.side_effect = own.side_effect.or(model.side_effect);
+        model.unknown_options.extend(own.unknown_options);
+        Ok(model)
+    }))
 }
 
 /// The name of the program `word`, a command line's first word, runs: its file name (without
@@ -146,12 +207,22 @@ const GIT: Program = Program {
     operators: &[],
 };
 
+impl SideEffect {
+    /// What it does, as a sentence says it after the option: `runs other commands`.
+    pub(crate) fn does(&self) -> &'static str {
+        match self.changes_files {
+            true => "changes files",
+            false => "runs other commands",
+        }
+    }
+}
+
 impl Model {
     fn new(output: Output) -> Self {
         Self {
             output,
             pattern: None,
-            runs_commands: false,
+            side_effect: None,
             base: None,
             unknown_options: vec![],
         }
@@ -166,34 +237,60 @@ pub(crate) struct Checked {
     pub(crate) model: Model,
 }
 
+/// Why a command may not run without the user's say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Unchecked {
+    /// Its program is not one modelled here.
+    Program,
+    /// An option the model of `program` (as messages say it: `rg`, `git grep`) doesn't know.
+    UnknownOption { program: String, option: String },
+    /// An option that runs other commands or changes files.
+    SideEffect(SideEffect),
+    /// What is wrong with the command line, which no shell would run as meant: an option
+    /// missing its value, as `rg's -A needs a value`.
+    Wrong(String),
+    /// What rg's config gives that delta tui can't be sure only reads, as `rg's config gives
+    /// --pre=sh, which runs other commands`.
+    Config(String),
+    /// rg's config can't be read.
+    Unread(String),
+}
+
 /// `argv` checked to only read, so that it may run again on every edit of a finder's line, or
 /// why it may not: a program delta tui has no model of, an option its model doesn't know, or
 /// one that runs other commands or changes files. What runs is what was checked: rg's config,
 /// from `RIPGREP_CONFIG_PATH`, is checked too, and given in the argv to run, after
 /// `--no-config`; and a grep or git grep is given `-n` if it needs it (see [`numbered`]).
-pub(crate) fn check(argv: &[String]) -> Result<Checked, String> {
+pub(crate) fn check(argv: &[String]) -> Result<Checked, Unchecked> {
     let config = std::env::var_os("RIPGREP_CONFIG_PATH").map(|path| {
         std::fs::read_to_string(&path)
-            .map_err(|e| format!("Couldn't read rg's config {}: {e}", path.to_string_lossy()))
+            .map_err(|e| format!("couldn't read rg's config {}: {e}", path.to_string_lossy()))
     });
     checked(argv, config)
 }
 
 /// [`check`], with rg's config file's text, if there is one.
-fn checked(argv: &[String], rg_config: Option<Result<String, String>>) -> Result<Checked, String> {
+fn checked(
+    argv: &[String],
+    rg_config: Option<Result<String, String>>,
+) -> Result<Checked, Unchecked> {
     let argv = &numbered(argv);
     let program = argv.first().map_or("", String::as_str);
-    let model =
-        model(argv).ok_or_else(|| format!("delta tui doesn't know what {program} does"))??;
+    let model = model(argv)
+        .ok_or(Unchecked::Program)?
+        .map_err(Unchecked::Wrong)?;
     if let Some(option) = model.unknown_options.first() {
         let name = match crate::calling_process::subcommand_at(argv) {
             Some(at) => format!("{program} {}", argv[at]),
             None => program.to_owned(),
         };
-        return Err(format!("delta tui doesn't know {name}'s option {option}"));
+        return Err(Unchecked::UnknownOption {
+            program: name,
+            option: option.clone(),
+        });
     }
-    if model.runs_commands {
-        return Err("it runs other commands or changes files".to_owned());
+    if let Some(side_effect) = model.side_effect {
+        return Err(Unchecked::SideEffect(side_effect));
     }
     let reads_config =
         self::program(program) == Some("rg") && !argv.iter().any(|arg| arg == "--no-config");
@@ -203,22 +300,22 @@ fn checked(argv: &[String], rg_config: Option<Result<String, String>>) -> Result
             model,
         });
     };
-    let given = rg_config_arguments(&config?);
+    let given = rg_config_arguments(&config.map_err(Unchecked::Unread)?);
     // The config's options are checked as they are read, so that what is wrong is said of the
     // words that make it so.
     let mut good = 0;
     for read in 1..=given.len() {
         let words = [&argv[..1], &given[..read]].concat();
         match self::model(&words) {
-            Some(Ok(model)) if model.runs_commands || !model.unknown_options.is_empty() => {
-                return Err(format!(
+            Some(Ok(model)) if model.side_effect.is_some() || !model.unknown_options.is_empty() => {
+                return Err(Unchecked::Config(format!(
                     "rg's config gives {}, which {}",
                     given[good..read].join(" "),
-                    match model.runs_commands {
-                        true => "runs other commands or changes files",
-                        false => "delta tui doesn't know",
+                    match model.side_effect {
+                        Some(side_effect) => side_effect.does(),
+                        None => "delta tui doesn't know",
                     }
-                ));
+                )));
             }
             Some(Ok(_)) => good = read,
             _ => {}
@@ -233,14 +330,13 @@ fn checked(argv: &[String], rg_config: Option<Result<String, String>>) -> Result
     .concat();
     let model = self::model(&argv)
         .expect("rg is modelled")
-        .map_err(|error| format!("With rg's config: {error}"))?;
+        .map_err(|error| Unchecked::Wrong(format!("with rg's config, {error}")))?;
     // An option at the config's end that takes a value takes the line's first word.
-    if model.runs_commands || !model.unknown_options.is_empty() {
-        return Err(format!(
-            "rg's config ends with {}, which takes the line's next word as its value: remove it \
-             from the config",
+    if model.side_effect.is_some() || !model.unknown_options.is_empty() {
+        return Err(Unchecked::Config(format!(
+            "rg's config ends with {}, which takes the line's next word as its value",
             given.last().map_or("", String::as_str),
-        ));
+        )));
     }
     Ok(Checked { argv, model })
 }
@@ -428,7 +524,8 @@ struct Parsed {
     pattern_file: bool,
     paths: bool,
     not_rows: bool,
-    runs_commands: bool,
+    /// The first option given that runs other commands.
+    side_effect: Option<SideEffect>,
     /// The options that are not ones the model knows (see [`Model::unknown_options`]).
     unknown_options: Vec<String>,
 }
@@ -465,7 +562,7 @@ impl Parsed {
     /// The model of what it prints, if not `default` (see [`Parsed::output`]).
     fn model(&self, default: Output) -> Model {
         Model {
-            runs_commands: self.runs_commands,
+            side_effect: self.side_effect.clone(),
             unknown_options: self.unknown_options.clone(),
             ..Model::new(self.output(default))
         }
@@ -488,14 +585,26 @@ impl Parsed {
         (model, operands)
     }
 
-    /// Take in `opt`, given with `value` and the index in argv of the word it is in, if it takes
-    /// one.
-    fn apply(&mut self, opt: &'static Opt, value: Option<(usize, String)>) {
+    /// Take in `opt`, an option of `program` given as `option`, with `value` and the index in
+    /// argv of the word it is in, if it takes one.
+    fn apply(
+        &mut self,
+        program: &Program,
+        opt: &'static Opt,
+        option: &str,
+        value: Option<(usize, String)>,
+    ) {
         match opt.effect {
-            Effect::No | Effect::Command => {}
+            Effect::No => {}
             Effect::Paths => self.paths = true,
             Effect::NotRows => self.not_rows = true,
-            Effect::RunsCommands => self.runs_commands = true,
+            Effect::RunsCommands | Effect::Command => {
+                self.side_effect.get_or_insert_with(|| SideEffect {
+                    program: program.name,
+                    option: option.to_owned(),
+                    changes_files: false,
+                });
+            }
             Effect::Pattern => {
                 if let Some((at, _)) = &value {
                     self.pattern.get_or_insert(*at);
@@ -527,7 +636,7 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
             options_end = true;
             continue;
         }
-        let (opt, value) = if let Some(long) = word.strip_prefix("--") {
+        let (opt, option, value) = if let Some(long) = word.strip_prefix("--") {
             let (name, attached) = match long.split_once('=') {
                 Some((name, value)) => (name, Some(value)),
                 None => (long, None),
@@ -538,16 +647,13 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
             };
             let value = match (opt.value, attached) {
                 (Value::No, Some(_)) => {
-                    return Err(format!(
-                        "{}'s option --{name} takes no value: remove what follows its =",
-                        program.name
-                    ));
+                    return Err(format!("{}'s --{name} takes no value", program.name));
                 }
                 (_, Some(value)) => Some((i - 1, value.to_owned())),
                 (Value::Required, None) => Some(next_value(program, argv, &mut i, word)?),
                 (Value::No | Value::Optional, None) => None,
             };
-            (opt, value)
+            (opt, format!("--{name}"), value)
         } else {
             let cluster = &word[1..];
             let mut last = None;
@@ -557,22 +663,23 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
                     continue;
                 };
                 let rest = &cluster[at + c.len_utf8()..];
+                let option = format!("-{c}");
                 if opt.value == Value::No {
                     if rest.is_empty() {
-                        last = Some((opt, None));
+                        last = Some((opt, option, None));
                     } else {
-                        parsed.apply(opt, None);
+                        parsed.apply(program, opt, &option, None);
                     }
                     continue;
                 }
                 let value = if !rest.is_empty() {
                     Some((i - 1, rest.to_owned()))
                 } else if opt.value == Value::Required {
-                    Some(next_value(program, argv, &mut i, &format!("-{c}"))?)
+                    Some(next_value(program, argv, &mut i, &option)?)
                 } else {
                     None
                 };
-                last = Some((opt, value));
+                last = Some((opt, option, value));
                 break;
             }
             match last {
@@ -580,9 +687,8 @@ fn parse(program: &Program, argv: &[String], start: usize) -> Result<Parsed, Str
                 None => continue,
             }
         };
-        parsed.apply(opt, value);
+        parsed.apply(program, opt, &option, value);
         if opt.effect == Effect::Command {
-            parsed.runs_commands = true;
             while i < argv.len() {
                 i += 1;
                 if argv[i - 1] == ";" {
@@ -601,12 +707,9 @@ fn next_value(
     i: &mut usize,
     option: &str,
 ) -> Result<(usize, String), String> {
-    let value = argv.get(*i).ok_or_else(|| {
-        format!(
-            "{}'s option {option} needs a value: add one after it",
-            program.name
-        )
-    })?;
+    let value = argv
+        .get(*i)
+        .ok_or_else(|| format!("{}'s {option} needs a value", program.name))?;
     *i += 1;
     Ok((*i - 1, value.clone()))
 }
@@ -716,7 +819,7 @@ mod tests {
         shell_words::split(command).unwrap()
     }
 
-    fn check_with(command: &str, rg_config: Option<&str>) -> Result<Vec<String>, String> {
+    fn check_with(command: &str, rg_config: Option<&str>) -> Result<Vec<String>, Unchecked> {
         checked(&argv(command), rg_config.map(|text| Ok(text.to_owned()))).map(|c| c.argv)
     }
 
@@ -733,25 +836,56 @@ mod tests {
         }
     }
 
+    fn side_effect(program: &'static str, option: &str, changes_files: bool) -> Unchecked {
+        Unchecked::SideEffect(SideEffect {
+            program,
+            option: option.to_owned(),
+            changes_files,
+        })
+    }
+
     #[test]
     fn a_command_delta_tui_cannot_be_sure_only_reads_fails() {
-        for (command, said) in [
-            ("vim foo", "delta tui doesn't know what vim does"),
-            ("rg --frob foo", "delta tui doesn't know rg's option --frob"),
-            ("fd -x rm", "it runs other commands or changes files"),
-            ("find . -delete", "it runs other commands or changes files"),
+        for (command, why) in [
+            ("vim foo", Unchecked::Program),
+            ("git log", Unchecked::Program),
+            (
+                "rg --frob foo",
+                Unchecked::UnknownOption {
+                    program: "rg".to_owned(),
+                    option: "--frob".to_owned(),
+                },
+            ),
+            ("fd -x rm", side_effect("fd", "-x", false)),
+            ("find . -delete", side_effect("find", "-delete", true)),
             (
                 "git -c core.pager=x grep foo",
-                "it runs other commands or changes files",
+                side_effect("git", "-c", false),
             ),
             (
-                "git --paginate grep foo",
-                "it runs other commands or changes files",
+                "git --paginate grep -O foo",
+                side_effect("git", "--paginate", false),
             ),
-            ("rg -A", "rg's option -A needs a value: add one after it"),
+            ("git grep -Ovim foo", side_effect("git grep", "-O", false)),
+            (
+                "rg -A",
+                Unchecked::Wrong("rg's -A needs a value".to_owned()),
+            ),
+            (
+                "rg --hidden=x foo",
+                Unchecked::Wrong("rg's --hidden takes no value".to_owned()),
+            ),
         ] {
-            assert_eq!(check_with(command, None), Err(said.to_owned()), "{command}");
+            assert_eq!(check_with(command, None), Err(why), "{command}");
         }
+    }
+
+    #[test]
+    fn the_programs_modelled_are_listed_as_a_sentence_lists_them() {
+        assert_eq!(
+            modelled(),
+            "rg, grep, git grep, git ls-files, fd, find and ls"
+        );
     }
 
     /// grep's and git grep's match rows without line numbers have no line to preview or open at,
@@ -830,9 +964,15 @@ mod tests {
         );
         assert_eq!(
             check_with("rg -e foo", Some("--pre=sh\n")),
-            Err(
-                "rg's config gives --pre=sh, which runs other commands or changes files".to_owned()
-            )
+            Err(Unchecked::Config(
+                "rg's config gives --pre=sh, which runs other commands".to_owned()
+            ))
+        );
+        assert_eq!(
+            check_with("rg -e foo", Some("--frob\n")),
+            Err(Unchecked::Config(
+                "rg's config gives --frob, which delta tui doesn't know".to_owned()
+            ))
         );
         assert_eq!(
             check_with("rg --no-config foo", Some("--pre=sh\n")),
@@ -841,9 +981,11 @@ mod tests {
         assert_eq!(
             checked(
                 &argv("rg foo"),
-                Some(Err("Couldn't read rg's config x: gone".to_owned()))
+                Some(Err("couldn't read rg's config x: gone".to_owned()))
             ),
-            Err("Couldn't read rg's config x: gone".to_owned())
+            Err(Unchecked::Unread(
+                "couldn't read rg's config x: gone".to_owned()
+            ))
         );
         // Only rg reads it.
         assert_eq!(check_with("fd foo", Some("--pre=sh\n")), Ok(argv("fd foo")));

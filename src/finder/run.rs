@@ -5,7 +5,7 @@
 //! that command is checked too.
 
 use super::line::{self, Parsed, Token};
-use crate::commands::Model;
+use crate::commands::{Model, Unchecked};
 
 /// What an app's source contains where a word of the line goes.
 pub(crate) const QUERY: &str = "{query}";
@@ -32,9 +32,66 @@ pub(crate) struct Job {
     pub(crate) model: Option<Model>,
 }
 
+/// Why a finder won't run a line.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Refusal {
+    /// What is wrong with the line, as [`line::parse`] says: a quote not closed, or Δ not last.
+    Line(String),
+    /// Its command is a pipeline.
+    Pipeline,
+    /// Its command uses the shell's syntax: the first token of it, as written (`*`, `$`, `>`).
+    Shell(String),
+    /// Its command fails the check.
+    Unchecked(Unchecked),
+}
+
+impl Refusal {
+    /// What a finder says of a line it won't run, in the list and on enter alike: what is
+    /// wrong, without the command, which the line shows; and, where the user's shell would
+    /// run the line, to run it there.
+    pub(crate) fn message(&self) -> String {
+        let (why, in_shell) = match self {
+            Refusal::Line(why) => (why.clone(), false),
+            Refusal::Pipeline => (
+                "piping to an arbitrary command is not supported".to_owned(),
+                true,
+            ),
+            Refusal::Shell(token) => (format!("it uses the shell's {token}"), true),
+            Refusal::Unchecked(Unchecked::Program) => (
+                format!(
+                    "the only recognized executables are {}",
+                    crate::commands::modelled()
+                ),
+                true,
+            ),
+            Refusal::Unchecked(Unchecked::UnknownOption { program, option }) => (
+                format!("delta tui doesn't know {program}'s option {option}"),
+                true,
+            ),
+            Refusal::Unchecked(Unchecked::SideEffect(side_effect)) => (
+                format!(
+                    "{}'s {} {}",
+                    side_effect.program,
+                    side_effect.option,
+                    side_effect.does()
+                ),
+                true,
+            ),
+            Refusal::Unchecked(Unchecked::Config(why)) => (why.clone(), true),
+            Refusal::Unchecked(Unchecked::Wrong(why) | Unchecked::Unread(why)) => {
+                (why.clone(), false)
+            }
+        };
+        match in_shell {
+            true => format!("Won't run: {why}. Run it in your shell"),
+            false => format!("Won't run: {why}"),
+        }
+    }
+}
+
 /// The job `parsed`'s command is, if a finder may run it, where `source` is the app's source:
 /// none if the line has no command; or why it may not.
-pub(crate) fn live(parsed: &Parsed, source: &str) -> Result<Option<Job>, String> {
+pub(crate) fn live(parsed: &Parsed, source: &str) -> Result<Option<Job>, Refusal> {
     if parsed.command.is_empty() {
         return Ok(None);
     }
@@ -44,9 +101,9 @@ pub(crate) fn live(parsed: &Parsed, source: &str) -> Result<Option<Job>, String>
     let words = parsed
         .words
         .as_ref()
-        .ok_or("it uses the shell's syntax, which delta tui doesn't check")?;
+        .ok_or_else(|| shell_syntax(&parsed.tokens))?;
     let argv: Vec<String> = words.iter().map(|word| word.value.clone()).collect();
-    let checked = crate::commands::check(&argv)?;
+    let checked = crate::commands::check(&argv).map_err(Refusal::Unchecked)?;
     Ok(Some(Job {
         text: parsed.command.clone(),
         exec: Exec::Argv(checked.argv),
@@ -54,9 +111,21 @@ pub(crate) fn live(parsed: &Parsed, source: &str) -> Result<Option<Job>, String>
     }))
 }
 
-/// What to say when the line's `command` may not run, as `why` says.
-pub(crate) fn refused(command: &str, why: &str) -> String {
-    format!("Won't run {command}: {why}. Run it in your shell")
+/// Why a command of `tokens`, which are not words alone that the shell gives as they are, won't
+/// run: the first of them that is not, a pipe or the shell's syntax.
+fn shell_syntax<'a>(tokens: impl IntoIterator<Item = &'a Token>) -> Refusal {
+    let token = tokens.into_iter().find_map(|token| match token {
+        Token::Word(word) => word.expands.map(String::from),
+        Token::Pipe(_) => Some("|".to_owned()),
+        Token::Operator { text, .. } if text.starts_with('#') => Some("#".to_owned()),
+        Token::Operator { text, .. } if text == "\n" => Some("newline".to_owned()),
+        Token::Operator { text, .. } => Some(text.clone()),
+    });
+    match token.as_deref() {
+        Some("|") => Refusal::Pipeline,
+        Some(token) => Refusal::Shell(token.to_owned()),
+        None => unreachable!("a command with no words that expand has words to run"),
+    }
 }
 
 /// Whether `token`, of `source`, is its `{query}`.
@@ -68,7 +137,7 @@ fn is_query(token: &Token, source: &[char]) -> bool {
 /// its `{query}`: one that lists nothing if that word is empty or missing, as then there is
 /// nothing to search for; or why it may not run, if the command the word is in has a model and
 /// fails the check with it. None if `parsed`'s command is something else.
-fn app_job(parsed: &Parsed, source: &str) -> Option<Result<Job, String>> {
+fn app_job(parsed: &Parsed, source: &str) -> Option<Result<Job, Refusal>> {
     let template = line::lex(source).ok()?;
     let source_chars: Vec<char> = source.chars().collect();
     let command = &parsed.tokens;
@@ -86,7 +155,7 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Result<Job, String>> {
                 // The word is missing.
                 n if n + 1 == template.len() => None,
                 n if n == template.len() => match &command[at] {
-                    Token::Word(word) if !word.expands => Some(word.value.clone()),
+                    Token::Word(word) if word.expands.is_none() => Some(word.value.clone()),
                     _ => return None,
                 },
                 _ => return None,
@@ -121,7 +190,7 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Result<Job, String>> {
         .iter()
         .map(|token| match token {
             _ if is_query(token, &source_chars) => query.clone(),
-            Token::Word(word) if !word.expands => Some(word.value.clone()),
+            Token::Word(word) if word.expands.is_none() => Some(word.value.clone()),
             _ => None,
         })
         .collect();
@@ -157,7 +226,7 @@ fn checked_query(
     source: &[char],
     at: usize,
     query: &str,
-) -> Result<Option<crate::commands::Checked>, String> {
+) -> Result<Option<crate::commands::Checked>, Refusal> {
     let ends = |token: &Token| !matches!(token, Token::Word(_));
     let start = template[..at].iter().rposition(ends).map_or(0, |i| i + 1);
     let end = template[at..]
@@ -169,7 +238,7 @@ fn checked_query(
         .iter()
         .map(|token| match token {
             _ if is_query(token, source) => Some(query.to_owned()),
-            Token::Word(word) if !word.expands => Some(word.value.clone()),
+            Token::Word(word) if word.expands.is_none() => Some(word.value.clone()),
             _ => None,
         })
         .collect();
@@ -177,17 +246,21 @@ fn checked_query(
         let modelled = matches!(
             command.first(),
             Some(Token::Word(word))
-                if !word.expands && crate::commands::program(&word.value).is_some()
+                if word.expands.is_none() && crate::commands::program(&word.value).is_some()
         );
         return match modelled {
-            true => Err("it uses the shell's syntax, which delta tui doesn't check".to_owned()),
+            true => Err(shell_syntax(
+                command.iter().filter(|token| !is_query(token, source)),
+            )),
             false => Ok(None),
         };
     };
     if crate::commands::model(&argv).is_none() {
         return Ok(None);
     }
-    crate::commands::check(&argv).map(Some)
+    crate::commands::check(&argv)
+        .map(Some)
+        .map_err(Refusal::Unchecked)
 }
 
 /// Where tab stops the text cursor in `parsed`'s line, whose app's source is `source`: at the
@@ -252,7 +325,7 @@ pub(crate) fn source_error(source: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn live_job(line: &str, source: &str) -> Result<Option<Job>, String> {
+    fn live_job(line: &str, source: &str) -> Result<Option<Job>, Refusal> {
         live(&line::parse(line).unwrap(), source)
     }
 
@@ -367,6 +440,32 @@ mod tests {
         assert!(live_job("printf x a b", "printf x {query}").is_err());
         assert!(live_job("ls | head", "x").is_err());
         assert!(live_job("ls src", "x").unwrap().is_some());
+    }
+
+    /// A line using the shell's syntax won't run, and what is said of it is the first token of
+    /// that syntax, as written; a pipe before any other is a pipeline.
+    #[test]
+    fn a_line_using_the_shells_syntax_says_the_first_token_of_it() {
+        for (line, token) in [
+            ("ls ~/x", "~"),
+            ("ls `pwd`", "`"),
+            ("ls \"$x\" *.rs", "$"),
+            ("ls && ls", "&&"),
+            ("ls 2>&1", ">&"),
+            ("ls # all", "#"),
+            ("ls *.rs | head", "*"),
+        ] {
+            assert_eq!(
+                live_job(line, "x"),
+                Err(Refusal::Shell(token.to_owned())),
+                "{line}"
+            );
+        }
+        assert_eq!(live_job("ls | head > x", "x"), Err(Refusal::Pipeline));
+        assert_eq!(
+            live_job("rg foo *.rs", "rg {query} *.rs").map(|_| ()),
+            Err(Refusal::Shell("*".to_owned()))
+        );
     }
 
     #[test]

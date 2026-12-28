@@ -73,6 +73,9 @@ pub(crate) struct Finder {
     pub(crate) runs_live: bool,
     /// What the line runs once no key is waiting, or after the app's debounce, and when.
     due: Option<(Job, Instant)>,
+    /// Why the line won't run, while it is live and won't: the list shows it in place of its
+    /// rows once typing pauses, as a line that runs would run then.
+    refused: Option<Refused>,
     /// The command whose output the list is: what a job ran, or [`line::STDIN`] for rows piped
     /// in.
     listed: Option<String>,
@@ -88,6 +91,14 @@ pub(crate) struct Finder {
     pub(crate) tree: Option<Tree>,
     /// The list's version the tree was last made from.
     tree_of: (u64, usize),
+}
+
+/// Why a live line won't run, and whether the list shows it yet.
+struct Refused {
+    message: String,
+    /// When the list is to show it, once no key is waiting.
+    due: Instant,
+    shown: bool,
 }
 
 /// How a finder starts.
@@ -113,6 +124,7 @@ impl Finder {
             live: start.live,
             runs_live: false,
             due: None,
+            refused: None,
             listed: start.listed,
             exact: start.exact,
             list: start.list,
@@ -163,11 +175,16 @@ impl Finder {
         }
         self.runs_live = false;
         self.due = None;
+        let refused = self.refused.take();
         if !self.live || !matches!(self.source, Source::Line) {
             return;
         }
-        let Ok(parsed) = &self.parsed else {
-            return;
+        let parsed = match &self.parsed {
+            Ok(parsed) => parsed,
+            Err(why) => {
+                self.refuse(refused, run::Refusal::Line(why.clone()));
+                return;
+            }
         };
         // The filter alone changed: the line runs what the list last ran.
         if self.listed.as_deref() == Some(parsed.command.as_str()) {
@@ -177,14 +194,37 @@ impl Finder {
                 .is_some_and(|job| job.exec != run::Exec::Nothing);
             return;
         }
-        if let Ok(job) = run::live(parsed, &self.app.source) {
-            // A line that runs nothing, as an empty one or an app's with nothing in place of its
-            // query, is not shown as running.
-            self.runs_live = job
-                .as_ref()
-                .is_some_and(|job| job.exec != run::Exec::Nothing);
-            self.due = job.map(|job| (job, Instant::now() + self.app.debounce));
+        match run::live(parsed, &self.app.source) {
+            Ok(job) => {
+                // A line that runs nothing, as an empty one or an app's with nothing in place of
+                // its query, is not shown as running.
+                self.runs_live = job
+                    .as_ref()
+                    .is_some_and(|job| job.exec != run::Exec::Nothing);
+                self.due = job.map(|job| (job, Instant::now() + self.app.debounce));
+            }
+            Err(refusal) => self.refuse(refused, refusal),
         }
+    }
+
+    /// The live line won't run, as `refusal` says, where `before` is why the line before it
+    /// wouldn't: the list says so once typing pauses, or at once if it says why the line before
+    /// wouldn't, so that the rows do not come and go as a line that won't run is edited.
+    fn refuse(&mut self, before: Option<Refused>, refusal: run::Refusal) {
+        let shown = before.is_some_and(|before| before.shown);
+        self.refused = Some(Refused {
+            message: refusal.message(),
+            due: Instant::now() + self.app.debounce,
+            shown,
+        });
+    }
+
+    /// Why the line won't run, once the list shows it in place of its rows.
+    pub(crate) fn refusal(&self) -> Option<&str> {
+        self.refused
+            .as_ref()
+            .filter(|refused| refused.shown)
+            .map(|refused| refused.message.as_str())
     }
 
     /// Edit the line as `key` says.
@@ -201,8 +241,14 @@ impl Finder {
         }
     }
 
-    /// Run the line's command if it is due to, or, with `now`, if it is to run at all.
+    /// Run the line's command if it is due to, or, with `now`, if it is to run at all; or show
+    /// why it won't run, if that is due to be shown.
     fn run_if_due(&mut self, now: bool) {
+        if let Some(refused) = &mut self.refused
+            && (now || Instant::now() >= refused.due)
+        {
+            refused.shown = true;
+        }
         if self
             .due
             .as_ref()
@@ -234,12 +280,18 @@ impl Finder {
     /// Run the line's command, as enter does, making the line live; or what is wrong with the
     /// line, or why its command won't run.
     fn submit(&mut self) -> Result<(), String> {
-        let parsed = self.parsed.clone()?;
+        // The list says why the line won't run, as enter does.
+        if let Some(refused) = &mut self.refused {
+            refused.shown = true;
+        }
+        let parsed = self
+            .parsed
+            .clone()
+            .map_err(|why| run::Refusal::Line(why).message())?;
         if parsed.command == line::STDIN && self.listed.as_deref() == Some(line::STDIN) {
             return Ok(());
         }
-        let job = run::live(&parsed, &self.app.source)
-            .map_err(|why| run::refused(&parsed.command, &why))?;
+        let job = run::live(&parsed, &self.app.source).map_err(|refusal| refusal.message())?;
         self.live = true;
         if let Some(job) = job {
             self.start(job);
@@ -280,9 +332,11 @@ impl Finder {
     }
 
     /// The fields of the selected item: in the tree, a file's path as `text` and as `file`, with
-    /// no line, and nothing for a directory.
+    /// no line, and nothing for a directory. None while the list says why the line won't run in
+    /// place of its rows.
     fn selected_fields(&self) -> Option<HashMap<String, String>> {
         match &self.tree {
+            None if self.refusal().is_some() => None,
             Some(tree) => tree
                 .selected_path()
                 .filter(|path| !path.ends_with('/'))
@@ -361,10 +415,13 @@ impl Finder {
         self.app.preview.is_some()
     }
 
-    /// Whether a preview is being rendered, the list is being filled, or the line's command is
-    /// to run.
+    /// Whether a preview is being rendered, the list is being filled, the line's command is to
+    /// run, or the list is to say why it won't.
     fn is_waiting(&self) -> bool {
-        self.preview.is_pending() || self.list.is_busy() || self.due.is_some()
+        self.preview.is_pending()
+            || self.list.is_busy()
+            || self.due.is_some()
+            || self.refused.as_ref().is_some_and(|refused| !refused.shown)
     }
 
     /// Show the line `step` lines along the history, if stepping through it.

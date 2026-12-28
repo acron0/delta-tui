@@ -179,9 +179,24 @@ mod tests {
 
     #[test]
     fn opening_files_in_a_pager_runs_commands() {
-        assert!(ok("git grep -O foo").runs_commands);
-        assert!(ok("git grep -Ovim foo").runs_commands);
-        assert!(ok("git grep --open-files-in-pager=vim foo").runs_commands);
+        for (command, option) in [
+            ("git grep -O foo", "-O"),
+            ("git grep -Ovim foo", "-O"),
+            (
+                "git grep --open-files-in-pager=vim foo",
+                "--open-files-in-pager",
+            ),
+        ] {
+            assert_eq!(
+                ok(command).side_effect,
+                Some(super::super::SideEffect {
+                    program: "git grep",
+                    option: option.to_owned(),
+                    changes_files: false
+                }),
+                "{command}"
+            );
+        }
         assert_eq!(ok("git grep -O foo").pattern, Some(3));
     }
 
