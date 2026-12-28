@@ -184,8 +184,8 @@ impl InputRow {
 }
 
 /// A finder's line, apart from the preview above and the list below: between two lines, or, while
-/// it is live, in a box, in `finder_live` while it runs again as it is edited, and as the lines
-/// are while it runs only on enter.
+/// it is live, in a box: of heavy lines in `finder_live` while it runs again as it is edited, and
+/// of light ones as the separator is while it won't run.
 fn layout_finder_line<'a>(
     layout: &mut UiTree<'a>,
     finder: &'a crate::finder::Finder,
@@ -204,17 +204,25 @@ fn layout_finder_line<'a>(
         repeat_chars(layout, width, DASHES, separator);
         return;
     }
-    let style = match finder.runs_live {
-        true => Style::from(&config.style.finder_live),
-        false => separator,
+    // Heavy lines while the line runs as it is edited, light ones while it won't run, so that the
+    // two differ whatever the colours.
+    let (style, [top_left, top_right, bottom_left, bottom_right, across, side]) =
+        match finder.runs_live {
+            true => (
+                Style::from(&config.style.finder_live),
+                ['┏', '┓', '┗', '┛', '━', '┃'],
+            ),
+            false => (separator, ['╭', '╮', '╰', '╯', '─', '│']),
+        };
+    let border = |left: char, right: char| {
+        let across = across.to_string().repeat(width.saturating_sub(2));
+        format!("{left}{across}{right}")
     };
-    let border =
-        |left: char, right: char| format!("{left}{}{right}", "─".repeat(width.saturating_sub(2)));
     layout.row(opts(), |layout| {
-        layout_span(layout, (border('╭', '╮').into(), style))
+        layout_span(layout, (border(top_left, top_right).into(), style))
     });
     layout.row(opts(), |layout| {
-        layout_span(layout, ("│".into(), style));
+        layout_span(layout, (side.to_string().into(), style));
         let room = width.saturating_sub(2);
         let drawn = match finder_input_row(finder, config) {
             Some(row) => layout_input_row(layout, &row, room),
@@ -222,10 +230,10 @@ fn layout_finder_line<'a>(
         };
         let padding = " ".repeat(room.saturating_sub(drawn));
         layout_span(layout, (padding.into(), Style::new()));
-        layout_span(layout, ("│".into(), style));
+        layout_span(layout, (side.to_string().into(), style));
     });
     layout.row(opts(), |layout| {
-        layout_span(layout, (border('╰', '╯').into(), style))
+        layout_span(layout, (border(bottom_left, bottom_right).into(), style))
     });
 }
 

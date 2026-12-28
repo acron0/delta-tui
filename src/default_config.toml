@@ -357,8 +357,9 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 # The line between the screen and what is drawn under it: a menu, a prompt, or
 # the log of commands run.
 separator = { mods = "DIM" }
-# The box around a finder's line while it runs again as it is edited: dimmed, as the separator
-# is, while its command may do more than read, and runs only on enter.
+# The box of heavy lines around a finder's line while it runs again as it is edited. While its
+# command may do more than read, and won't run, the box is of light lines dimmed as the
+# separator is.
 finder_live = { fg = "green", mods = "BOLD" }
 
 # A message saying what was done.
