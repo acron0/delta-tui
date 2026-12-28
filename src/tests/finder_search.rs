@@ -1173,7 +1173,7 @@ fn ctrl_r_replaces_only_in_the_files_the_filter_leaves() {
     foos(&ctx);
     let mut app = init_with_source(&mut ctx, "rg {query} -g '*.txt'");
     search(&mut ctx, &mut app, "foo", 2);
-    ctx.update(&mut app, keys("<tab>sub/"));
+    ctx.update(&mut app, keys("<tab><tab>sub/"));
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
 
     ctx.update(&mut app, keys("<ctrl+r>bar<enter>"));

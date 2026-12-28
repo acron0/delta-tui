@@ -90,9 +90,10 @@ fn search_listing_paths_offers_the_tree() {
     assert!(ctx.finder().state().tree, "{}", ctx.redact_buffer());
 }
 
-/// A search given on the command line has its pattern where tab stops, as its model says.
+/// A search given on the command line has a tab stop at the end of its command, here its
+/// pattern.
 #[test]
-fn a_search_given_on_the_command_line_has_a_tab_stop_at_its_pattern() {
+fn a_search_given_on_the_command_line_has_a_tab_stop_at_the_end_of_its_command() {
     let mut ctx = setup_clone!();
     files(&ctx);
     let mut app = given(&mut ctx, &["git", "grep", "-n", "--untracked", "zzneedle"]);

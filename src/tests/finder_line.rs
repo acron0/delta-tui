@@ -421,7 +421,7 @@ fn a_starting_query_is_quoted_only_if_the_shell_needs_it() {
 }
 
 /// A line starts with the filter's terms empty and nothing after `delta filter` but a space, the
-/// text cursor after it, where terms are typed, and tab's stop there.
+/// text cursor after it, where terms are typed, and a tab stop there.
 #[test]
 fn the_filter_starts_with_no_terms_and_the_cursor_where_they_are_typed() {
     let mut ctx = setup_clone!();
@@ -430,7 +430,7 @@ fn the_filter_starts_with_no_terms_and_the_cursor_where_they_are_typed() {
     let line = "ls zz-one.txt zz-two.txt | delta filter ";
     assert_eq!(state(&ctx).line, line);
 
-    ctx.update(&mut app, keys("<tab>"));
+    ctx.update(&mut app, keys("<tab><tab>"));
     assert_eq!(state(&ctx).position, line.chars().count());
     ctx.update(&mut app, keys("two"));
     let finder = wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
@@ -457,10 +457,11 @@ fn an_apps_command_runs_live_with_one_word_in_place_of_its_query() {
     assert!(!state(&ctx).runs_live);
 }
 
-/// In a live line, tab moves the text cursor to the next place a search is changed, the
-/// pattern, then the filter's terms; shift+tab back.
+/// In a live line, tab moves the text cursor between the end of the command, before ` | delta
+/// filter`, and the end of the filter's terms, going round; shift+tab the other way. The
+/// command's pattern, or the word in place of the app's `{query}`, is not a stop.
 #[test]
-fn tab_moves_between_the_pattern_and_the_filter_in_a_live_line() {
+fn tab_moves_between_the_end_of_the_command_and_the_filter_in_a_live_line() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let mut app = open(
@@ -469,15 +470,63 @@ fn tab_moves_between_the_pattern_and_the_filter_in_a_live_line() {
         Some("contents"),
         2,
     );
-    let line = "grep -rn contents zz-one.txt zz-two.txt | delta filter ";
+    let command = "grep -rn contents zz-one.txt zz-two.txt";
+    let line = format!("{command} | delta filter ");
     assert_eq!(state(&ctx).line, line);
+    assert_eq!(state(&ctx).position, "grep -rn contents".len());
+
+    let (in_command, in_filter) = (command.len(), line.chars().count());
+    for (key, at) in [
+        ("<tab>", in_command),
+        ("<tab>", in_filter),
+        ("<tab>", in_command),
+        ("<shift+tab>", in_filter),
+        ("<shift+tab>", in_command),
+    ] {
+        ctx.update(&mut app, keys(key));
+        assert_eq!(state(&ctx).position, at, "{key}");
+    }
+}
+
+/// A command with no pattern, as a list of files has, still has a tab stop at its end.
+#[test]
+fn tab_stops_at_the_end_of_a_command_with_no_pattern() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+    let command = "ls zz-one.txt zz-two.txt";
+    let line = format!("{command} | delta filter ");
+    assert_eq!(state(&ctx).position, line.chars().count());
 
     ctx.update(&mut app, keys("<tab>"));
-    assert_eq!(state(&ctx).position, line.chars().count());
+    assert_eq!(state(&ctx).position, command.len());
     ctx.update(&mut app, keys("<tab>"));
-    assert_eq!(state(&ctx).position, "grep -rn contents".len());
-    ctx.update(&mut app, keys("<shift+tab>"));
     assert_eq!(state(&ctx).position, line.chars().count());
+}
+
+/// A line with no filter has one tab stop, at its end.
+#[test]
+fn a_line_with_no_filter_has_one_tab_stop_at_its_end() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = open(
+        &mut ctx,
+        "grep -rn {query} zz-one.txt zz-two.txt",
+        Some("contents"),
+        2,
+    );
+    let command = "grep -rn contents zz-one.txt zz-two.txt";
+    let filter = " | delta filter ";
+    ctx.update(
+        &mut app,
+        keys(&format!("<ctrl+e>{}", "<backspace>".repeat(filter.len()))),
+    );
+    assert_eq!(state(&ctx).line, command);
+
+    for key in ["<ctrl+a><tab>", "<ctrl+a><shift+tab>", "<tab>"] {
+        ctx.update(&mut app, keys(key));
+        assert_eq!(state(&ctx).position, command.len(), "{key}");
+    }
 }
 
 /// What is wrong with a line is said on enter.

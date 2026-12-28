@@ -1333,7 +1333,7 @@ fn returning_to_the_finder_keeps_its_line() {
     ctx.update(&mut app, keys("."));
     ctx.update(&mut app, keys("x-one"));
     ctx.wait_for_finder(&mut app, |finder| finder.items() == ["x-one"]);
-    ctx.update(&mut app, keys("<tab>one<shift+tab>"));
+    ctx.update(&mut app, keys("<tab><tab>one<shift+tab>"));
     let before = ctx.finder();
     assert_eq!(
         before.state().line,
