@@ -413,7 +413,7 @@ impl Grep {
     /// delta drawing the grep rows on its input, told that `from` wrote them.
     fn reading(&self, from: &str) -> Command {
         let mut delta = self.delta();
-        delta.arg("--grep-input-from").arg(from);
+        delta.arg("--input-from").arg(from);
         delta
     }
 
