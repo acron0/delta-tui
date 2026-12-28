@@ -1594,6 +1594,69 @@ fn the_cursor_stops_at_the_ends_of_the_list() {
     assert_eq!(finder.items()[11], "item-29");
 }
 
+/// pagedown moves the cursor down a page of the list, its rows less one, as in fzf, and the list
+/// scrolls as it does when the cursor moves; the cursor stops at the list's end.
+#[test]
+fn pagedown_moves_the_cursor_a_page_down_the_list() {
+    let (mut ctx, mut app) = thirty_items(function_name!());
+
+    ctx.update(&mut app, keys("<pagedown>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-11");
+    assert_eq!(top(&ctx), "item-03");
+
+    ctx.update(&mut app, keys("<pagedown>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-22");
+    assert_eq!(top(&ctx), "item-14");
+
+    ctx.update(&mut app, keys("<pagedown>"));
+    let finder = ctx.finder();
+    assert_eq!(finder.selected().unwrap(), "item-29");
+    assert_eq!(finder.items()[11], "item-29");
+}
+
+/// pageup moves the cursor up a page of the list, its rows less one, and stops at its start.
+#[test]
+fn pageup_moves_the_cursor_a_page_up_the_list() {
+    let (mut ctx, mut app) = thirty_items(function_name!());
+    ctx.update(&mut app, keys(&"<down>".repeat(29)));
+    assert_eq!(top(&ctx), "item-18");
+
+    ctx.update(&mut app, keys("<pageup>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-18");
+    assert_eq!(top(&ctx), "item-15");
+
+    ctx.update(&mut app, keys("<pageup><pageup>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-00");
+    assert_eq!(top(&ctx), "item-00");
+}
+
+/// In the tree, pagedown and pageup move the cursor a page of the tree's rows, less one.
+#[test]
+fn pagedown_and_pageup_move_the_cursor_a_page_of_the_tree() {
+    let mut ctx = TestContext::setup_clone_sized(function_name!(), (80, 40));
+    let names: Vec<String> = (0..30).map(|n| format!("item-{n:02}")).collect();
+    for name in &names {
+        fs::write(ctx.dir.join(name), "").unwrap();
+    }
+    let mut app = init_with_file_command(&mut ctx, &format!("printf '%s\\n' {}", names.join(" ")));
+    type_and_wait(&mut ctx, &mut app, ".item", 30);
+    ctx.update(&mut app, keys("<ctrl+l>"));
+    assert!(ctx.finder().state().tree);
+    assert_eq!(ctx.finder().selected().unwrap(), "item-00");
+
+    ctx.update(&mut app, keys("<pagedown>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-11");
+    assert_eq!(top(&ctx).trim(), "item-03");
+
+    ctx.update(&mut app, keys("<pagedown><pagedown>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-29");
+
+    ctx.update(&mut app, keys("<pageup>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-18");
+    ctx.update(&mut app, keys("<pageup><pageup>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "item-00");
+}
+
 /// A turn of the mouse wheel at row `row` of the screen.
 fn wheel(down: bool, row: u16) -> Vec<crossterm::event::Event> {
     use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
