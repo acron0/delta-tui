@@ -1,6 +1,5 @@
-//! A docopt-style usage line, as a command model in config gives one (`model = <program> usage
-//! …`): the options a program may be given, with the values each takes, and the arguments it
-//! takes. It is an allowlist: a command line with an option it doesn't have fails the check.
+//! A docopt-style usage line, as a command model written as data gives one (its `usage`): the
+//! options a program may be given, with the values each takes, and the arguments it takes. It is an allowlist: a command line with an option it doesn't have fails the check.
 //!
 //! What it reads, as in `jq [-r|--raw-output] [--arg <name> <value>]... [-n <n>] <filter>
 //! [<file>]...`:

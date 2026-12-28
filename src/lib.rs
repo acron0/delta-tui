@@ -218,7 +218,7 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     };
     let config = Arc::new(config.resolved(&config_dir, None)?);
     // A command line given as one argument that a finder won't run live runs as the user's shell
-    // runs it, decided only now, as what a finder runs depends on the models written as config.
+    // runs it, decided only now, as what a finder runs depends on the command models in the config.
     if let Some(runs) = args.line_runs_itself(&commands::Models::of(&config.general.models).0) {
         return run_itself(&runs);
     }

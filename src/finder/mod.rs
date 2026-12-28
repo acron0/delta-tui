@@ -84,7 +84,7 @@ pub(crate) struct Finder {
     pub(crate) list: List,
     /// The directory the items' paths are from.
     root: PathBuf,
-    /// The command models written as config, which a line's commands are checked with.
+    /// The command models written as data, which a line's commands are checked with.
     models: Rc<crate::commands::Models>,
     /// The lines typed before, once alt+up has stepped into them.
     history: Option<crate::prompt::History>,

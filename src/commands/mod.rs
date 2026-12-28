@@ -1,6 +1,6 @@
 //! Models of common search and listing commands: from a command line alone, what the command
 //! prints, where its search pattern is, and whether it runs other commands or writes files.
-//! Models can also be written as config ([`data`]), as delta tui's own filters (sort, head, cut,
+//! Models can also be written as data ([`data`]), as delta tui's own filters (sort, head, cut,
 //! …) are; a pipeline of modelled commands is checked stage by stage ([`pipeline`]).
 //!
 //! Each program has a table of its options (one module per program), read by one parser
@@ -45,7 +45,7 @@ pub(crate) enum Output {
     /// grep-style rows: `path:line:text` (and grep's context and separator lines).
     Matches,
     /// Rows of any kind, paths, search results or text, decided by the first that are not
-    /// blank, as an unknown command's are: what a model written as config says it prints with
+    /// blank, as an unknown command's are: what a model written as data says it prints with
     /// `output any`, and what a filter such as cut makes of the rows it is piped.
     Any,
     /// Something that is not one path or match per row: help, a version, counts, JSON, a long
@@ -210,7 +210,7 @@ fn sentence(names: &[&str], and: &str) -> String {
     }
 }
 
-/// Whether `program` is one modelled here, which a model written as config can't replace.
+/// Whether `program` is one modelled here, which a model written as data can't replace.
 fn is_built_in(program: &str) -> bool {
     program == "git"
         || program == "fdfind"

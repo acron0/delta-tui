@@ -75,7 +75,7 @@ impl Refusal {
 }
 
 /// The job `parsed`'s command is, if a finder may run it, where `source` is the app's source
-/// and `models` the command models written as config: none if the line has no command; or why
+/// and `models` the command models written as data: none if the line has no command; or why
 /// it may not.
 pub(crate) fn live(parsed: &Parsed, source: &str, models: &Models) -> Result<Option<Job>, Refusal> {
     if parsed.command.is_empty() {
@@ -105,7 +105,7 @@ fn job_of(text: String, checked: CheckedPipeline) -> Job {
 }
 
 /// What a finder says of a pipeline that won't run, as `why` says, where `models` are the
-/// command models written as config.
+/// command models written as data.
 fn refusal(why: Unpiped, models: &Models) -> Refusal {
     match why {
         Unpiped::NotASource => Refusal::Source(crate::commands::sources(models)),

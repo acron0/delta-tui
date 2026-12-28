@@ -55,7 +55,8 @@ pub(crate) const IMAGE_COMMANDS: &str = "general.image_commands";
 /// Where finder apps are in gitu's config.
 pub(crate) const APPS: &str = "general.apps";
 
-/// Where command models are in gitu's config.
+/// Where command models are in delta tui's default config. They are not read from the user's
+/// config, so they are not a setting.
 pub(crate) const MODELS: &str = "general.models";
 
 /// The setting a feature key is in git config.
@@ -93,7 +94,7 @@ pub(crate) enum Kind {
     List,
     /// A table of named entries: commands, views and feature keys.
     Table,
-    /// A table of named tables: finder apps and command models, each a table of its parts.
+    /// A table of named tables: finder apps, each a table of its parts.
     Apps,
     Bindings,
 }
@@ -126,6 +127,11 @@ pub(crate) fn settings(defaults: &Figment) -> Vec<Setting> {
 fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Setting>) {
     for (key, value) in dict {
         path.push(key.clone());
+        let at = path.join(".");
+        if at == MODELS {
+            path.pop();
+            continue;
+        }
         let tables = [
             (COMMANDS, "command", Kind::Table),
             (VIEWS, "view", Kind::Table),
@@ -133,9 +139,8 @@ fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Sett
             (IMAGE_COMMANDS, "image-command", Kind::Table),
             (FEATURE_KEYS, FEATURE_KEY, Kind::Table),
             (APPS, "app", Kind::Apps),
-            (MODELS, "model", Kind::Apps),
         ];
-        if let Some((_, name, kind)) = tables.iter().find(|(at, ..)| *at == path.join(".")) {
+        if let Some((_, name, kind)) = tables.iter().find(|(table, ..)| *table == at) {
             settings.push(Setting {
                 name: (*name).to_owned(),
                 path: path.clone(),

@@ -200,8 +200,8 @@ pub struct GeneralConfig {
     /// Finder apps, by name, each a table of its parts (see [`crate::finder::app`]).
     #[serde(default)]
     pub apps: BTreeMap<String, BTreeMap<String, String>>,
-    /// Command models written as config, by program, each a table of its parts (see
-    /// [`crate::commands::Models`]).
+    /// The command models delta tui ships as data in its default config, by program, each a
+    /// table of its parts (see [`crate::commands::Models`]). Never read from the user's config.
     #[serde(default)]
     pub models: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -993,16 +993,11 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     );
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
     binding_errors.extend(crate::finder::app::apps(&general.apps).1);
-    // A user's model of a program replaces delta tui's whole, rather than its parts.
-    let models_path = crate::config_git::MODELS;
-    let users = file.clone().merge(git.clone());
-    if users.contains(models_path) {
-        let users_models: BTreeMap<String, BTreeMap<String, String>> = users
-            .extract_inner(models_path)
-            .map_err(Box::new)
-            .map_err(Error::Config)?;
-        general.models.extend(users_models);
-    }
+    // Command models are delta tui's own: none is read from the user's config.
+    general.models = defaults
+        .extract_inner(crate::config_git::MODELS)
+        .map_err(Box::new)
+        .map_err(Error::Config)?;
     binding_errors.extend(crate::commands::Models::of(&general.models).1);
 
     Ok(Config {

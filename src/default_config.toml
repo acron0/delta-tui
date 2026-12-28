@@ -263,7 +263,7 @@ confirm_discard = "line"
 # Finder apps, by name. `.` opens `files`; `feature-key = <name> <key>` opens any app with a key.
 # A finder's line is a live pipeline: the app's command, then `| delta filter `, its filter. The
 # line is edited as plain text, and its command runs again as it is edited while it is the app's
-# own command, or a pipeline of commands delta tui has models of (see `model` below) that only
+# own command, or a pipeline of commands delta tui has models of that only
 # read; no other command runs. In git config each
 # part is `app = <name> <part> <value>`. The parts:
 #   source   - a shell command, run in the project's root, whose output lines are the items,
@@ -351,9 +351,8 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 # permits, so that it only reads and is safe to run again. delta tui has its own models of rg,
 # grep, fd, find, ls and git's grep, ls-files, diff, log, show, status, blame, shortlog,
 # reflog and describe, which can start a pipeline (rg and grep can also filter, given no
-# files); the models here, and a user's, are config. In git config each
-# part is `model = <program> <part> <value>`; a user's model of a program replaces the one
-# here. The parts:
+# files); the models here are data. They are internal for now: delta tui reads them only from
+# this file, never from the user's config, and lists them nowhere. The parts:
 #   usage  - a docopt-style usage line, starting with the program's name, which is also the
 #            list of what it may be given: an option not in it stops the line running. Options
 #            are `[-r]`, `[--raw]`, synonyms `[-r|--raw-output]`, options with values

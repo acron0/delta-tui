@@ -1,4 +1,4 @@
-//! Command models written as config (`model = <program> <part> <value>` in git config,
+//! Command models written as data (`model = <program> <part> <value>` in git config,
 //! `[general.models.<program>]` in delta tui's default config, which ships some): a usage line
 //! that is the allowlist of the program's options, the place it can take in a pipeline, and
 //! what it prints.
@@ -29,7 +29,7 @@ pub(crate) enum Prints {
     Rows,
 }
 
-/// A command model written as config.
+/// A command model written as data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DataModel {
     usage: Usage,
@@ -41,7 +41,7 @@ pub(crate) struct DataModel {
     runs: Vec<String>,
 }
 
-/// The command models written as config, by program.
+/// The command models written as data, by program.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Models(BTreeMap<String, DataModel>);
 
@@ -107,9 +107,8 @@ impl DataModel {
             ));
         }
         let part = |part: &str| parts.get(part).map(|value| value.trim());
-        let missing = |part: &str, example: &str| {
-            format!("it has no {part}: add `model = {program} {part} {example}`")
-        };
+        let missing =
+            |part: &str, example: &str| format!("it has no {part}: add `{part} = \"{example}\"`");
         let usage = Usage::parse(
             part("usage").ok_or_else(|| missing("usage", &format!("{program} [-r]")))?,
         )
@@ -330,6 +329,18 @@ mod tests {
             .any(|word| word.starts_with('-') && !word.starts_with("--") && word[1..].contains(c))
     }
 
+    /// Every model delta tui ships can be read: what is wrong with one is also listed on startup
+    /// with the config's errors.
+    #[test]
+    fn every_shipped_model_can_be_read() {
+        let config = crate::config::configured("", "");
+        let (models, errors) = Models::of(&config.general.models);
+        assert_eq!(errors, Vec::<String>::new());
+        assert_eq!(config.binding_errors, Vec::<String>::new());
+        assert!(!models.0.is_empty());
+        assert_eq!(models.0.len(), config.general.models.len());
+    }
+
     /// The models delta tui ships have only options the programs installed have: on PATH, and
     /// on macOS BSD's in /usr/bin too, whose long options its manual pages give.
     #[test]
@@ -372,7 +383,7 @@ mod tests {
         for (lines, said) in [
             (
                 vec![("jq", "role", "any"), ("jq", "output", "any")],
-                "- model jq: it has no usage: add `model = jq usage jq [-r]`",
+                "- model jq: it has no usage: add `usage = \"jq [-r]\"`",
             ),
             (
                 vec![

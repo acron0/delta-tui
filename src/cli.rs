@@ -238,7 +238,7 @@ impl Args {
     /// only read. So an alias such as `rg='delta tui rg'` changes only what rg does in a terminal
     /// when it lists rows. A command line given as one argument runs as the user's shell runs
     /// it: here when stdin or stdout is not a terminal, and otherwise as
-    /// [`Args::line_runs_itself`] decides, once the models written as config are read.
+    /// [`Args::line_runs_itself`] decides, once the config, which has the command models, is read.
     pub fn runs_itself(
         &self,
         stdin_is_terminal: bool,

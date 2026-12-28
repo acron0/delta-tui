@@ -281,16 +281,19 @@ fn an_apps_source_pipeline_is_read_by_its_models() {
     assert_eq!(kind(&app), Some(Kind::Matches));
 }
 
-/// `ctx` with the models that `models`, each `<program> <part> <value>` as `model` in git
-/// config, make of delta tui's.
+/// `ctx` with the models `models`, each `<program> <part> <value>`, added to delta tui's.
 fn with_models(ctx: &mut TestContext, models: &[&str]) {
-    let gitconfig: String = models
-        .iter()
-        .map(|model| format!("\tmodel = {model}\n"))
-        .collect();
-    let config = crate::config::configured("", &format!("[delta]\n{gitconfig}"));
-    assert_eq!(config.binding_errors, Vec::<String>::new());
-    ctx.config().general.models = config.general.models;
+    let config = &mut ctx.config().general.models;
+    for model in models {
+        let [program, part, value] = model.splitn(3, ' ').collect::<Vec<_>>()[..] else {
+            panic!("{model} is not <program> <part> <value>");
+        };
+        config
+            .entry(program.to_owned())
+            .or_default()
+            .insert(part.to_owned(), value.to_owned());
+    }
+    assert_eq!(crate::commands::Models::of(config).1, Vec::<String>::new());
 }
 
 /// A `model` line in git config, or a model in gitu's config file, has no effect, as a key delta
@@ -328,74 +331,6 @@ fn files_app(ctx: &mut TestContext) -> App {
     ctx.update(&mut app, keys("."));
     ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
     app
-}
-
-/// A model in git config makes its program one a pipeline may run, with only the options its
-/// usage has.
-#[cfg(unix)]
-#[test]
-fn a_model_in_git_config_lets_a_pipeline_run_its_program() {
-    let mut ctx = setup_wide!();
-    with_models(
-        &mut ctx,
-        &["rev usage rev", "rev role filter", "rev output any"],
-    );
-    let mut app = files_app(&mut ctx);
-
-    type_line(&mut ctx, &mut app, "ls zz-one.txt | rev");
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items() == ["txt.eno-zz"]);
-    assert!(finder.state().runs_live, "{finder:#?}");
-    assert_eq!(kind(&app), Some(Kind::Text));
-
-    type_line(&mut ctx, &mut app, "ls zz-one.txt | rev -x");
-    let said = "Won't run: delta tui doesn't know rev's option -x. Run it in your shell";
-    ctx.wait_for_finder(&mut app, |finder| finder.items() == [said]);
-}
-
-/// A user's model of a program replaces delta tui's whole: its parts are not merged with the
-/// shipped model's.
-#[test]
-fn a_users_model_replaces_the_shipped_one() {
-    let config =
-        crate::config::configured_with("", "[delta]\n\tmodel = sort usage sort [-r]\n", None)
-            .unwrap();
-    assert_eq!(
-        config.binding_errors,
-        ["- model sort: it has no role: add `model = sort role filter`"]
-    );
-
-    let mut ctx = setup_wide!();
-    with_models(
-        &mut ctx,
-        &[
-            "sort usage sort [-r]",
-            "sort role filter",
-            "sort output rows",
-        ],
-    );
-    let mut app = files_app(&mut ctx);
-    type_line(&mut ctx, &mut app, "ls zz-one.txt zz-two.txt | sort -r");
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.items() == ["zz-two.txt", "zz-one.txt"]
-    });
-    type_line(&mut ctx, &mut app, "ls zz-one.txt zz-two.txt | sort -u");
-    let said = "Won't run: delta tui doesn't know sort's option -u. Run it in your shell";
-    ctx.wait_for_finder(&mut app, |finder| finder.items() == [said]);
-}
-
-/// What is wrong with a model is said on startup, with what else is wrong with the config.
-#[test]
-fn a_model_whose_usage_cant_be_read_is_reported_on_startup() {
-    let config = crate::config::configured_with(
-        "",
-        "[delta]\n\tmodel = jq usage jq [-r\n\tmodel = jq role any\n\tmodel = jq output any\n",
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        config.binding_errors,
-        ["- model jq: its usage can't be read: a [ isn't closed"]
-    );
 }
 
 /// The processes of a pipeline no longer wanted, as the line has changed, are all killed,
