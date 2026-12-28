@@ -555,8 +555,8 @@ picker.cancel = ["esc", "ctrl+c"]
 # In theme mode, switch between the one row showing the theme on screen and the
 # list of every theme, where typing searches them.
 picker.toggle_list = ["ctrl+l"]
-# In a finder's live line, move the text cursor to the next place a search is changed, and back:
-# the search pattern, or the word in place of the app's `{query}`, and the filter's terms.
+# In a finder's live line, move the text cursor between the end of the command and the end of
+# the filter's terms.
 picker.next_stop = ["tab"]
 picker.previous_stop = ["shift+tab"]
 # Cancel in theme mode's one row, where letters are not typed, and in the

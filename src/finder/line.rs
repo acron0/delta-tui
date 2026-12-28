@@ -339,6 +339,23 @@ pub(crate) struct Parsed {
     pub(crate) words: Option<Vec<Word>>,
     /// The filter, if the line ends with one.
     pub(crate) filter: Option<Filter>,
+    /// Where the command ends, as a tab stop: before the space before the filter's `|`, or the
+    /// end of a line with no filter; none if the line is the filter alone.
+    pub(crate) command_stop: Option<usize>,
+}
+
+impl Parsed {
+    /// Where tab stops the text cursor: at the end of the command and of the filter's terms.
+    pub(crate) fn stops(&self) -> Vec<usize> {
+        let mut stops: Vec<usize> = self
+            .command_stop
+            .into_iter()
+            .chain(self.filter.as_ref().map(|filter| filter.stop))
+            .collect();
+        stops.sort_unstable();
+        stops.dedup();
+        stops
+    }
 }
 
 /// The filter that ends a line: `delta filter [--exact] <terms>`.
@@ -364,20 +381,24 @@ pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
         return Err(FILTER_LAST.to_owned());
     }
     let chars: Vec<char> = line.chars().collect();
-    let (command_end, filter) = match is_filter(last) {
+    let (command_end, command_stop, filter) = match is_filter(last) {
         true => {
-            // What is before the pipe the filter follows.
-            let end = tokens
-                .iter()
-                .rev()
-                .find_map(|token| match token {
-                    Token::Pipe(span) => Some(span.start),
-                    _ => None,
-                })
-                .unwrap_or(0);
-            (end, Some(filter(&last[2..], chars.len())?))
+            // The pipe the filter follows, if anything comes before it.
+            let pipe = tokens.iter().rev().find_map(|token| match token {
+                Token::Pipe(span) => Some(span.start),
+                _ => None,
+            });
+            let stop = pipe.map(|at| match at.checked_sub(1) {
+                Some(before) if chars[before].is_whitespace() => before,
+                _ => at,
+            });
+            (
+                pipe.unwrap_or(0),
+                stop,
+                Some(filter(&last[2..], chars.len())?),
+            )
         }
-        false => (chars.len(), None),
+        false => (chars.len(), Some(chars.len()), None),
     };
     let command: String = chars[..command_end]
         .iter()
@@ -401,6 +422,7 @@ pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
         tokens: command_tokens.to_vec(),
         words,
         filter,
+        command_stop,
     })
 }
 
@@ -416,6 +438,7 @@ pub(crate) fn filter_alone(line: &str, exact: bool) -> Parsed {
             exact,
             stop: line.chars().count(),
         }),
+        command_stop: None,
     }
 }
 
@@ -662,6 +685,18 @@ mod tests {
                 .terms,
             "-x"
         );
+    }
+
+    #[test]
+    fn tab_stops_at_the_end_of_the_command_and_of_the_filter() {
+        assert_eq!(
+            parse("rg foo src | delta filter ab").unwrap().stops(),
+            [10, 28]
+        );
+        assert_eq!(parse("ls x|delta filter").unwrap().stops(), [4, 17]);
+        assert_eq!(parse("rg foo src").unwrap().stops(), [10]);
+        assert_eq!(parse("delta filter ab").unwrap().stops(), [15]);
+        assert_eq!(filter_alone("ab", false).stops(), [2]);
     }
 
     #[test]

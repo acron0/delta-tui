@@ -264,37 +264,6 @@ fn checked_query(
         .map_err(Refusal::Unchecked)
 }
 
-/// Where tab stops the text cursor in `parsed`'s line, whose app's source is `source`: at the
-/// end of the search pattern, as the command's model has it, or of the word in place of the
-/// app's `{query}`, and of the filter's terms.
-pub(crate) fn stops(parsed: &Parsed, source: &str) -> Vec<usize> {
-    let mut stops = vec![];
-    if let Some(words) = &parsed.words {
-        let argv: Vec<String> = words.iter().map(|word| word.value.clone()).collect();
-        if let Some(Ok(model)) = crate::commands::model(&argv)
-            && let Some(at) = model.pattern
-        {
-            stops.push(words[at].text_end);
-        }
-    }
-    if let (Ok(template), Some(_)) = (line::lex(source), app_job(parsed, source)) {
-        let source_chars: Vec<char> = source.chars().collect();
-        if let Some(at) = template
-            .iter()
-            .position(|token| is_query(token, &source_chars))
-            && let Some(Token::Word(word)) = parsed.tokens.get(at)
-        {
-            stops.push(word.text_end);
-        }
-    }
-    if let Some(filter) = &parsed.filter {
-        stops.push(filter.stop);
-    }
-    stops.sort_unstable();
-    stops.dedup();
-    stops
-}
-
 /// What is wrong with `source` as an app's source, if anything: a comment, which the line's
 /// filter would be part of; a `{query}` that is not a word of its own, or more than one.
 pub(crate) fn source_error(source: &str) -> Option<String> {

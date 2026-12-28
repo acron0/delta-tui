@@ -301,7 +301,8 @@ impl Finder {
     }
 
     /// Move the text cursor to the line's next tab stop, or with `back` the one before, going
-    /// round: in a live line, the search pattern and the filter's terms (see [`run::stops`]).
+    /// round: in a live line, the end of the command and of the filter's terms
+    /// ([`line::Parsed::stops`]).
     fn move_to_stop(&mut self, back: bool) {
         let Ok(parsed) = &self.parsed else {
             return;
@@ -309,7 +310,7 @@ impl Finder {
         if !self.live {
             return;
         }
-        let stops = run::stops(parsed, &self.app.source);
+        let stops = parsed.stops();
         let at = self.line.position();
         let to = match back {
             false => stops.iter().find(|&&stop| stop > at).or(stops.first()),
