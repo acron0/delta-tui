@@ -51,6 +51,23 @@ fn an_apps_line_is_its_command_and_the_filter_and_is_live() {
     );
 }
 
+/// A line that runs nothing, such as an empty one, is boxed as one that won't run: nothing runs
+/// as it is edited until it has a command.
+#[test]
+fn an_empty_line_is_boxed_as_one_that_wont_run() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>"));
+    settle(&mut ctx, &mut app);
+
+    let state = state(&ctx);
+    assert!(state.live && !state.runs_live, "{state:#?}");
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains('╭') && !screen.contains('┏'), "{screen}");
+}
+
 /// A line that runs as it is edited is boxed in heavy lines, and one that won't run in light ones,
 /// so that the two differ whatever the colours.
 #[test]

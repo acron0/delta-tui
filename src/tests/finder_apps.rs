@@ -378,15 +378,15 @@ fn a_key_using_a_field_the_item_lacks_says_what_to_change() {
 
     let screen = words(&ctx.redact_buffer().replace('|', ""));
     assert!(
-        screen.contains(
-            "This test item has no url, which its ctrl+o uses: make test's source print a url, or change its ctrl+o"
-        ),
+        screen.contains("ctrl+o uses the row's url, and this row has none"),
         "{screen}"
     );
 }
 
+/// A row without a field its preview uses has no preview, as rows of another kind than the app
+/// expects, such as `ls -l`'s in files, have none.
 #[test]
-fn a_preview_using_a_field_the_item_lacks_says_what_to_change() {
+fn a_row_without_a_field_its_preview_uses_has_no_preview() {
     let mut ctx = setup_clone!();
     let mut app = init_with_app(
         &mut ctx,
@@ -397,12 +397,10 @@ fn a_preview_using_a_field_the_item_lacks_says_what_to_change() {
     );
 
     open(&mut ctx, &mut app, 1);
+    settle(&mut ctx, &mut app);
 
-    ctx.wait_for_finder(&mut app, |finder| {
-        words(&finder.preview_text()).contains(
-            "This test item has no url, which its preview uses: make test's source print a url, or change its preview",
-        )
-    });
+    let preview = ctx.finder().preview_text();
+    assert!(preview.trim().is_empty(), "{preview}");
 }
 
 /// What is wrong with an app is said on startup, with what else is wrong with the config, and
