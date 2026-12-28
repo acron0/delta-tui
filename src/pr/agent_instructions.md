@@ -1,6 +1,6 @@
 ---
 name: delta
-description: Help a person use delta, the viewer of git's diffs, and delta tui, the interactive git client built on it. Tell them what delta and delta tui can do; set them up and configure them in git config (settings, keys, themes, features, shell commands, views and apps); open searches and finders for them; and work with them in delta tui, writing and answering code reviews, answering their messages, and writing walkthroughs. Use when the person asks about delta or delta tui, or how to do something they can do in it, wants it set up or configured, or asks you to review a branch, answer review comments, or listen to delta.
+description: Help a person use delta, the viewer of git's diffs, and delta tui, the interactive git client built on it. Tell them what delta and delta tui can do; set them up and configure them in git config (settings, keys, themes, features, shell commands and views); open searches and finders for them; and work with them in delta tui, writing and answering code reviews, answering their messages, and writing walkthroughs. Use when the person asks about delta or delta tui, or how to do something they can do in it, wants it set up or configured, or asks you to review a branch, answer review comments, or listen to delta.
 ---
 
 These instructions are the output of `delta --agent-instructions`: run it again after updating delta.
@@ -58,8 +58,7 @@ actions available on the row under the cursor, with their keys.
     rendered, with foldable sections, images, and diagrams drawn from code blocks.
 12. Search the repository (`,`) and find files (`.`) with a live pipeline: a command line such as
     `rg foo | sort | delta filter src`, which runs again as it is edited, listing what it prints
-    with a preview of the item under the cursor. Apps of the same kind can be defined over any
-    command, such as a search of Notion or of a notes directory (see "Live Pipelines and apps").
+    with a preview of the item under the cursor (see "Live Pipelines").
 13. Run the person's own shell commands and git views from a key, on the commit, file, branch or
     line under the cursor.
 14. Read and write comments and reviews from the command line, as you do below.
@@ -93,7 +92,8 @@ and features in `[delta "<name>"]` sections.
   the config, as the TUI does when it starts, and exits 1. Run it after each change you make.
 - Keys: `bind = <menu>.<action> <key>`, such as `bind = root.move-down ctrl+j`, replaces an
   action's keys. `--show-config` lists every action with its keys.
-- `feature-key = <name> <key>` gives a key to a feature, a shell command, a view or an app.
+- `feature-key = <name> <key>` gives a key to a feature, a shell command, a view or one of the
+  finders below.
 - `command = <name> <shell command>` runs a shell command of the person's own from a key, with
   `{commit}`, `{file}`, `{branch}`, `{line}` and `{command}` filled in from the row under the
   cursor, quoted for the shell. `view = <name> <git command>` opens a git command as a view.
@@ -104,7 +104,7 @@ Change the person's git config only when they ask. Settings may be in a file the
 includes: `git config --show-origin --get-all delta.<name>` says where one is set. Add a setting
 that can be given more than once with `git config --add`. Tell the person what you changed.
 
-## Live Pipelines and apps
+## Live Pipelines
 
 `,` searches the repository and `.` finds a file: each opens a finder, whose command line, such
 as `rg foo | sort | head -n 20 | delta filter src`, runs again as the person edits it. The list
@@ -123,41 +123,10 @@ shows what the line prints, with a preview of the item under the cursor, and ent
 To open a search for the person, give them a command such as `delta tui rg foo`, or a pipeline as
 one argument after `--`, such as `delta tui -- 'rg -l foo | sort'`.
 
-An app is a finder of the person's own, over any command, defined with `app = <name> <part>
-<value>` lines in git config and opened by a `feature-key`, or with `delta tui --app <name>`. For
-example, over a `notion` command of the person's own that searches pages, prints one as markdown,
-and writes one to a file and prints its path:
-
-```gitconfig
-[delta]
-    app = notion source notion search {query}
-    app = notion items json
-    app = notion debounce 300ms
-    app = notion preview markdown notion show --no-comments {url}
-    app = notion enter open $(notion pull {url})
-    app = notion ctrl+o run open {url}
-    feature-key = notion ctrl+n
-```
-
-- `source`: the command listing the items. `{query}`, a word of its own, is what the person
-  types in its place; the command runs again as it changes.
-- `items`: `rows` (the default), read as above, or `json`: each line an object with `display`,
-  optionally `match` (what the filter matches) and `id` (what keeps the cursor on an item when
-  the list is made again), and any other fields.
-- `preview`: `file <path> [<line>]`, `markdown <command>`, or `rows <command>`.
-- A key, such as `enter` or `ctrl+o`: `open <path> [<line>]` (the file view), `edit` or
-  `alt-edit <path> [<line>]` (the editor), `review <number or URL>` (a GitHub PR's review), or
-  `run <command>`. An app's keys should take a modifier, as letters are typed into the line.
-- `query`: the word the line starts with; `debounce`: how long typing must stop before the
-  command runs again, for a command that calls a remote service.
-
-`{name}` in a command is the item's field of that name, quoted for the shell, so it must not be
-inside the command's own quotes; `$(<command>)` is what the command prints. Rows have the field
-`text`, and paths and search results `file` and `line`. The built-in apps, `files`, `search`,
-`prs`, `issues` and `config`, are listed by `delta tui --show-config` in the same form; `prs`,
-`issues` and `config` have no key until the person gives them one with `feature-key`. Before
-writing an app, run its command yourself to see what it prints; after, check the config with
-`delta tui --show-config`.
+Besides `files` (`.`) and `search` (`,`), the finders `prs` (GitHub PRs, to review), `issues`
+(GitHub issues) and `config` (delta tui's settings) have no key until the person gives them one,
+such as `feature-key = prs ctrl+g`. `delta tui --app <name>` opens one alone. The format for
+defining finders of one's own is not settled, so don't write one for the person.
 
 # Reviewing code with a person
 

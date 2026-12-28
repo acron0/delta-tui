@@ -106,7 +106,7 @@ The owner's config, `~/src/devenv/dotfiles/delta/delta-recommended.gitconfig` (w
 
 ### Agents
 
-- The skill is [`src/pr/agent_instructions.md`](src/pr/agent_instructions.md), printed by `delta --agent-instructions`: what delta and delta tui can do, setting them up, configuring them (`--show-config` as the check), live pipelines and apps, then reviewing code with the person. Keep its overview in step with the manual's "What you can do" and its app format with the default config's; a test checks its commands parse. The owner's copy is `~/.claude-personal/skills/delta/SKILL.md`. It must not name any model.
+- The skill is [`src/pr/agent_instructions.md`](src/pr/agent_instructions.md), printed by `delta --agent-instructions`: what delta and delta tui can do, setting them up, configuring them (`--show-config` as the check), live pipelines and the built-in finders, then reviewing code with the person. Keep its overview in step with the manual's "What you can do"; a test checks its commands parse. The owner's copy is `~/.claude-personal/skills/delta/SKILL.md`. It must not name any model.
 - `@` (or `@@` in the comment box, or `--message` on `threads comment`/`reply`) sends a message about a thread or the whole review/workspace, quoting ±5 lines (`QUOTE_CONTEXT`). `@name` routes to a listener with `--agent name`; several mentions are allowed only at the start (each gets a copy); untargeted messages go to the first listener.
 - Without `send-message-command`, messages are stored and `threads listen` prints one and exits; in a repository with no target flag it listens to both the review and the worktree's workspace threads. With it, `@` runs the command under `sh -c` with the message on stdin and `DELTA_*` env vars; its JSONL stdout (`progress`, `reply`) updates the thread, and plain stdout on exit 0 is the reply; what can't be stored shows in the command log.
 - What an agent is doing about a thread is derived in one function (`agent_work` in [`src/threads/mod.rs`](src/threads/mod.rs)), used by the pulse and `threads show --json`: a message waiting, or an agent working since it was given one, until an agent it could be for replies. A reply marks done only that agent's messages. The border pulses until `comment-pulse-timeout` after the latest delivery or progress; listening again does not end it.
@@ -254,7 +254,7 @@ Menus that ask for a branch or revision (checkout, delete and rename a branch, m
 
 ## Writing an app
 
-An app is `app = <name> <part> <value>` lines in git config, opened with `feature-key = <name> <key>`; the parts are documented above `[general.apps.files]` in [`src/default_config.toml`](src/default_config.toml), where the built-in apps are. For example, with the user's own commands:
+An app is `app = <name> <part> <value>` lines in git config, opened with `feature-key = <name> <key>`; the parts are described for developers above `[general.apps.files]` in [`src/default_config.toml`](src/default_config.toml), where the built-in apps are. The format is not documented for users, as it may change: `--help` and `--show-config` give a short description without it, and the manual and the skill (`delta --agent-instructions`) describe the built-in apps only. For example, with the user's own commands:
 
 ```gitconfig
 [delta]
