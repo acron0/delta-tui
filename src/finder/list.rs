@@ -607,6 +607,10 @@ impl List {
     /// Start a run of `job` whose list is to replace the one shown, as `returning` says (see
     /// [`Next`]).
     fn start_next(&mut self, job: &Job, returning: bool) {
+        // What the last run said when it failed is about a line that has since changed or run
+        // again. The rows shown stay until the new run lists something, but a failed run has
+        // none to keep.
+        self.failure = None;
         let nucleo = nucleo();
         let run = start(job, &self.runs, &nucleo);
         self.next = Some(Next {
@@ -660,7 +664,9 @@ impl List {
         if due && let Some(next) = self.next.take() {
             self.swap_in(next.nucleo, Some(next.run), next.returning);
         }
-        if let Some(Some(failed)) = self.run.as_ref().and_then(|run| run.outcome.get()) {
+        if self.next.is_none()
+            && let Some(Some(failed)) = self.run.as_ref().and_then(|run| run.outcome.get())
+        {
             self.failure = Some(failed.clone());
         }
         // Whether the runs were done before the tick, so that their last lines were in it.
