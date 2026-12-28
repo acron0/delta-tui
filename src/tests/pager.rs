@@ -333,6 +333,66 @@ fn a_command_git_refuses_says_so_and_changes_nothing() {
     assert!(buffer.contains("+changed"), "{buffer}");
 }
 
+/// The command is run again on every refresh, so an edit that would write a file is not run:
+/// it says why, as a finder says it of a line it won't run, and the view stays as it was.
+#[test]
+fn an_edit_that_writes_a_file_wont_run_and_writes_nothing() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
+    fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    ctx.update(&mut app, keys(": --output=written<enter>"));
+
+    let buffer = ctx.redact_buffer();
+    assert!(
+        buffer.contains("Won't run: git diff's --output changes files"),
+        "{buffer}"
+    );
+    assert!(buffer.contains("+changed"), "{buffer}");
+    assert!(!ctx.dir.join("written").exists());
+}
+
+/// An edit runs only if delta tui knows every option in it, as a finder's line does.
+#[test]
+fn an_edit_with_an_option_delta_tui_doesnt_know_wont_run() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
+    fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    ctx.update(&mut app, keys(": --nonsense<enter>"));
+
+    let buffer = ctx.redact_buffer();
+    assert!(
+        buffer.contains("Won't run: delta tui doesn't know git diff's option --nonsense"),
+        "{buffer}"
+    );
+    assert!(buffer.contains("+changed"), "{buffer}");
+}
+
+/// Everyday edits ask git the new question.
+#[test]
+fn everyday_edits_ask_the_new_question() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", &twenty_lines("line 10"));
+    fs::write(ctx.dir.join("firstfile"), twenty_lines("changed")).unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    ctx.update(&mut app, keys(":<ctrl+u>git log -p --stat -1<enter>"));
+    let buffer = ctx.redact_buffer();
+    assert!(
+        buffer.contains("1 file changed, 20 insertions(+)"),
+        "{buffer}"
+    );
+    assert!(!buffer.contains("+changed"), "{buffer}");
+
+    ctx.update(&mut app, keys(":<ctrl+u>git diff -U8 main<enter><ctrl+j>"));
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("+changed"), "{buffer}");
+    assert!(buffer.contains("line 2 "), "{buffer}");
+}
+
 /// A renderer that cannot draw (delta refuses a style in the user's config, say)
 /// leaves rows with no records, on which the cursor has nothing to stop at. The
 /// user is told what the renderer said, rather than left with a view that does

@@ -1106,6 +1106,126 @@ mod tests {
         }
     }
 
+    /// What delta tui says of an edit it won't run.
+    fn refused(git: &GitCommand, line: &str) -> String {
+        match git.edited(line) {
+            Ok(_) => panic!("{line} runs"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    /// The command is run again on every refresh, so an edit that writes a file or runs a
+    /// program won't run, and says why as a finder says it of a line it won't run.
+    #[test]
+    fn an_edit_that_writes_or_runs_a_program_says_it_wont_run() {
+        let git = git(&["git", "diff"]);
+        for (line, why) in [
+            ("git diff --output=x", "git diff's --output changes files"),
+            ("git log -p --output x", "git log's --output changes files"),
+            (
+                "git show --output=x HEAD",
+                "git show's --output changes files",
+            ),
+            (
+                "git diff --ext-diff",
+                "git diff's --ext-diff runs other commands",
+            ),
+            (
+                "git log -p --ext-diff",
+                "git log's --ext-diff runs other commands",
+            ),
+            ("git grep -O a", "git grep's -O runs other commands"),
+            (
+                "git grep --open-files-in-pager=less a",
+                "git grep's --open-files-in-pager runs other commands",
+            ),
+            (
+                "git reflog expire --all",
+                "git reflog's expire changes files",
+            ),
+            (
+                "git reflog delete HEAD@{0}",
+                "git reflog's delete changes files",
+            ),
+            (
+                "git commit --amend",
+                "the only recognized git subcommands are grep, ls-files, diff, log, show, status, \
+                 blame, shortlog, reflog and describe",
+            ),
+        ] {
+            assert_eq!(
+                refused(&git, line),
+                format!("Won't run: {why}. Run it in your shell"),
+                "{line}"
+            );
+        }
+    }
+
+    /// An edit runs only if delta tui knows every option in it, as a finder's line does.
+    #[test]
+    fn an_edit_with_an_option_delta_tui_doesnt_know_wont_run() {
+        let git = git(&["git", "diff"]);
+        for (line, subcommand, option) in [
+            ("git diff --nonsense", "git diff", "--nonsense"),
+            ("git log --frob -p", "git log", "--frob"),
+            ("git show --outp=x", "git show", "--outp"),
+            ("git status --frob", "git status", "--frob"),
+        ] {
+            assert_eq!(
+                refused(&git, line),
+                format!(
+                    "Won't run: delta tui doesn't know {subcommand}'s option {option}. \
+                     Run it in your shell"
+                ),
+                "{line}"
+            );
+        }
+    }
+
+    /// The edits of everyday use run as they are.
+    #[test]
+    fn everyday_edits_run() {
+        let git = git(&["git", "-c", "color.ui=always", "diff"]);
+        for line in [
+            "diff -U8 main",
+            "diff --cached --stat",
+            "diff --staged -M50% --diff-filter=AM --word-diff=color",
+            "diff --color-moved=zebra --ignore-all-space --stat=100,40 HEAD~2 HEAD -- src",
+            "diff --no-index a b",
+            "diff --merge-base main",
+            "diff --name-status -R main...HEAD",
+            "log -p --stat",
+            "log --oneline --graph --decorate --all",
+            "log -10 --follow -p -- f",
+            "log -n 5 --since=2.weeks --author dan --grep=fix -i",
+            "log --first-parent --no-merges main..HEAD",
+            "log -S foo --pickaxe-all -G bar",
+            "log --format=%H%x00%s --date=iso-strict --abbrev-commit",
+            "log -L 1,5:f",
+            "log --cc --remerge-diff --diff-merges=first-parent",
+            "log --left-right --cherry-pick main...HEAD",
+            "log -g",
+            "log --textconv -p",
+            "show --stat --format=%H HEAD",
+            "show -s --pretty=fuller HEAD~1",
+            "show --name-only --no-patch HEAD",
+            "blame -w -C -C -M f",
+            "blame -L 10,20 --porcelain HEAD -- f",
+            "status -sb",
+            "status --porcelain=v2 -uno",
+            "describe --tags --always --dirty",
+            "shortlog -sne HEAD",
+            "reflog",
+            "reflog show -p",
+            "reflog list",
+            "ls-files -s",
+            "grep -n -e foo --and -e bar",
+        ] {
+            let line = format!("git -c color.ui=always {line}");
+            assert!(git.edited(&line).is_ok(), "{line}: {:?}", git.edited(&line));
+        }
+    }
+
     /// Every subcommand an edit may ask for runs as delta tui asks it.
     #[test]
     fn every_subcommand_an_edit_may_ask_for_runs() {
