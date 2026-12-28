@@ -1,4 +1,4 @@
-//! prs, the finder app for choosing a GitHub PR to review.
+//! prs, the app for choosing a GitHub PR to review.
 
 use super::pr::{FakeGitHub, init_app, setup};
 use super::*;

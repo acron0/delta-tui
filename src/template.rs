@@ -1,4 +1,4 @@
-//! Templates the user writes in config: commands, views, and finder apps' previews and actions,
+//! Templates the user writes in config: commands, views, and apps' previews and actions,
 //! with `{name}` filled in.
 
 /// `template` with each `{name}` in it, a name being letters, digits, `_` and `-`, replaced by

@@ -107,7 +107,7 @@ fn feature_keys_are_listed_with_what_they_do() {
         finder
             .items()
             .iter()
-            .any(|item| item.starts_with("J  ") && item.contains("Open the finder app prs")),
+            .any(|item| item.starts_with("J  ") && item.contains("Open the app prs")),
         "{finder:#?}"
     );
 }

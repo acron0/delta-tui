@@ -1,4 +1,4 @@
-//! config, the finder app for finding a setting of delta tui by its name or what it does.
+//! config, the app for finding a setting of delta tui by its name or what it does.
 
 use super::*;
 use crate::app::App;

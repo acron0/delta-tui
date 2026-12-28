@@ -1,7 +1,7 @@
 //! The finder: a screen for finding something and going to it, with a preview of the selected
 //! item above a filtered list, and a command line between them. What it lists, previews and
-//! does with an item is a finder app, defined in config ([`app`]). It is a screen on the stack,
-//! so what it opens goes on top of it, and coming back finds it as it was.
+//! does with an item is an app, a configured live pipeline, defined in config ([`app`]). It is a
+//! screen on the stack, so what it opens goes on top of it, and coming back finds it as it was.
 //!
 //! The line ([`line`]) is a live pipeline: a command, or a source piped through filters, and
 //! `| delta filter <terms>`, the filter, edited as plain text. Its command runs again as the line

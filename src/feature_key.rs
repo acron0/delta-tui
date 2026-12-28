@@ -142,7 +142,7 @@ pub(crate) fn deserialize_keys<'de, D: Deserializer<'de>>(
         .collect())
 }
 
-/// What a feature key's name is: the command, view, finder app or agent prompt of that name, in
+/// What a feature key's name is: the command, view, app or agent prompt of that name, in
 /// that order, and otherwise a delta feature, which the key turns on or off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Named {

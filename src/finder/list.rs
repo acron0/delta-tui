@@ -262,7 +262,7 @@ fn is_rg_json(row: &str) -> bool {
         })
 }
 
-/// The finder app that opens `text` piped in from `dir` within `root`: `files` for paths,
+/// The app that opens `text` piped in from `dir` within `root`: `files` for paths,
 /// `search` for search results, none for anything else, which is paged.
 pub(crate) fn app_for_piped(text: &str, root: &Path, dir: &str) -> Option<&'static str> {
     let rows: Vec<&str> = text.lines().collect();

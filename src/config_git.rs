@@ -13,7 +13,7 @@
 //! A table of named entries is a list whose items start with the name:
 //! `command = html {command} | aha`, `view = diff git diff {commit}...` and
 //! `feature-key = side-by-side S`. Where two items have the same name, the one
-//! of `[delta]`, or of the feature later in force, wins. A finder app is a table
+//! of `[delta]`, or of the feature later in force, wins. An app is a table
 //! of such tables: `app = notion source notion-search --json {query}` sets the
 //! `source` of the app `notion`. A binding is
 //! `bind = root.quit q`, one key an item; a binding's keys are those of every
@@ -52,7 +52,7 @@ pub(crate) const AGENT_PROMPTS: &str = "general.agent_prompts";
 /// Where image commands are in gitu's config.
 pub(crate) const IMAGE_COMMANDS: &str = "general.image_commands";
 
-/// Where finder apps are in gitu's config.
+/// Where apps are in gitu's config.
 pub(crate) const APPS: &str = "general.apps";
 
 /// Where command models are in delta tui's default config. They are not read from the user's
@@ -94,7 +94,7 @@ pub(crate) enum Kind {
     List,
     /// A table of named entries: commands, views and feature keys.
     Table,
-    /// A table of named tables: finder apps, each a table of its parts.
+    /// A table of named tables: apps, each a table of its parts.
     Apps,
     Bindings,
 }

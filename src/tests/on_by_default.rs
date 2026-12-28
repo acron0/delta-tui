@@ -1,4 +1,4 @@
-//! Code review, messages to agents and the finder apps are there with the default config: their
+//! Code review, messages to agents and the apps are there with the default config: their
 //! keys, commands and settings.
 
 use super::local_pr::{review_cli_with_input, setup};

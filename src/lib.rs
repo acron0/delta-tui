@@ -285,7 +285,7 @@ pub(crate) fn pages(args: &cli::Args, stdin_is_terminal: bool) -> bool {
 }
 
 /// Whether delta tui, started with `args`, needs a git repository: all but a search command, a
-/// finder app and what is piped to it do.
+/// an app and what is piped to it do.
 pub(crate) fn needs_repository(args: &cli::Args, paging: bool) -> bool {
     !paging && !args.opens_finder()
 }

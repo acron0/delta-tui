@@ -1,6 +1,6 @@
-//! A finder app as config defines it: `app = <name> <part> <value>` in git config, or a table of
-//! parts under `general.apps` in delta tui's default config, where the built-in apps are. The
-//! parts are described there.
+//! An app, a configured live pipeline, as config defines it: `app = <name> <part> <value>` in git
+//! config, or a table of parts under `general.apps` in delta tui's default config, where the
+//! built-in apps are. The parts are described there.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;

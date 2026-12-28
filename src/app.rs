@@ -245,7 +245,7 @@ impl App {
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir));
-        // Outside a repository, a search command or a finder app runs where it was given.
+        // Outside a repository, a search command or an app runs where it was given.
         let workspace_root = match workspace_root {
             None if args.opens_finder() => started_in.clone(),
             root => root,
@@ -262,7 +262,7 @@ impl App {
             }
             _ => String::new(),
         };
-        // The finder app to open, and what it lists in place of its source, if anything.
+        // The app to open, and what it lists in place of its source, if anything.
         let given = match &piped {
             // `git grep` with gitu as its pager, which knows where git ran.
             Some(paged) if let Some(git_argv) = &paged.git_argv => {

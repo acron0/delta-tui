@@ -1,4 +1,4 @@
-//! search, the finder app on `,`: a grep command's rows as delta draws them, each going to its
+//! search, the app on `,`: a grep command's rows as delta draws them, each going to its
 //! file at its line.
 
 use super::helpers::finder::FinderFrame;

@@ -21,7 +21,7 @@ pub struct Args {
     #[arg(last = true)]
     pub search: Vec<String>,
 
-    /// Open the finder app with this name, such as files or search, alone: closing it quits.
+    /// Open the app with this name, such as files or search, alone: closing it quits.
     #[clap(long, conflicts_with_all = ["file", "search"])]
     pub app: Option<String>,
 
@@ -276,7 +276,7 @@ impl Args {
         (!lists_rows).then(|| PassThrough::Line(line.to_owned()))
     }
 
-    /// Whether delta tui opens a finder: over a search command, or a finder app.
+    /// Whether delta tui opens a finder: over a search command, or an app.
     pub(crate) fn opens_finder(&self) -> bool {
         self.search_command().is_some() || self.app.is_some()
     }

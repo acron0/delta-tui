@@ -29,7 +29,7 @@ pub(crate) enum HistoryKind {
     AgentMessage,
     /// What the thread view was narrowed to.
     ThreadFilter,
-    /// What was typed in the finder app of this name, in the input mode of this name.
+    /// What was typed in the app of this name, in the input mode of this name.
     Finder(String, &'static str),
 }
 

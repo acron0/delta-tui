@@ -1,4 +1,4 @@
-//! Finder apps defined in config: what each part of an app does, in apps other than files, and
+//! Apps defined in config: what each part of an app does, in apps other than files, and
 //! what every app must do whatever it is.
 
 use super::helpers::finder::FinderFrame;
@@ -843,7 +843,7 @@ fn an_app_given_that_does_not_exist_is_an_error() {
     let Err(error) = ctx.try_init_app_with_args(dir, args) else {
         panic!("started");
     };
-    assert_eq!(error.to_string(), "There is no finder app called nonesuch");
+    assert_eq!(error.to_string(), "There is no app called nonesuch");
 }
 
 /// The input row, without its margin.

@@ -1,4 +1,4 @@
-//! issues, the finder app for searching a repository's GitHub issues and opening one as a
+//! issues, the app for searching a repository's GitHub issues and opening one as a
 //! markdown file.
 
 use super::finder_prs::{fake_gh, gh_args};

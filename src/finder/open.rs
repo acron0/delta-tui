@@ -22,7 +22,7 @@ pub(crate) struct Chooser {
     pub(super) typed: bool,
 }
 
-/// Open the finder app `name` on top of the screen in view, its source run in the project's
+/// Open the app `name` on top of the screen in view, its source run in the project's
 /// root.
 pub(crate) fn open_app(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     let size = term.size().map_err(crate::error::Error::Term)?;
@@ -42,7 +42,7 @@ pub(crate) enum Given {
     Rows { text: String, dir: String },
 }
 
-/// A screen of the finder app `name` in a terminal of `size`, its source run in the project's
+/// A screen of the app `name` in a terminal of `size`, its source run in the project's
 /// root, or what is wrong. What is `given` is listed instead of the app's source.
 pub(crate) fn finder_screen(
     app: &App,
@@ -51,7 +51,7 @@ pub(crate) fn finder_screen(
     given: Option<Given>,
 ) -> Result<Screen, String> {
     let Some(parts) = app.state.config.general.apps.get(name) else {
-        return Err(format!("There is no finder app called {name}"));
+        return Err(format!("There is no app called {name}"));
     };
     let definition = app::App::parse(name, parts)?;
     let root = app.state.workspace_root().map_err(|e| e.to_string())?;

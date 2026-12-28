@@ -197,7 +197,7 @@ pub struct GeneralConfig {
     /// in place of the block in a markdown file's view (see [`crate::inline_image`]).
     #[serde(default)]
     pub image_commands: BTreeMap<String, String>,
-    /// Finder apps, by name, each a table of its parts (see [`crate::finder::app`]).
+    /// Apps, by name, each a table of its parts (see [`crate::finder::app`]).
     #[serde(default)]
     pub apps: BTreeMap<String, BTreeMap<String, String>>,
     /// The command models delta tui ships as data in its default config, by program, each a
