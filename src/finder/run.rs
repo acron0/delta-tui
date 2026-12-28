@@ -367,15 +367,15 @@ mod tests {
             Exec::Argv(vec!["git".into(), "grep".into(), "-n".into(), "zz".into()])
         );
         assert!(job.model.is_some());
+        // A pipeline of programs delta tui has models of runs without a shell, read by its
+        // models.
         let job = live_job("git grep -n zz | head", "git grep -n {query} | head")
             .unwrap()
             .unwrap();
+        assert!(!matches!(job.exec, Exec::Script { .. }), "{job:?}");
         assert_eq!(
-            job.exec,
-            Exec::Script {
-                script: "git grep -n \"$1\" | head".into(),
-                args: vec!["zz".into()]
-            }
+            job.model.map(|model| model.output),
+            Some(crate::commands::Output::Matches)
         );
     }
 
@@ -411,12 +411,13 @@ mod tests {
     #[test]
     fn any_other_command_runs_live_only_if_it_passes_the_check() {
         assert!(live_job("printf x a b", "printf x {query}").is_err());
-        assert!(live_job("ls | head", "x").is_err());
+        assert!(live_job("ls | xargs rm", "x").is_err());
+        assert!(live_job("ls | head", "x").unwrap().is_some());
         assert!(live_job("ls src", "x").unwrap().is_some());
     }
 
     /// A line using the shell's syntax won't run, and what is said of it is the first token of
-    /// that syntax, as written; a pipe before any other is a pipeline.
+    /// that syntax, as written, in whichever stage of a pipeline it is.
     #[test]
     fn a_line_using_the_shells_syntax_says_the_first_token_of_it() {
         for (line, token) in [
@@ -434,7 +435,10 @@ mod tests {
                 "{line}"
             );
         }
-        assert_eq!(live_job("ls | head > x", "x"), Err(Refusal::Pipeline));
+        assert_eq!(
+            live_job("ls | head > x", "x"),
+            Err(Refusal::Shell(">".to_owned()))
+        );
         assert_eq!(
             live_job("rg foo *.rs", "rg {query} *.rs").map(|_| ()),
             Err(Refusal::Shell("*".to_owned()))

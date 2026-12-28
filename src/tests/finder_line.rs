@@ -172,7 +172,7 @@ fn a_command_that_may_do_more_than_read_never_runs() {
 /// Lines that won't run, and what the list and enter say of each.
 const WONT_RUN: [(&str, &str); 14] = [
     (
-        "ls zz-one.txt | sort",
+        "ls zz-one.txt | xargs rm",
         "Won't run: piping to an arbitrary command is not supported. Run it in your shell",
     ),
     (

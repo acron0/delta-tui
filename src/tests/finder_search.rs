@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::cmd_log::CmdLogEntry;
 
 /// `zz-a.txt`, whose second line has `zzneedle` in it, and `zz-b.txt`, whose first does.
-fn needles(ctx: &TestContext) {
+pub(super) fn needles(ctx: &TestContext) {
     fs::write(
         ctx.dir.join("zz-a.txt"),
         "first line\nthe zzneedle line\nlast line\n",
@@ -18,7 +18,7 @@ fn needles(ctx: &TestContext) {
 
 /// The app, with search's source `source` in place of the default, which depends on whether rg
 /// is installed.
-fn init_with_source(ctx: &mut TestContext, source: &str) -> App {
+pub(super) fn init_with_source(ctx: &mut TestContext, source: &str) -> App {
     ctx.config()
         .general
         .apps
@@ -60,7 +60,7 @@ fn query(finder: &FinderFrame) -> String {
 }
 
 /// `rows` without the spaces delta puts between a row's line number and its text.
-fn rows(rows: Vec<String>) -> Vec<String> {
+pub(super) fn rows(rows: Vec<String>) -> Vec<String> {
     rows.into_iter()
         .map(|row| row.replace(":  ", ":"))
         .collect()
@@ -240,7 +240,7 @@ fn an_items_file_and_line_come_from_the_record_on_its_row() {
 }
 
 /// The row the cursor is on.
-fn cursor_row(ctx: &TestContext) -> String {
+pub(super) fn cursor_row(ctx: &TestContext) -> String {
     let screen = ctx.redact_buffer();
     screen
         .lines()

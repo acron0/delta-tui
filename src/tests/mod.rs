@@ -45,6 +45,7 @@ mod finder_line;
 mod finder_output;
 mod finder_palette;
 mod finder_piped;
+mod finder_pipeline;
 mod finder_prs;
 mod finder_search;
 mod github_in_background;
