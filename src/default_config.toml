@@ -259,9 +259,10 @@ image_commands = {}
 confirm_discard = "line"
 
 # Finder apps, by name. `.` opens `files`; `feature-key = <name> <key>` opens any app with a key.
-# A finder's line is the app's command, then `| delta filter `, its filter; the line
-# is edited as plain text, and its command runs again as it is edited while it is the app's own
-# command, or one delta tui has checked only reads; no other command runs. In git config each
+# A finder's line is a live pipeline: the app's command, then `| delta filter `, its filter. The
+# line is edited as plain text, and its command runs again as it is edited while it is the app's
+# own command, or a pipeline of commands delta tui has models of (see `model` below) that only
+# read; no other command runs. In git config each
 # part is `app = <name> <part> <value>`. The parts:
 #   source   - a shell command, run in the project's root, whose output lines are the items,
 #              or `provider config`, a list delta tui gives: its settings, as JSON lines with
@@ -278,8 +279,9 @@ confirm_discard = "line"
 #              by ctrl+l; search results, drawn by delta, each with `text`, `file` and `line`
 #              (a grep or git grep without `-n` is run with it, so that each has a line);
 #              or other text, each with `text`. delta tui knows what rg, grep, git grep, git
-#              ls-files, fd, find and ls print from their options, and decides any other
-#              command's from its first rows. Or `json`, each line an object with `display`,
+#              ls-files, fd, find and ls print from their options, and what a pipeline of
+#              commands with models prints, and decides any other command's from its first
+#              rows. Or `json`, each line an object with `display`,
 #              optionally `match` (what the filter matches) and `id` (what keeps the cursor on
 #              the item when the list is made again), and any other fields.
 #   query    - the word the line starts with in place of `{query}`, selected, so that what is
