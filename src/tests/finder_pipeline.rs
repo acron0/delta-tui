@@ -256,3 +256,161 @@ fn an_apps_source_pipeline_is_read_by_its_models() {
     assert!(finder.state().runs_live, "{finder:#?}");
     assert_eq!(kind(&app), Some(Kind::Text));
 }
+
+/// `ctx` with the models that `models`, each `<program> <part> <value>` as `model` in git
+/// config, make of delta tui's.
+fn with_models(ctx: &mut TestContext, models: &[&str]) {
+    let gitconfig: String = models
+        .iter()
+        .map(|model| format!("\tmodel = {model}\n"))
+        .collect();
+    let config = crate::config::configured("", &format!("[delta]\n{gitconfig}"));
+    assert_eq!(config.binding_errors, Vec::<String>::new());
+    ctx.config().general.models = config.general.models;
+}
+
+/// The files app, listing `zz-one.txt` and `zz-two.txt`.
+fn files_app(ctx: &mut TestContext) -> App {
+    super::finder::two_files(ctx);
+    let mut app = init_with_file_command(ctx, "ls zz-one.txt zz-two.txt");
+    ctx.update(&mut app, keys("."));
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    app
+}
+
+/// A model in git config makes its program one a pipeline may run, with only the options its
+/// usage has.
+#[cfg(unix)]
+#[test]
+fn a_model_in_git_config_lets_a_pipeline_run_its_program() {
+    let mut ctx = setup_wide!();
+    with_models(
+        &mut ctx,
+        &["rev usage rev", "rev role filter", "rev output text"],
+    );
+    let mut app = files_app(&mut ctx);
+
+    type_line(&mut ctx, &mut app, "ls zz-one.txt | rev");
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items() == ["txt.eno-zz"]);
+    assert!(finder.state().runs_live, "{finder:#?}");
+    assert_eq!(kind(&app), Some(Kind::Text));
+
+    type_line(&mut ctx, &mut app, "ls zz-one.txt | rev -x");
+    let said = "Won't run: delta tui doesn't know rev's option -x. Run it in your shell";
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == [said]);
+}
+
+/// A user's model of a program replaces delta tui's whole: its parts are not merged with the
+/// shipped model's.
+#[test]
+fn a_users_model_replaces_the_shipped_one() {
+    let config =
+        crate::config::configured_with("", "[delta]\n\tmodel = sort usage sort [-r]\n", None)
+            .unwrap();
+    assert_eq!(
+        config.binding_errors,
+        ["- model sort: it has no role: add `model = sort role filter`"]
+    );
+
+    let mut ctx = setup_wide!();
+    with_models(
+        &mut ctx,
+        &[
+            "sort usage sort [-r]",
+            "sort role filter",
+            "sort output rows",
+        ],
+    );
+    let mut app = files_app(&mut ctx);
+    type_line(&mut ctx, &mut app, "ls zz-one.txt zz-two.txt | sort -r");
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder.items() == ["zz-two.txt", "zz-one.txt"]
+    });
+    type_line(&mut ctx, &mut app, "ls zz-one.txt zz-two.txt | sort -u");
+    let said = "Won't run: delta tui doesn't know sort's option -u. Run it in your shell";
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == [said]);
+}
+
+/// What is wrong with a model is said on startup, with what else is wrong with the config.
+#[test]
+fn a_model_whose_usage_cant_be_read_is_reported_on_startup() {
+    let config = crate::config::configured_with(
+        "",
+        "[delta]\n\tmodel = jq usage jq [-r\n\tmodel = jq role any\n\tmodel = jq output text\n",
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        config.binding_errors,
+        ["- model jq: its usage can't be read: a [ isn't closed"]
+    );
+}
+
+/// The processes of a pipeline no longer wanted, as the line has changed, are all killed,
+/// with those they started.
+#[cfg(unix)]
+#[test]
+fn a_superseded_pipelines_processes_are_all_killed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut ctx = setup_wide!();
+    let bin = ctx.dir.parent().unwrap().join("slow-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let slow = bin.join("zz-slow");
+    fs::write(
+        &slow,
+        "#!/bin/sh\necho $$ >> \"$(dirname \"$0\")/pids\"\nsleep 60 &\necho $! >> \"$(dirname \"$0\")/pids\"\nwait\n",
+    )
+    .unwrap();
+    fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
+    with_models(
+        &mut ctx,
+        &[
+            "zz-slow usage zz-slow",
+            "zz-slow role any",
+            "zz-slow output text",
+        ],
+    );
+    let mut app = files_app(&mut ctx);
+    let slow = slow.to_str().unwrap();
+
+    type_line(&mut ctx, &mut app, &format!("{slow} | {slow}"));
+    let pids = bin.join("pids");
+    let started = |count| {
+        fs::read_to_string(&pids)
+            .unwrap_or_default()
+            .lines()
+            .count()
+            >= count
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !started(4) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{}",
+            ctx.redact_buffer()
+        );
+        settle(&mut ctx, &mut app);
+    }
+
+    type_line(&mut ctx, &mut app, "ls zz-one.txt");
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["zz-one.txt"]);
+
+    let alive = || -> Vec<i32> {
+        fs::read_to_string(&pids)
+            .unwrap()
+            .lines()
+            .map(|pid| pid.parse().unwrap())
+            // SAFETY: kill(2) with signal 0 only asks whether the process exists.
+            .filter(|&pid| unsafe { libc::kill(pid, 0) } == 0)
+            .collect()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !alive().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still running: {:?}",
+            alive()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
