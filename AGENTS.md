@@ -9,7 +9,7 @@
 | gitu fork, [dandavison/delta-tui](https://github.com/dandavison/delta-tui) | `main` in `~/src/delta-tui` | where the work happens; published as the crate `delta-tui`. |
 | delta | `main` in `~/src/delta` | `delta tui` ([`src/subcommands/gitu.rs`](https://github.com/dandavison/delta/blob/main/src/subcommands/gitu.rs)), depending on the published `delta-tui`. On the `finder-apps` branch delta has no `gitu` feature: delta tui is always built in. |
 
-`delta tui` parses its arguments and calls `delta_tui::run`, making the running delta binary the renderer. Its settings are keys in git config's `[delta]` section and in delta features ([`src/config_git.rs`](src/config_git.rs)); `delta tui --show-config` lists them with their values.
+`delta tui` parses its arguments and calls `delta_tui::run`, making the running delta binary the renderer. Its settings are keys in git config's `[delta]` section and in delta features ([`src/config_git.rs`](src/config_git.rs)); `delta tui --show-config` lists them with their values, and says on stderr what is wrong with the config (`show_config::wrong`, what the TUI says when it starts), exiting 1.
 
 ## Building and releasing
 
