@@ -62,7 +62,8 @@ pub struct Args {
     /// Print version
     pub version: bool,
 
-    /// Print instructions for an AI agent on using delta to review code with a person, as a
+    /// Print instructions for an AI agent on helping a person use delta and delta tui: what they
+    /// can do, setting them up and configuring them, and reviewing code with the person, as a
     /// skill: markdown with YAML front matter, which can be saved as a SKILL.md.
     #[clap(long, action)]
     pub agent_instructions: bool,
