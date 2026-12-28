@@ -66,9 +66,10 @@ pub(crate) const FEATURE_KEY: &str = "feature-key";
 pub(crate) const THEME: &str = "diff-renderer-theme";
 
 /// The settings that have no value by default, so are not in gitu's defaults.
-pub(crate) const UNSET_BY_DEFAULT: [&str; 4] = [
+pub(crate) const UNSET_BY_DEFAULT: [&str; 5] = [
     "general.alt_editor",
     "general.diff_renderer.theme",
+    "general.editor",
     "general.send_message_command",
     "general.visit_command",
 ];

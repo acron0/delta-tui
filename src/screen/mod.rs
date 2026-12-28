@@ -788,7 +788,7 @@ impl Screen {
     }
 
     /// Which row of the viewport the cursor is drawn on, when it is on screen.
-    fn cursor_row(&self) -> Option<usize> {
+    pub(crate) fn cursor_row(&self) -> Option<usize> {
         self.screen_rows()
             .find(|&(item_i, _)| item_i == self.cursor)
             .map(|(_, row)| row)

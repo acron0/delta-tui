@@ -175,6 +175,7 @@ pub struct GeneralConfig {
     #[serde(default)]
     pub views: BTreeMap<String, String>,
     #[serde(default)]
+    pub editor: Option<String>,
     pub alt_editor: Option<String>,
 
     /// A shell command that `@` sends a message to an agent with, in place of leaving it for

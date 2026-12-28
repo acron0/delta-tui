@@ -76,7 +76,8 @@ fn show_screen(target: &ItemData) -> Option<Action> {
 
 fn show_in_editor(target: &ItemData) -> Option<Action> {
     let (file, line) = editor_target(target)?;
-    editor(Path::new(&file), line)
+    let align_row = matches!(target, ItemData::HunkLine { .. });
+    editor(Path::new(&file), line, align_row)
 }
 
 /// The file an editor opens for `target`, and the line to open it at: the
@@ -214,30 +215,71 @@ fn is_null_oid(hash: &str) -> bool {
 }
 
 pub(crate) const EDITOR_VARS: [&str; 4] = ["GITU_SHOW_EDITOR", "VISUAL", "EDITOR", "GIT_EDITOR"];
-fn editor(file: &Path, maybe_line: Option<u32>) -> Option<Action> {
+fn editor(file: &Path, maybe_line: Option<u32>, align_row: bool) -> Option<Action> {
     let file = file.to_path_buf();
     Some(Rc::new(move |app, term| {
-        open_in_editor(app, term, &file, maybe_line)
+        let screen_row = align_row.then(|| app.screen().cursor_row()).flatten();
+        open_in_editor(app, term, &file, maybe_line, screen_row)
     }))
 }
 
-/// Open `file` at `maybe_line` in the editor the environment sets, waiting for it to close.
+/// Open `file` at `maybe_line` in `GITU_SHOW_EDITOR`, `delta.editor`, or the editor the
+/// environment sets, waiting for it to close.
 pub(crate) fn open_in_editor(
     app: &mut crate::app::App,
     term: &mut crate::term::Term,
     file: &Path,
     maybe_line: Option<u32>,
+    screen_row: Option<usize>,
 ) -> crate::Res<()> {
     let file = file.to_str().unwrap();
-    let configured_editor = EDITOR_VARS
-        .into_iter()
-        .find_map(|var| std::env::var(var).ok().map(|editor| (var, editor)));
+    let configured_editor = std::env::var("GITU_SHOW_EDITOR")
+        .ok()
+        .map(|editor| ("GITU_SHOW_EDITOR", editor))
+        .or_else(|| {
+            app.state
+                .config
+                .general
+                .editor
+                .clone()
+                .map(|editor| ("delta.editor", editor))
+        })
+        .or_else(|| {
+            EDITOR_VARS[1..]
+                .iter()
+                .find_map(|&var| std::env::var(var).ok().map(|editor| (var, editor)))
+        });
 
     let Some((var, editor)) = configured_editor else {
         return Err(Error::NoEditorSet);
     };
 
-    let cmd = if cfg!(windows) {
+    let cmd = if var == "delta.editor"
+        && (crate::template::uses(&editor, "file")
+            || crate::template::uses(&editor, "line")
+            || crate::template::uses(&editor, "row"))
+    {
+        if let Err(name) = crate::template::placeholders_outside_quotes(&editor, |name| {
+            matches!(name, "file" | "line" | "row")
+        }) {
+            app.display_error(format!(
+                "delta.editor: {{{name}}} is inside quotes: put it outside them"
+            ));
+            return Ok(());
+        }
+        let filled = crate::template::fill_known(
+            &editor,
+            &[
+                ("file", shell_words::quote(file).into_owned()),
+                ("line", maybe_line.unwrap_or(1).to_string()),
+                (
+                    "row",
+                    screen_row.map_or_else(|| "-1".to_owned(), |r| r.to_string()),
+                ),
+            ],
+        );
+        shell_command(&filled)
+    } else if cfg!(windows) {
         parse_editor_command_windows(&editor, file, maybe_line)
     } else {
         parse_editor_command(&editor, file, maybe_line)
@@ -252,6 +294,18 @@ pub(crate) fn open_in_editor(
             error => error,
         })?;
     app.update_screens()
+}
+
+fn shell_command(command: &str) -> Command {
+    if cfg!(windows) {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", command]);
+        cmd
+    } else {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", command]);
+        cmd
+    }
 }
 
 fn parse_editor_command(editor: &str, file: &str, maybe_line: Option<u32>) -> Command {

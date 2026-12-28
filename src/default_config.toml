@@ -229,6 +229,15 @@ agent_prompts = {}
 #       image-command = d2 f=$(mktemp -d)/d.png && d2 - "$f" >&2 && echo "$f"
 image_commands = {}
 
+# An editor command that enter opens a file, hunk or line in, instead of
+# VISUAL, EDITOR or GIT_EDITOR (GITU_SHOW_EDITOR still overrides it).
+# If it contains `{file}`, `{line}`, or `{row}`, it runs via `sh -c` with
+# `{file}` (shell-quoted), `{line}` (1-based, defaulting to 1), and `{row}`
+# (0-based terminal row of the cursor's line, or -1 when not aligned to a
+# screen row) filled in; placeholders must be outside the command's own quotes.
+# Otherwise the file and line are appended as for VISUAL/EDITOR. e.g.:
+#   editor = "micro -cursor-row={row} +{line} {file}"
+
 # An editor that alt+enter opens a file, hunk or line in, besides the one enter
 # opens it in (GITU_SHOW_EDITOR, VISUAL, EDITOR or GIT_EDITOR). It is to open
 # the file in a window of its own, such as a GUI editor: it runs as a command

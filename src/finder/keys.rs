@@ -449,7 +449,7 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
                 Target::Open => crate::ops::pr::open_file_view(app, term, path, line),
                 Target::AltEdit => crate::ops::show::open_in_alt_editor(app, term, &path, line),
                 _ => {
-                    crate::ops::show::open_in_editor(app, term, &root.join(&path), line)?;
+                    crate::ops::show::open_in_editor(app, term, &root.join(&path), line, None)?;
                     if let Some(finder) = finder_mut(app) {
                         finder.came_back();
                     }
