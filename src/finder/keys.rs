@@ -363,7 +363,8 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
                         [path, line] => (path.clone(), line.parse().ok()),
                         _ => {
                             app.display_error(format!(
-                                "{name}: '{argument}' is not a path and maybe a line"
+                                "Cannot {}: '{argument}' is not a path, or a path and a line",
+                                doing(&action)
                             ));
                             return Ok(());
                         }
@@ -387,7 +388,9 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
             let selector = match &shell_words::split(&argument).unwrap_or_default()[..] {
                 [selector] => selector.clone(),
                 _ => {
-                    app.display_error(format!("{name}: '{argument}' is not a PR's number or URL"));
+                    app.display_error(format!(
+                        "Cannot open review: '{argument}' is not a PR number or URL"
+                    ));
                     return Ok(());
                 }
             };
@@ -407,13 +410,24 @@ fn argument(
     root: &Path,
     app: &str,
 ) -> Result<String, String> {
-    let missing = |name: String| super::app::missing_field(&action.key, &name);
+    let doing = doing(action);
+    let missing = |name: String| super::app::missing_field(&doing, &name, fields);
     match &action.argument {
         Argument::Template(template) => super::app::fill(template, fields, true).map_err(missing),
         Argument::Command(command) => {
             let command = super::app::fill(command, fields, true).map_err(missing)?;
             printed(&command, root, app)
         }
+    }
+}
+
+/// What `action` does, as an error message says it couldn't: `open file`, `run ctrl+o`.
+fn doing(action: &Action) -> String {
+    match action.target {
+        Target::Open => "open file".to_owned(),
+        Target::Edit | Target::AltEdit => "edit file".to_owned(),
+        Target::Review => "open review".to_owned(),
+        Target::Run | Target::Op => format!("run {}", action.key),
     }
 }
 

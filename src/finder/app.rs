@@ -341,9 +341,13 @@ pub(crate) fn command_of(value: &str) -> Option<&str> {
     Some(command.trim())
 }
 
-/// What to say when the key `key` uses the field `name`, which the row it is pressed on lacks.
-pub(crate) fn missing_field(key: &str, name: &str) -> String {
-    format!("{key} uses the row's {name}, and this row has none")
+/// What to say when `doing` (as `open file`) can't be done because the row it is for lacks the
+/// field `name`. A row of text has only its text: its output is not one delta tui recognizes.
+pub(crate) fn missing_field(doing: &str, name: &str, fields: &HashMap<String, String>) -> String {
+    match fields.keys().all(|field| field == "text") {
+        true => format!("Cannot {doing}: this row's output format is not recognized"),
+        false => format!("Cannot {doing}: this row has no {name}"),
+    }
 }
 
 /// `template` with each `{name}` in it filled in with the field of that name, quoted for the
