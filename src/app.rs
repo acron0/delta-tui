@@ -1656,6 +1656,10 @@ impl App {
             let event = term.read_event()?;
             self.handle_event(term, event)?;
 
+            // esc and ctrl+c answer no.
+            if self.state.prompt.state.status == text_input::Status::Aborted {
+                return Err(Error::PromptAborted);
+            }
             match self.state.prompt.state.value.as_str() {
                 "y" => {
                     return Ok(());

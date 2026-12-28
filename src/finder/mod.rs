@@ -403,13 +403,20 @@ impl Finder {
         unreadable
     }
 
-    /// enter on the path typed in the tree: go to it if it is on disk, else create it, a
-    /// directory if it ends in `/`, shown unfolded, else an empty file, in directories made as
-    /// needed. Returns what was done, and what could not be read of the directories unfolded; or
-    /// why it couldn't be gone to or created, keeping what is typed.
-    fn enter_typed_path(&mut self) -> Result<(Entered, Vec<String>), String> {
+    /// The path typed in the tree, from the tree's root, and whether it is on disk; or why it
+    /// can't be gone to.
+    fn typed_path(&self) -> Result<(String, bool), String> {
+        let path = self.tree.as_ref().unwrap().typed.path()?;
+        let on_disk = self.root.join(&path).exists();
+        Ok((path, on_disk))
+    }
+
+    /// enter on `path`, typed in the tree: go to it if it is on disk, else create it, a directory
+    /// if it ends in `/`, shown unfolded, else an empty file, in directories made as needed.
+    /// Returns what was done, and what could not be read of the directories unfolded; or why it
+    /// couldn't be created, keeping what is typed.
+    fn enter_typed_path(&mut self, mut path: String) -> Result<(Entered, Vec<String>), String> {
         let tree = self.tree.as_mut().unwrap();
-        let mut path = tree.typed.path(tree.directory())?;
         let on_disk = self.root.join(&path);
         let entered = if on_disk.exists() {
             if on_disk.is_dir() && !path.ends_with('/') {

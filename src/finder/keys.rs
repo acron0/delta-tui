@@ -200,9 +200,8 @@ fn handle_tree_key(
             vec![]
         }
         Some(stop @ (Shared::NextStop | Shared::PreviousStop)) => {
-            let directory = tree.directory().to_owned();
             let back = stop == Shared::PreviousStop;
-            tree.typed.complete(&finder.root, &directory, back);
+            tree.typed.complete(&finder.root, back);
             vec![]
         }
         Some(Shared::Cancel) if typing => {
@@ -250,11 +249,29 @@ fn handle_tree_key(
     Ok(())
 }
 
-/// enter on a path typed in the tree: the tree goes to it, creating it if it is not on disk, and
-/// a file created is opened as enter, `action`, opens one.
+/// enter on a path typed in the tree: the tree goes to it, creating it, once the user says yes,
+/// if it is not on disk, and a file created is opened as enter, `action`, opens one.
 fn enter_typed_path(app: &mut App, term: &mut Term, action: Option<Action>) -> Res<()> {
+    let (path, on_disk) = match finder_mut(app).unwrap().typed_path() {
+        Ok(typed) => typed,
+        Err(error) => {
+            app.display_error(error);
+            return Ok(());
+        }
+    };
+    if !on_disk {
+        let question = match path.ends_with('/') {
+            true => format!("Create directory {path}? [y/n]"),
+            false => format!("Create {path}? [y/n]"),
+        };
+        match app.confirm(term, question) {
+            Ok(()) => {}
+            Err(crate::error::Error::PromptAborted) => return Ok(()),
+            Err(e) => return Err(e),
+        }
+    }
     let finder = finder_mut(app).unwrap();
-    match finder.enter_typed_path() {
+    match finder.enter_typed_path(path) {
         Ok((entered, unreadable)) => {
             say_unreadable(app, unreadable);
             match action {

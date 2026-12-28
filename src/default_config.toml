@@ -427,8 +427,6 @@ separator = { mods = "DIM" }
 # line won't run, the box is of light lines in the separator's style, and the list says why in
 # that style too.
 finder_live = { fg = "green", mods = "BOLD" }
-# In a finder's tree, the directory a path typed is in, before what is typed.
-finder_directory = { mods = "DIM" }
 
 # A message saying what was done.
 info_msg = { fg = "green", mods = "BOLD" }
@@ -617,13 +615,15 @@ picker.previous = ["up", "ctrl+p"]
 # In a finder, move the cursor down or up a page of the list or tree: its rows, less one.
 picker.page_down = ["pagedown"]
 picker.page_up = ["pageup"]
+# In a finder's tree with a path typed, go to it, or ask whether to create it.
 picker.done = ["enter"]
 picker.cancel = ["esc", "ctrl+c"]
 # In theme mode, switch between the one row showing the theme on screen and the
 # list of every theme, where typing searches them.
 picker.toggle_list = ["ctrl+l"]
 # In a finder's live line, move the text cursor between the end of the command and the end of
-# the filter's terms. In the tree, complete the path typed from what is on disk.
+# the filter's terms. In the tree, complete the path typed, from the tree's root, from what is on
+# disk.
 picker.next_stop = ["tab"]
 picker.previous_stop = ["shift+tab"]
 # Cancel in theme mode's one row, where letters are not typed, and in the

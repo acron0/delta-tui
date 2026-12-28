@@ -1,5 +1,5 @@
-//! A path typed in the finder's tree: relative to the directory of the selected entry, completed
-//! from disk by tab, and gone to or created by enter.
+//! A path typed in the finder's tree: relative to the tree's root, completed from disk by tab, and
+//! gone to or created by enter.
 
 use std::path::Path;
 
@@ -16,8 +16,6 @@ pub(crate) struct TypedPath {
 
 /// The entries of a directory that what was typed starts, which tab goes round.
 struct Cycle {
-    /// The directory what is typed is relative to.
-    directory: String,
     /// What is typed before the entry's name.
     before: String,
     /// The entries' names, a directory's ending in `/`.
@@ -54,13 +52,11 @@ impl TypedPath {
         self.input.move_to(usize::MAX);
     }
 
-    /// tab, or with `back` shift+tab: complete what is typed, relative to `directory` in `root`,
-    /// from the entries on disk it starts: to the one entry, or to what they have in common; else
-    /// go to the next of them, or with `back` the one before, going round. A directory ends in
-    /// `/`.
-    pub(crate) fn complete(&mut self, root: &Path, directory: &str, back: bool) {
+    /// tab, or with `back` shift+tab: complete what is typed, relative to `root`, from the entries
+    /// on disk it starts: to the one entry, or to what they have in common; else go to the next of
+    /// them, or with `back` the one before, going round. A directory ends in `/`.
+    pub(crate) fn complete(&mut self, root: &Path, back: bool) {
         if let Some(cycle) = &mut self.cycle
-            && cycle.directory == directory
             && cycle.typed() == self.input.value
         {
             let count = cycle.entries.len();
@@ -78,7 +74,7 @@ impl TypedPath {
             Some(slash) => typed.split_at(slash + 1),
             None => ("", typed.as_str()),
         };
-        let entries = entries(&root.join(directory).join(before), name);
+        let entries = entries(&root.join(before), name);
         let common = common_prefix(&entries);
         match &entries[..] {
             [] => {}
@@ -86,7 +82,6 @@ impl TypedPath {
             _ if common.len() > name.len() => self.set(format!("{before}{common}")),
             _ => {
                 let cycle = Cycle {
-                    directory: directory.to_owned(),
                     before: before.to_owned(),
                     at: if back { entries.len() - 1 } else { 0 },
                     entries,
@@ -97,17 +92,13 @@ impl TypedPath {
         }
     }
 
-    /// The path typed, made from `directory`, unless it starts with `/`, with `.` and `..`
-    /// taken out, ending in `/` if what is typed does; or why it can't be gone to.
-    pub(crate) fn path(&self, directory: &str) -> Result<String, String> {
+    /// The path typed, with `.` and `..` taken out, ending in `/` if what is typed does; or why
+    /// it can't be gone to.
+    pub(crate) fn path(&self) -> Result<String, String> {
         let typed = &self.input.value;
-        let joined = match typed.starts_with('/') {
-            true => typed.clone(),
-            false => format!("{directory}{typed}"),
-        };
-        let absolute = joined.starts_with('/');
+        let absolute = typed.starts_with('/');
         let mut parts: Vec<&str> = vec![];
-        for part in joined.split('/') {
+        for part in typed.split('/') {
             match part {
                 "" | "." => {}
                 ".." if parts.pop().is_some() => {}
@@ -181,14 +172,15 @@ mod tests {
     }
 
     #[test]
-    fn a_path_typed_is_made_from_the_directory_with_dots_taken_out() {
-        assert_eq!(typed("x.txt").path("a/b/").unwrap(), "a/b/x.txt");
-        assert_eq!(typed("../x.txt").path("a/b/").unwrap(), "a/x.txt");
-        assert_eq!(typed("./c//d/").path("a/").unwrap(), "a/c/d/");
-        assert_eq!(typed("/tmp/x").path("a/").unwrap(), "/tmp/x");
-        assert_eq!(typed("x").path("/a/").unwrap(), "/a/x");
-        assert!(typed("../../x").path("a/").is_err());
-        assert!(typed("..").path("a/").is_err());
+    fn a_path_typed_has_its_dots_taken_out() {
+        assert_eq!(typed("a/b/x.txt").path().unwrap(), "a/b/x.txt");
+        assert_eq!(typed("a/b/../x.txt").path().unwrap(), "a/x.txt");
+        assert_eq!(typed("./a/./c//d/").path().unwrap(), "a/c/d/");
+        assert_eq!(typed("/tmp/x").path().unwrap(), "/tmp/x");
+        assert_eq!(typed("/../a/x").path().unwrap(), "/a/x");
+        assert!(typed("a/../../x").path().is_err());
+        assert!(typed("..").path().is_err());
+        assert!(typed("a/..").path().is_err());
     }
 
     #[test]

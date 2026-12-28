@@ -249,16 +249,6 @@ impl Tree {
         self.selected().map(|row| row.path.clone())
     }
 
-    /// The directory a path typed is relative to, ending in `/`: the selected directory, or the
-    /// selected file's; empty for the top.
-    pub(crate) fn directory(&self) -> &str {
-        match self.selected() {
-            Some(row) if row.is_dir() => &row.path,
-            Some(row) => row.path.rfind('/').map_or("", |at| &row.path[..=at]),
-            None => "",
-        }
-    }
-
     /// Show `path`, a path of the tree's, ending in `/` for a directory, though the list may not
     /// list it, and the directories above it unfolded, and, with `unfold`, a directory itself;
     /// with the cursor on it. Returns what could not be read of the directories unfolded.
