@@ -316,6 +316,9 @@ mod tests {
     /// Whether `text`, a program's help, has `option`: a long option as itself, a short one as
     /// a letter of a word starting with one `-`, which may bundle several (`[-Lclmw]`).
     fn mentions(text: &str, option: &str) -> bool {
+        // GNU's help may have links and bold in it.
+        let escapes = regex::Regex::new("\x1b\\][^\x1b]*\x1b\\\\|\x1b\\[[0-9;]*m").unwrap();
+        let text = &escapes.replace_all(text, "");
         if option.starts_with("--") {
             return crate::commands::tests::long_options(text)
                 .iter()
@@ -352,6 +355,7 @@ mod tests {
                 }
             }
             for help in &helps {
+                assert!(!mentions(help, "--no-such-option"), "{program}");
                 let missing: Vec<&str> = model
                     .usage
                     .options()

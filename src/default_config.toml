@@ -376,8 +376,28 @@ usage = "head [-n <count>|--lines=<count>]"
 role = "filter"
 output = "rows"
 
+[general.models.uniq]
+usage = "uniq [-d|--repeated] [-u|--unique] [-i|--ignore-case] [-f <n>|--skip-fields=<n>] [-s <n>|--skip-chars=<n>]"
+role = "filter"
+output = "rows"
+
+[general.models.tail]
+usage = "tail [-n <count>|--lines=<count>]"
+role = "filter"
+output = "rows"
+
 [general.models.cut]
 usage = "cut [-b <list>] [-c <list>] [-f <list>] [-d <delim>] [-s]"
+role = "filter"
+output = "text"
+
+[general.models.tr]
+usage = "tr [-c] [-C] [-d] [-s] <string1> [<string2>]"
+role = "filter"
+output = "text"
+
+[general.models.wc]
+usage = "wc [-c] [-l] [-m] [-w] [-L]"
 role = "filter"
 output = "text"
 
