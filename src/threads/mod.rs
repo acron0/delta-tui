@@ -100,6 +100,33 @@ impl ThreadsOf {
             Self::Review(pr) => pr.local.delete_comment(thread_id, comment_id, consent),
         }
     }
+
+    /// What deleting the comment `comment_id`, in the thread `thread_id`, would delete, or why
+    /// it can't be deleted.
+    pub fn deletion(&self, thread_id: &str, comment_id: &str) -> Res<Deletion> {
+        match self {
+            Self::Workspace(ws) => ws.deletion(thread_id, comment_id),
+            Self::Review(pr) => pr.local.deletion(thread_id, comment_id),
+        }
+    }
+
+    /// Delete the thread `thread_id` with all its comments, which [`ThreadsOf::deletion`]
+    /// allows.
+    pub fn delete_thread(&self, thread_id: &str) -> Res<()> {
+        match self {
+            Self::Workspace(ws) => ws.delete_thread(thread_id),
+            Self::Review(pr) => pr.local.delete_thread(thread_id),
+        }
+    }
+}
+
+/// What deleting a comment would delete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Deletion {
+    /// The comment alone, or its thread if it is the thread's only comment.
+    Comment,
+    /// The comment's whole thread, of `comments` comments.
+    Thread { comments: usize },
 }
 
 /// The side of a diff a line is on: the old file's (for a removed line) or the new file's.
@@ -200,8 +227,6 @@ pub(crate) struct Comment {
     pub submitted: bool,
     /// Whether the user can edit this comment.
     pub editable: bool,
-    /// Whether the user can delete this comment.
-    pub deletable: bool,
 }
 
 /// The people who reacted to a comment on GitHub with one emoji.

@@ -3,7 +3,7 @@
 //! local-only, with no git or GitHub dependency.
 
 use super::{
-    Comment, CommitResolutionCache, Side, Subject, Thread, Written,
+    Comment, CommitResolutionCache, Deletion, Side, Subject, Thread, Written,
     db::{self, Target},
     messages::{About, Messages},
     store::{
@@ -408,7 +408,31 @@ impl WorkspaceThreads {
         self.start(Self::anchor_on(path, Some(commit)), Subject::File, body)
     }
 
-    /// Delete an entire thread (including any replies), used to dismiss unattached commit threads.
+    /// What deleting the comment `comment_id`, in the thread `thread_id`, would delete: a
+    /// thread's first comment deletes the thread when it has replies, or is on a commit.
+    pub fn deletion(&self, thread_id: &str, comment_id: &str) -> Res<Deletion> {
+        let file = self.messages.read()?;
+        let thread = file
+            .threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .filter(|t| t.comments.iter().any(|c| c.id == comment_id))
+            .ok_or_else(|| {
+                Error::Threads("Couldn't delete the comment: it has been deleted".to_owned())
+            })?;
+        let first = thread.comments[0].id == comment_id;
+        Ok(
+            if first && (thread.comments.len() > 1 || thread.subject == Subject::Commit) {
+                Deletion::Thread {
+                    comments: thread.comments.len(),
+                }
+            } else {
+                Deletion::Comment
+            },
+        )
+    }
+
+    /// Delete the thread `thread_id` with all its comments.
     pub fn delete_thread(&self, thread_id: &str) -> Res<()> {
         let mut found = false;
         self.messages.update(|file| {
@@ -418,9 +442,9 @@ impl WorkspaceThreads {
             }
         })?;
         if !found {
-            return Err(Error::Threads(format!(
-                "Couldn't dismiss: no thread {thread_id}"
-            )));
+            return Err(Error::Threads(
+                "Couldn't delete the thread: it has been deleted".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -996,7 +1020,6 @@ impl WorkspaceThreads {
                     pending: false,
                     submitted: false,
                     editable: c.agent.is_none(),
-                    deletable: true,
                 })
                 .collect();
             let commit_subject = thread

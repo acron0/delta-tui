@@ -3,8 +3,8 @@
 //! directory, so that every worktree of the repository sees it (see [`Store`]).
 
 use super::{
-    ADDED_TO_DRAFT as ADDED, Comment, PendingReview, Place, Side, Subject, Thread, ViewedState,
-    Written,
+    ADDED_TO_DRAFT as ADDED, Comment, Deletion, PendingReview, Place, Side, Subject, Thread,
+    ViewedState, Written,
     github::{
         CheckState, GitHub, GitHubBackend, GitHubPr, GitHubReview, GitHubReviewState,
         MergeableState, PrState, ReviewDecision,
@@ -1247,10 +1247,9 @@ impl LocalBackend {
                         unfinished: comment.unfinished,
                         reactions: comment.reactions.clone(),
                         // In the TUI the user edits their own comments, and replies to an
-                        // agent's; they can delete any local comment.
+                        // agent's.
                         editable: (local(&comment.review) && comment.agent.is_none())
                             || mine(&comment.review),
-                        deletable: local(&comment.review) || mine(&comment.review),
                         pending: review_of(&comment.review)
                             .is_some_and(|r| r.state == ReviewState::Pending),
                         submitted: submitted(&comment.review),
@@ -2255,6 +2254,10 @@ enum Changeable {
     },
 }
 
+/// Why a thread's first comment on GitHub can't be deleted.
+const STARTS_THREAD_ON_GITHUB: &str = "Couldn't delete the comment: it starts a thread on GitHub, \
+     to which anyone may have a draft reply. Edit it, or delete it on GitHub";
+
 pub(crate) const NOT_DRAFT: &str = "Only a local comment, or your own on GitHub, can be changed";
 
 /// Why a comment a sync was posting when it stopped can't be changed: it may be in the pending
@@ -2296,6 +2299,22 @@ fn draft_ids(file: &PrFile) -> HashSet<String> {
         .filter(|r| r.state == ReviewState::Draft)
         .map(|r| r.id.clone())
         .collect()
+}
+
+/// Why `thread` can't be deleted whole, if it can't: none of its comments may be on GitHub, nor
+/// being posted there.
+fn deletable_thread(drafts: &HashSet<String>, thread: &StoredThread) -> Res<()> {
+    if !thread.comments.iter().all(|c| is_local(drafts, c)) {
+        return Err(Error::LocalPr(
+            "Couldn't delete the thread: it has comments on GitHub. Delete your own replies, or \
+             delete it on GitHub"
+                .to_owned(),
+        ));
+    }
+    if thread.comments.iter().any(|c| c.posting_since.is_some()) {
+        return Err(Error::LocalPr(STOPPED_POSTING.to_owned()));
+    }
+    Ok(())
 }
 
 /// Whether `comment` is local: in a draft review, one of `drafts`, or local-only.
@@ -2942,11 +2961,7 @@ impl LocalBackend {
         } = self.whose(thread_id, comment_id)?
         {
             if starts_thread {
-                return Err(Error::LocalPr(
-                    "Couldn't delete the comment: it starts a thread on GitHub, to which anyone \
-                     may have a draft reply. Edit it, or delete it on GitHub"
-                        .to_owned(),
-                ));
+                return Err(Error::LocalPr(STARTS_THREAD_ON_GITHUB.to_owned()));
             }
             let github = self.github_pr()?;
             let change = Change::DeleteComment {
@@ -2969,6 +2984,52 @@ impl LocalBackend {
             return Err(Error::LocalPr(HAS_REPLIES.to_owned()));
         }
         Ok("Comment deleted")
+    }
+
+    /// What deleting the comment `comment_id`, in the thread `thread_id`, would delete, or why it
+    /// can't be deleted: a thread's first comment deletes the thread when it has replies and none
+    /// of its comments is on GitHub.
+    pub(crate) fn deletion(&self, thread_id: &str, comment_id: &str) -> Res<Deletion> {
+        if let Changeable::OnGitHub {
+            starts_thread: true,
+            ..
+        } = self.whose(thread_id, comment_id)?
+        {
+            return Err(Error::LocalPr(STARTS_THREAD_ON_GITHUB.to_owned()));
+        }
+        let file = self.store.read()?;
+        let Some(thread) = file.threads.iter().find(|t| t.id == thread_id) else {
+            return Err(Error::LocalPr(
+                "Couldn't delete the comment: it has been deleted".to_owned(),
+            ));
+        };
+        if thread.comments[0].id != comment_id || thread.comments.len() == 1 {
+            return Ok(Deletion::Comment);
+        }
+        deletable_thread(&draft_ids(&file), thread)?;
+        Ok(Deletion::Thread {
+            comments: thread.comments.len(),
+        })
+    }
+
+    /// Delete the thread `thread_id` with all its comments, which [`LocalBackend::deletion`]
+    /// allows.
+    pub(crate) fn delete_thread(&self, thread_id: &str) -> Res<()> {
+        let mut result = Err(Error::LocalPr(
+            "Couldn't delete the thread: it has been deleted".to_owned(),
+        ));
+        self.store.update(|file| {
+            let drafts = draft_ids(file);
+            let Some(i) = file.threads.iter().position(|t| t.id == thread_id) else {
+                return;
+            };
+            result = deletable_thread(&drafts, &file.threads[i]);
+            if result.is_ok() {
+                file.threads.remove(i);
+                remove_empty_drafts(file);
+            }
+        })?;
+        result
     }
 
     /// What to give `git diff` for the review's diff: from where its head branched from its
