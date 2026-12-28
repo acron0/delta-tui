@@ -270,3 +270,57 @@ fn ctrl_r_over_a_command_given_in_a_subdirectory_replaces_only_there() {
         "zzfoo\n"
     );
 }
+
+/// A command line given as one argument after `--` is read as a finder's line is, so that a
+/// pipeline can be given: it runs live, and its rows are what its last command makes them.
+#[test]
+fn a_pipeline_given_as_one_argument_runs_live() {
+    let mut ctx = setup_clone!();
+    files(&ctx);
+    let mut app = given(&mut ctx, &["ls zz-a.txt sub/zz-b.txt | sort -r"]);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| {
+        finder.items() == ["zz-a.txt", "sub/zz-b.txt"]
+    });
+    assert!(finder.state().runs_live, "{finder:#?}");
+    assert_eq!(
+        input_row(&ctx),
+        "ls zz-a.txt sub/zz-b.txt | sort -r | delta filter █"
+    );
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(
+        ctx.redact_buffer().contains("a contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// One argument after `--` is a command line even without a pipe: its words are split as the
+/// shell splits them.
+#[test]
+fn a_command_line_given_as_one_argument_is_split_into_words() {
+    let mut ctx = setup_clone!();
+    files(&ctx);
+    let mut app = given(&mut ctx, &["ls 'zz-a.txt'"]);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items() == ["zz-a.txt"]);
+    assert!(finder.state().runs_live, "{finder:#?}");
+    assert_eq!(input_row(&ctx), "ls 'zz-a.txt' | delta filter █");
+}
+
+/// A command line given ending in the filter keeps its filter, whose terms filter the list.
+#[test]
+fn a_command_line_given_with_the_filter_is_filtered_by_it() {
+    let mut ctx = setup_clone!();
+    files(&ctx);
+    let mut app = given(&mut ctx, &["ls zz-a.txt sub/zz-b.txt | delta filter zz-b"]);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items() == ["sub/zz-b.txt"]);
+    assert!(finder.state().runs_live, "{finder:#?}");
+    assert_eq!(
+        input_row(&ctx),
+        "ls zz-a.txt sub/zz-b.txt | delta filter zz-b█"
+    );
+}
