@@ -109,7 +109,7 @@ diff_renderer.features = ["side-by-side", "line-numbers", "plus-minus-markers", 
 #   [delta]
 #       feature-key = side-by-side none
 #       feature-key = my-command ctrl+p
-diff_renderer.feature_keys = { side-by-side = "S", line-numbers = "L", difftastic = "*", render-markdown = "#" }
+diff_renderer.feature_keys = { side-by-side = "S", line-numbers = "L", render-markdown = "#" }
 
 # The theme overlaid on your delta configuration, after the features above, as
 # `renderer_themes` sets it. A theme is a feature defined in git config that

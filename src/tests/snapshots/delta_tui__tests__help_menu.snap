@@ -22,9 +22,9 @@ expression: ctx.redact_buffer()
  ctrl+e           Scroll view down                                                                                                                    |
  ctrl+j/ctrl+down Down                                                      Hotkeys                                                                   |
  ctrl+k/ctrl+up   Up                                                        # render-markdown                                                         |
- ctrl+u           Scroll half page up                                       * difftastic                                                              |
- ctrl+y           Scroll view up                                            L line-numbers                                                            |
- ctrl+z           Suspend                                                   S side-by-side                                                            |
+ ctrl+u           Scroll half page up                                       L line-numbers                                                            |
+ ctrl+y           Scroll view up                                            S side-by-side                                                            |
+ ctrl+z           Suspend                                                                                                                             |
  G                Bottom                                                                                                                              |
  g+g              Top                                                                                                                                 |
  g+r              Refresh                                                                                                                             |
@@ -32,4 +32,4 @@ expression: ctx.redact_buffer()
  H                Hotkeys                                                                                                                             |
  j/down           Down line                                                                                                                           |
  k                Describe a key                                                                                                                      |
-styles_hash: d1c3cc149b02d0c7
+styles_hash: f4537e77344a90ff
