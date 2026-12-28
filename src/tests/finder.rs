@@ -1381,6 +1381,24 @@ fn a_command_that_fails_shows_what_it_said_as_it_said_it() {
     );
 }
 
+/// enter on a row that isn't a path, as `ls -l` prints, says it can't open a file.
+#[test]
+fn enter_on_a_row_that_is_not_a_path_says_so() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = init_with_file_command(&mut ctx, "ls -l zz-one.txt");
+    ctx.update(&mut app, keys("."));
+    ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 1);
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("Cannot open file: this row's output format is not recognized"),
+        "{screen}"
+    );
+}
+
 /// A path or command wider than the terminal is cut, so that each of the finder's rows stays one
 /// row.
 #[test]

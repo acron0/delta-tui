@@ -392,8 +392,10 @@ fn an_action_whose_argument_is_a_command_opens_what_the_command_printed() {
     assert!(screen.contains("pulled page p2"), "{screen}");
 }
 
+/// A key whose action needs a field a row of text doesn't have says it can't, as the row's output
+/// isn't one delta tui recognizes.
 #[test]
-fn a_key_using_a_field_the_item_lacks_says_what_to_change() {
+fn a_key_on_a_row_of_text_says_its_output_format_is_not_recognized() {
     let mut ctx = setup_clone!();
     let mut app = init_with_app(
         &mut ctx,
@@ -408,7 +410,30 @@ fn a_key_using_a_field_the_item_lacks_says_what_to_change() {
 
     let screen = words(&ctx.redact_buffer().replace('|', ""));
     assert!(
-        screen.contains("ctrl+o uses the row's url, and this row has none"),
+        screen.contains("Cannot run ctrl+o: this row's output format is not recognized"),
+        "{screen}"
+    );
+}
+
+/// A key whose action needs a field a JSON row lacks says which.
+#[test]
+fn a_key_using_a_field_a_json_row_lacks_says_which() {
+    let mut ctx = setup_clone!();
+    let mut app = init_with_app(
+        &mut ctx,
+        &[
+            ("source", &printing(&[r#"{"display": "one"}"#])),
+            ("items", "json"),
+            ("ctrl+o", "run open {url}"),
+        ],
+    );
+    open(&mut ctx, &mut app, 1);
+
+    ctx.update(&mut app, keys("<ctrl+o>"));
+
+    let screen = words(&ctx.redact_buffer().replace('|', ""));
+    assert!(
+        screen.contains("Cannot run ctrl+o: this row has no url"),
         "{screen}"
     );
 }
