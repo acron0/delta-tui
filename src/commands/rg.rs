@@ -13,6 +13,7 @@ pub(super) const RG: Program = Program {
     name: "rg",
     abbreviations: false,
     operators: &[],
+    shared: &[],
     options: &[
         valued("-e --regexp").to(Effect::Pattern),
         valued("-f --file").to(Effect::PatternFile),

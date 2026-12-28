@@ -182,8 +182,8 @@ fn search_results_cut_to_their_text_are_text() {
 }
 
 /// What the list and enter say of a command that can't start a pipeline.
-const UNKNOWN_PROGRAM: &str = "Won't run: the only recognized executables are rg, grep, git grep, \
-     git ls-files, fd, find and ls. Run it in your shell";
+const UNKNOWN_PROGRAM: &str = "Won't run: the only recognized executables are rg, grep, git, fd, find and ls. \
+     Run it in your shell";
 
 const ARBITRARY: &str =
     "Won't run: piping to an arbitrary command is not supported. Run it in your shell";

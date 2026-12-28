@@ -9,6 +9,7 @@ pub(super) const FD: Program = Program {
     name: "fd",
     abbreviations: false,
     operators: &[],
+    shared: &[],
     options: &[
         flag("-H --hidden"),
         flag("--no-hidden"),

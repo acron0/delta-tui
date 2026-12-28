@@ -12,6 +12,7 @@ pub(super) const GREP: Program = Program {
     name: "grep",
     abbreviations: true,
     operators: &[],
+    shared: &[],
     options: &[
         flag("-E --extended-regexp"),
         flag("-F --fixed-strings"),

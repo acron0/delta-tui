@@ -42,14 +42,23 @@ fn checked(
     rg_config: &Option<Result<String, String>>,
 ) -> Result<CheckedPipeline, Unpiped> {
     let (source, filters) = stages.split_first().expect("a pipeline has a command");
+    // git is modelled, but not every one of its subcommands.
+    let checked_source = |numbering| {
+        source_checked(source, models, rg_config, numbering).map_err(|why| match why {
+            Unpiped::NotASource if super::program(&source[0]) == Some("git") => {
+                Unpiped::Stage(Unchecked::Subcommand)
+            }
+            why => why,
+        })
+    };
     if filters.is_empty() {
-        let (argv, model) = source_checked(source, models, rg_config, true)?;
+        let (argv, model) = checked_source(true)?;
         return Ok(CheckedPipeline {
             stages: vec![argv],
             model,
         });
     }
-    let (source_argv, source_model) = source_checked(source, models, rg_config, false)?;
+    let (source_argv, source_model) = checked_source(false)?;
     let mut output = source_model.output;
     let mut base = source_model.base.clone();
     let mut checked = vec![source_argv];
@@ -357,6 +366,8 @@ mod tests {
         for (line, why) in [
             ("sort x", Unpiped::NotASource),
             ("vim x | sort", Unpiped::NotASource),
+            ("git commit | sort", Unpiped::Stage(Unchecked::Subcommand)),
+            ("git branch", Unpiped::Stage(Unchecked::Subcommand)),
             ("fd | xargs rm", Unpiped::NotAFilter),
             ("fd | ls", Unpiped::NotAFilter),
             ("fd | grep x y", Unpiped::NotAFilter),

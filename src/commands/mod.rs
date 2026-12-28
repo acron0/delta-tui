@@ -17,8 +17,15 @@
 mod data;
 mod fd;
 mod find;
+mod git_blame;
+mod git_describe;
+mod git_diff;
 mod git_grep;
+mod git_log;
 mod git_ls_files;
+mod git_reflog;
+mod git_shortlog;
+mod git_status;
 mod grep;
 mod ls;
 mod pipeline;
@@ -42,7 +49,7 @@ pub(crate) enum Output {
     /// `output any`, and what a filter such as cut makes of the rows it is piped.
     Any,
     /// Something that is not one path or match per row: help, a version, counts, JSON, a long
-    /// listing, NUL-separated paths, rows without file names, and the like.
+    /// listing, NUL-separated paths, rows without file names, a log or a patch, and the like.
     NotRows,
 }
 
@@ -59,8 +66,9 @@ pub(crate) struct Model {
     pub(crate) pattern: Option<usize>,
     /// The first option that makes it run other commands or change files, if any does (fd
     /// -x/--exec/-X/--exec-batch, find -exec/-execdir/-ok/-okdir/-delete/-fprint/-fprint0/
-    /// -fprintf/-fls, git grep -O/--open-files-in-pager, rg --pre and --hostname-bin, git's own
-    /// -c/--config-env/--exec-path/-p).
+    /// -fprintf/-fls, git grep -O/--open-files-in-pager, git diff's and git log's --output and
+    /// --ext-diff, git reflog's expire, delete, drop and write, rg --pre and --hostname-bin,
+    /// git's own -c/--config-env/--exec-path/-p).
     pub(crate) side_effect: Option<SideEffect>,
     /// The directory its paths are relative to, relative to where it runs, when that is not
     /// where it runs: `ls src` prints `main.rs` for `src/main.rs`, so Some("src").
@@ -91,7 +99,7 @@ struct Modelled {
 }
 
 /// Every program modelled here.
-const MODELLED: [Modelled; 7] = [
+const MODELLED: [Modelled; 15] = [
     Modelled {
         name: "rg",
         model: |argv, _| rg::model(argv),
@@ -109,6 +117,38 @@ const MODELLED: [Modelled; 7] = [
         model: git_ls_files::model,
     },
     Modelled {
+        name: "git diff",
+        model: git_diff::model,
+    },
+    Modelled {
+        name: "git log",
+        model: git_log::log,
+    },
+    Modelled {
+        name: "git show",
+        model: git_log::show,
+    },
+    Modelled {
+        name: "git status",
+        model: git_status::model,
+    },
+    Modelled {
+        name: "git blame",
+        model: git_blame::model,
+    },
+    Modelled {
+        name: "git shortlog",
+        model: git_shortlog::model,
+    },
+    Modelled {
+        name: "git reflog",
+        model: git_reflog::model,
+    },
+    Modelled {
+        name: "git describe",
+        model: git_describe::model,
+    },
+    Modelled {
         name: "fd",
         model: |argv, _| fd::model(argv),
     },
@@ -122,22 +162,43 @@ const MODELLED: [Modelled; 7] = [
     },
 ];
 
-/// The names of the programs modelled here, as a sentence lists them: `rg, grep, …, find and
-/// ls`.
+/// The names of the executables modelled here, as a sentence lists them: `rg, grep, git, …,
+/// find and ls`.
 pub(crate) fn modelled() -> String {
-    let names: Vec<&str> = MODELLED.iter().map(|modelled| modelled.name).collect();
-    sentence(&names, "and")
+    sentence(&executables(), "and")
 }
 
 /// The names of the programs that can start a pipeline, those modelled here and then those of
 /// `models`, as a sentence lists them.
 pub(crate) fn sources(models: &Models) -> String {
-    let names: Vec<&str> = MODELLED
-        .iter()
-        .map(|modelled| modelled.name)
-        .chain(models.sources())
-        .collect();
+    let mut names = executables();
+    names.extend(models.sources());
     sentence(&names, "and")
+}
+
+/// The executables of the programs modelled here, git once for all its subcommands (which
+/// [`Unchecked::Subcommand`] lists).
+fn executables() -> Vec<&'static str> {
+    let mut names: Vec<&str> = vec![];
+    for modelled in &MODELLED {
+        let name = modelled.name.split(' ').next().expect("a name");
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// The git subcommands modelled here, as a sentence lists them: `grep, ls-files, …`.
+pub(crate) fn git_subcommands() -> String {
+    sentence(&modelled_git_subcommands().collect::<Vec<_>>(), "and")
+}
+
+/// The git subcommands modelled here.
+pub(crate) fn modelled_git_subcommands() -> impl Iterator<Item = &'static str> {
+    MODELLED
+        .iter()
+        .filter_map(|modelled| modelled.name.strip_prefix("git "))
 }
 
 /// `names` as a sentence lists them, the last after `and` (`a, b and c`).
@@ -160,7 +221,7 @@ fn is_built_in(program: &str) -> bool {
 /// the program as [`program`] has it, so `/usr/bin/rg` is rg and `./rg` is not), or what is
 /// wrong: an option missing its value, as `Err("rg's -A needs a value")`. An option the model
 /// doesn't know is taken as a flag (`Model::unknown_options`). `None` for any other program
-/// (including any git subcommand other than grep and ls-files).
+/// (including a git subcommand not modelled here).
 pub(crate) fn model(argv: &[String]) -> Option<Result<Model, String>> {
     let program = match program(argv.first()?)? {
         "fdfind" => "fd",
@@ -209,14 +270,14 @@ fn file_name(word: &str) -> Option<&str> {
 /// Whether `word` is one of git's own options that takes the next word as its value, as `-C`
 /// does.
 pub(crate) fn git_option_takes_next_word(word: &str) -> bool {
-    GIT.options
-        .iter()
+    GIT.all()
         .any(|opt| opt.value == Value::Required && opt.names().any(|name| name == word))
 }
 
 /// git's own options, before its subcommand.
 const GIT: Program = Program {
     name: "git",
+    shared: &[],
     options: &[
         valued("-C"),
         valued("--git-dir"),
@@ -277,6 +338,8 @@ pub(crate) struct Checked {
 pub(crate) enum Unchecked {
     /// Its program is not one modelled here.
     Program,
+    /// It is git, and its subcommand is not one modelled here.
+    Subcommand,
     /// An option the model of `program` (as messages say it: `rg`, `git grep`) doesn't know.
     UnknownOption { program: String, option: String },
     /// An argument more than the model of `program`, written as config, takes.
@@ -302,6 +365,61 @@ pub(crate) fn check(argv: &[String]) -> Result<Checked, Unchecked> {
     checked(argv, rg_config())
 }
 
+/// [`check`], without giving a grep line numbers: the check of a git command the pager runs
+/// again on every refresh, whose output is shown as git prints it.
+pub(crate) fn check_as_given(argv: &[String]) -> Result<Checked, Unchecked> {
+    checked_as_given(argv, rg_config())
+}
+
+/// "Won't run: " and `why`, and, if the user's shell would run it, to run it there: what a
+/// finder says of a line it won't run, and the pager of an edit of its command.
+pub(crate) fn wont_run(why: &str, in_shell: bool) -> String {
+    match in_shell {
+        true => format!("Won't run: {why}. Run it in your shell"),
+        false => format!("Won't run: {why}"),
+    }
+}
+
+impl Unchecked {
+    /// What is said of a command that won't run (see [`wont_run`]): what is wrong, without the
+    /// command, which is on screen.
+    pub(crate) fn message(&self) -> String {
+        let (why, in_shell) = match self {
+            Unchecked::Program => (
+                format!("the only recognized executables are {}", modelled()),
+                true,
+            ),
+            Unchecked::Subcommand => (
+                format!(
+                    "the only recognized git subcommands are {}",
+                    git_subcommands()
+                ),
+                true,
+            ),
+            Unchecked::UnknownOption { program, option } => (
+                format!("delta tui doesn't know {program}'s option {option}"),
+                true,
+            ),
+            Unchecked::UnknownArgument { program, argument } => (
+                format!("delta tui doesn't know {program}'s argument {argument}"),
+                true,
+            ),
+            Unchecked::SideEffect(side_effect) => (
+                format!(
+                    "{}'s {} {}",
+                    side_effect.program,
+                    side_effect.option,
+                    side_effect.does()
+                ),
+                true,
+            ),
+            Unchecked::Config(why) => (why.clone(), true),
+            Unchecked::Wrong(why) | Unchecked::Unread(why) => (why.clone(), false),
+        };
+        wont_run(&why, in_shell)
+    }
+}
+
 /// The text of rg's config file, from `RIPGREP_CONFIG_PATH`, if there is one, or why it can't
 /// be read.
 fn rg_config() -> Option<Result<String, String>> {
@@ -325,9 +443,11 @@ fn checked_as_given(
     rg_config: Option<Result<String, String>>,
 ) -> Result<Checked, Unchecked> {
     let program = argv.first().map_or("", String::as_str);
-    let model = model(argv)
-        .ok_or(Unchecked::Program)?
-        .map_err(Unchecked::Wrong)?;
+    let unmodelled = match self::program(program) {
+        Some("git") => Unchecked::Subcommand,
+        _ => Unchecked::Program,
+    };
+    let model = model(argv).ok_or(unmodelled)?.map_err(Unchecked::Wrong)?;
     if let Some(option) = model.unknown_options.first() {
         let name = match crate::calling_process::subcommand_at(argv) {
             Some(at) => format!("{program} {}", argv[at]),
@@ -452,6 +572,7 @@ enum Effect {
     Paths,
     NotRows,
     RunsCommands,
+    ChangesFiles,
     /// Its value is a search pattern (`-e`).
     Pattern,
     /// Patterns are read from a file (`-f`), so no positional argument is a pattern.
@@ -519,6 +640,9 @@ struct Program {
     /// As errors say it: `rg`, `git grep`.
     name: &'static str,
     options: &'static [Opt],
+    /// Tables of options it shares with other programs, read after its own, as git log reads
+    /// git's diff and revision options.
+    shared: &'static [&'static [Opt]],
     /// Whether a long option may be shortened to a prefix that only it has, as getopt and git
     /// allow.
     abbreviations: bool,
@@ -527,21 +651,27 @@ struct Program {
 }
 
 impl Program {
+    /// Its options: its own, then those it shares.
+    fn all(&self) -> impl Iterator<Item = &'static Opt> + use<> {
+        let (own, shared) = (self.options, self.shared);
+        own.iter()
+            .chain(shared.iter().flat_map(|table| table.iter()))
+    }
+
     /// The option `-c`, if the model knows it.
     fn short(&self, c: char) -> Option<&'static Opt> {
-        self.options.iter().find(|opt| opt.has_short(c))
+        self.all().find(|opt| opt.has_short(c))
     }
 
     /// The option `--name`, or the one option it is the start of where the program accepts
     /// abbreviations, if the model knows it; an abbreviation of more than one option is one the
     /// program refuses, and is not known.
     fn long(&self, name: &str) -> Option<&'static Opt> {
-        if let Some(opt) = self.options.iter().find(|o| o.longs().any(|l| l == name)) {
+        if let Some(opt) = self.all().find(|o| o.longs().any(|l| l == name)) {
             return Some(opt);
         }
         let mut prefixed = self
-            .options
-            .iter()
+            .all()
             .filter(|opt| self.abbreviations && opt.longs().any(|l| l.starts_with(name)));
         match (prefixed.next(), prefixed.next()) {
             (Some(opt), None) => Some(opt),
@@ -552,7 +682,7 @@ impl Program {
     #[cfg(test)]
     fn knows(&self, option: &str) -> bool {
         match option.strip_prefix("--") {
-            Some(long) => self.options.iter().any(|o| o.longs().any(|l| l == long)),
+            Some(long) => self.all().any(|o| o.longs().any(|l| l == long)),
             None => option
                 .strip_prefix('-')
                 .and_then(|short| short.chars().next())
@@ -647,11 +777,11 @@ impl Parsed {
             Effect::No => {}
             Effect::Paths => self.paths = true,
             Effect::NotRows => self.not_rows = true,
-            Effect::RunsCommands | Effect::Command => {
+            Effect::RunsCommands | Effect::Command | Effect::ChangesFiles => {
                 self.side_effect.get_or_insert_with(|| SideEffect {
                     program: program.name.to_owned(),
                     option: option.to_owned(),
-                    changes_files: false,
+                    changes_files: opt.effect == Effect::ChangesFiles,
                 });
             }
             Effect::Pattern => {
@@ -864,7 +994,7 @@ mod tests {
         );
     }
 
-    fn argv(command: &str) -> Vec<String> {
+    pub(super) fn argv(command: &str) -> Vec<String> {
         shell_words::split(command).unwrap()
     }
 
@@ -897,7 +1027,8 @@ mod tests {
     fn a_command_delta_tui_cannot_be_sure_only_reads_fails() {
         for (command, why) in [
             ("vim foo", Unchecked::Program),
-            ("git log", Unchecked::Program),
+            ("git commit", Unchecked::Subcommand),
+            ("git --version", Unchecked::Subcommand),
             (
                 "rg --frob foo",
                 Unchecked::UnknownOption {
@@ -931,9 +1062,10 @@ mod tests {
 
     #[test]
     fn the_programs_modelled_are_listed_as_a_sentence_lists_them() {
+        assert_eq!(modelled(), "rg, grep, git, fd, find and ls");
         assert_eq!(
-            modelled(),
-            "rg, grep, git grep, git ls-files, fd, find and ls"
+            git_subcommands(),
+            "grep, ls-files, diff, log, show, status, blame, shortlog, reflog and describe"
         );
     }
 
@@ -1052,8 +1184,8 @@ mod tests {
     #[test]
     fn other_programs_are_not_modelled() {
         assert_eq!(model_of("vim foo"), None);
-        assert_eq!(model_of("git log"), None);
-        assert_eq!(model_of("git -C sub log -p"), None);
+        assert_eq!(model_of("git commit"), None);
+        assert_eq!(model_of("git -C sub push -f"), None);
     }
 
     #[test]

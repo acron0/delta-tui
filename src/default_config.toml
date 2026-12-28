@@ -349,8 +349,9 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 # command, piped through filters, then `| delta filter <terms>`. It runs again as it is edited
 # only if each command in it is one delta tui has a model of, given only options its model
 # permits, so that it only reads and is safe to run again. delta tui has its own models of rg,
-# grep, git grep, git ls-files, fd, find and ls, which can start a pipeline (rg and grep can
-# also filter, given no files); the models here, and a user's, are config. In git config each
+# grep, fd, find, ls and git's grep, ls-files, diff, log, show, status, blame, shortlog,
+# reflog and describe, which can start a pipeline (rg and grep can also filter, given no
+# files); the models here, and a user's, are config. In git config each
 # part is `model = <program> <part> <value>`; a user's model of a program replaces the one
 # here. The parts:
 #   usage  - a docopt-style usage line, starting with the program's name, which is also the

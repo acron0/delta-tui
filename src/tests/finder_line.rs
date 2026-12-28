@@ -141,8 +141,8 @@ macro_rules! setup_wide {
 }
 
 /// What the list and enter say of a command delta tui has no model of.
-const UNKNOWN_PROGRAM: &str = "Won't run: the only recognized executables are rg, grep, git grep, \
-     git ls-files, fd, find and ls. Run it in your shell";
+const UNKNOWN_PROGRAM: &str = "Won't run: the only recognized executables are rg, grep, git, fd, find and ls. \
+     Run it in your shell";
 
 /// A command that may do more than read never runs: not as it is typed, the box dimming, and not
 /// on enter, which says why, as the list does in place of its rows.

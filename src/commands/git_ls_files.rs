@@ -9,6 +9,7 @@ pub(super) const GIT_LS_FILES: Program = Program {
     name: "git ls-files",
     abbreviations: true,
     operators: &[],
+    shared: &[],
     options: &[
         flag("-z").to(Effect::NotRows),
         flag("-t").to(Effect::NotRows),

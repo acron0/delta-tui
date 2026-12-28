@@ -58,6 +58,7 @@ impl Refusal {
     /// run the line, to run it there.
     pub(crate) fn message(&self) -> String {
         let (why, in_shell) = match self {
+            Refusal::Unchecked(why) => return why.message(),
             Refusal::Line(why) => (why.clone(), false),
             Refusal::Pipeline => (
                 "piping to an arbitrary command is not supported".to_owned(),
@@ -68,39 +69,8 @@ impl Refusal {
                 format!("the only recognized executables are {sources}"),
                 true,
             ),
-            Refusal::Unchecked(Unchecked::Program) => (
-                format!(
-                    "the only recognized executables are {}",
-                    crate::commands::modelled()
-                ),
-                true,
-            ),
-            Refusal::Unchecked(Unchecked::UnknownOption { program, option }) => (
-                format!("delta tui doesn't know {program}'s option {option}"),
-                true,
-            ),
-            Refusal::Unchecked(Unchecked::UnknownArgument { program, argument }) => (
-                format!("delta tui doesn't know {program}'s argument {argument}"),
-                true,
-            ),
-            Refusal::Unchecked(Unchecked::SideEffect(side_effect)) => (
-                format!(
-                    "{}'s {} {}",
-                    side_effect.program,
-                    side_effect.option,
-                    side_effect.does()
-                ),
-                true,
-            ),
-            Refusal::Unchecked(Unchecked::Config(why)) => (why.clone(), true),
-            Refusal::Unchecked(Unchecked::Wrong(why) | Unchecked::Unread(why)) => {
-                (why.clone(), false)
-            }
         };
-        match in_shell {
-            true => format!("Won't run: {why}. Run it in your shell"),
-            false => format!("Won't run: {why}"),
-        }
+        crate::commands::wont_run(&why, in_shell)
     }
 }
 

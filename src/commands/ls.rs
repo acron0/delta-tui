@@ -19,6 +19,7 @@ pub(super) const LS: Program = Program {
     name: "ls",
     abbreviations: true,
     operators: &[],
+    shared: &[],
     options: &[
         flag("-a --all"),
         flag("-A --almost-all"),

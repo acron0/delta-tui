@@ -326,10 +326,10 @@ fn a_command_git_refuses_says_so_and_changes_nothing() {
     fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys(": --nonsense<enter>"));
+    ctx.update(&mut app, keys(": nonsense<enter>"));
 
     let buffer = ctx.redact_buffer();
-    assert!(buffer.contains("invalid option: --nonsense"), "{buffer}");
+    assert!(buffer.contains("ambiguous argument 'nonsense'"), "{buffer}");
     assert!(buffer.contains("+changed"), "{buffer}");
 }
 

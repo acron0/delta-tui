@@ -127,8 +127,8 @@ fn a_command_given_that_may_do_more_than_read_opens_no_finder() {
     };
     assert_eq!(
         error.to_string(),
-        "Won't run: the only recognized executables are rg, grep, git grep, git ls-files, fd, find \
-         and ls. Run it in your shell"
+        "Won't run: the only recognized executables are rg, grep, git, fd, find and ls. \
+         Run it in your shell"
     );
     assert!(!ctx.dir.join("runs").exists());
 }

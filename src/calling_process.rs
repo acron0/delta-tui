@@ -19,45 +19,6 @@ use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, Updat
 /// The subcommands whose output gitu structures.
 const SUBCOMMANDS: [&str; 3] = ["diff", "show", "log"];
 
-/// The subcommands an edited command may ask for. gitu re-runs the command it
-/// holds on every rebuild — staging a hunk re-asks it — so a command that
-/// changed anything would run repeatedly and unbidden.
-const READ_ONLY: [&str; 10] = [
-    "diff", "show", "log", "blame", "grep", "shortlog", "reflog", "ls-files", "describe", "status",
-];
-
-/// The argument with which `git <subcommand> <arguments>`, a [`READ_ONLY`] subcommand, would
-/// write a file or run a program: diff's `--output`, grep's `--open-files-in-pager`, or a reflog
-/// subcommand that changes the reflog.
-fn writes<'a>(subcommand: &str, arguments: &'a [String]) -> Option<&'a str> {
-    let mut options = arguments.iter().take_while(|arg| *arg != "--");
-    let writes = |arg: &&String| match subcommand {
-        "diff" | "show" | "log" | "reflog" => *arg == "--output" || arg.starts_with("--output="),
-        // grep takes a long option by any unambiguous start of its name, and short options
-        // together: `-nO`, but `-eO` is the pattern `O`.
-        "grep" => match arg.strip_prefix("--") {
-            Some(long) => {
-                let name = long.split('=').next().unwrap_or_default();
-                name.len() >= 2 && "open-files-in-pager".starts_with(name)
-            }
-            None => arg.strip_prefix('-').is_some_and(|short| {
-                short
-                    .chars()
-                    .take_while(|c| !"efABCm".contains(*c))
-                    .any(|c| c == 'O')
-            }),
-        },
-        _ => false,
-    };
-    if subcommand == "reflog"
-        && let Some(first) = arguments.first()
-        && matches!(first.as_str(), "expire" | "delete" | "drop" | "write")
-    {
-        return Some(first);
-    }
-    options.find(writes).map(String::as_str)
-}
-
 /// How many aliases deep to look for the command an alias stands for. git
 /// itself stops only at a loop.
 const ALIAS_DEPTH: usize = 16;
@@ -332,8 +293,12 @@ impl GitCommand {
 
     /// The command an edit of [`Self::line`] asks for. git's program and its own
     /// options are fixed — gitu's ops act on the repository gitu opened, and an
-    /// edit pointing git elsewhere would make the view and the ops disagree —
-    /// and the subcommand must be one that only reports.
+    /// edit pointing git elsewhere would make the view and the ops disagree.
+    /// gitu runs the command again on every refresh, so the rest must pass the
+    /// check a finder's line passes to run on every edit ([`crate::commands`]):
+    /// a subcommand delta tui has a model of, every option known, and none that
+    /// writes a file or runs a program. git's own options are not checked: they
+    /// are those of the command the user ran.
     pub(crate) fn edited(&self, line: &str) -> Res<Self> {
         let words = shell_words::split(line).map_err(|_| Error::EditedCommandQuotes)?;
         let own = &self.argv[1..self.subcommand];
@@ -344,18 +309,16 @@ impl GitCommand {
         if program != "git" || !rest.starts_with(own) {
             return Err(Error::EditedCommandFixed);
         }
-
-        match rest.get(own.len()) {
-            None => return Err(Error::EditedCommandFixed),
-            Some(subcommand) if !READ_ONLY.contains(&subcommand.as_str()) => {
-                return Err(Error::EditedCommandWrites(subcommand.clone()));
-            }
-            Some(subcommand) => {
-                if let Some(writes) = writes(subcommand, &rest[own.len() + 1..]) {
-                    return Err(Error::EditedCommandWrites(writes.to_owned()));
-                }
-            }
+        let asked = &rest[own.len()..];
+        // An option here would be one more of git's own.
+        if asked.first().is_none_or(|word| word.starts_with('-')) {
+            return Err(Error::EditedCommandFixed);
         }
+        let checked: Vec<String> = iter::once("git".to_owned())
+            .chain(asked.iter().cloned())
+            .collect();
+        crate::commands::check_as_given(&checked)
+            .map_err(|why| Error::EditedCommandWontRun(why.message()))?;
 
         Ok(Self {
             argv: iter::once(self.argv[0].clone())
@@ -1043,7 +1006,7 @@ mod tests {
         ));
         assert!(matches!(
             program("git -c color.ui=always --git-dir=/elsewhere show"),
-            Err(Error::EditedCommandWrites(_))
+            Err(Error::EditedCommandFixed)
         ));
     }
 
@@ -1055,11 +1018,12 @@ mod tests {
 
         assert!(matches!(
             git.edited("git commit --amend"),
-            Err(Error::EditedCommandWrites(subcommand)) if subcommand == "commit"
+            Err(Error::EditedCommandWontRun(message))
+                if message.starts_with("Won't run: the only recognized git subcommands are ")
         ));
         assert!(matches!(
             git.edited("git reset --hard"),
-            Err(Error::EditedCommandWrites(_))
+            Err(Error::EditedCommandWontRun(_))
         ));
         assert!(matches!(git.edited("git"), Err(Error::EditedCommandFixed)));
         assert!(matches!(
@@ -1089,7 +1053,7 @@ mod tests {
             "git reflog write HEAD 1 2 m",
         ] {
             assert!(
-                matches!(git.edited(line), Err(Error::EditedCommandWrites(_))),
+                matches!(git.edited(line), Err(Error::EditedCommandWontRun(_))),
                 "{line}"
             );
         }
@@ -1260,7 +1224,7 @@ mod tests {
             "git describe --always",
             "git status",
         ];
-        for subcommand in READ_ONLY {
+        for subcommand in crate::commands::modelled_git_subcommands() {
             assert!(
                 lines
                     .iter()

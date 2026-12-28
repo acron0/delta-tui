@@ -10,6 +10,7 @@ pub(super) const GIT_GREP: Program = Program {
     name: "git grep",
     abbreviations: true,
     operators: &["(", ")"],
+    shared: &[],
     options: &[
         flag("--cached"),
         flag("--no-cached"),

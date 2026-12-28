@@ -72,7 +72,7 @@ pub enum Error {
     InvalidSearchRegex(regex::Error),
     EditedCommandQuotes,
     EditedCommandFixed,
-    EditedCommandWrites(String),
+    EditedCommandWontRun(String),
     GitRefusedTheCommand(String),
     NotATerminal,
     /// gh failed, or what it printed could not be read: what went wrong.
@@ -219,9 +219,7 @@ impl Display for Error {
             Error::EditedCommandFixed => f.write_str(
                 "Only git's arguments can be edited, not the program or git's own options",
             ),
-            Error::EditedCommandWrites(subcommand) => f.write_fmt(format_args!(
-                "delta tui re-runs this command on every refresh, so it must only report: {subcommand}"
-            )),
+            Error::EditedCommandWontRun(message) => f.write_str(message),
             Error::GitRefusedTheCommand(stderr) => f.write_str(stderr),
             Error::NotATerminal => f.write_str(
                 "delta tui needs a terminal to draw in. \
