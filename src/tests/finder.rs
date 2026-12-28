@@ -1124,6 +1124,155 @@ fn returning_to_the_tree_from_a_file_finds_it_as_it_was() {
     assert_eq!(after.selected().unwrap(), "c.txt");
 }
 
+/// `zz-top/dir/` and `zz-top/file.txt`, listed by `ls zz-top`, which lists the directory `dir`
+/// by its name alone, without its entries: `dir/sub/deep.txt`, `dir/one.txt`, `dir/.hidden` and
+/// `dir/.git/HEAD`.
+fn listed_directory(ctx: &mut TestContext) -> App {
+    directory_files(ctx);
+    init_with_file_command(ctx, "ls zz-top")
+}
+
+/// The files of [`listed_directory`].
+fn directory_files(ctx: &TestContext) {
+    let dir = ctx.dir.join("zz-top").join("dir");
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    fs::create_dir_all(dir.join(".git")).unwrap();
+    fs::write(dir.join("sub").join("deep.txt"), "deep contents\n").unwrap();
+    fs::write(dir.join("one.txt"), "one contents\n").unwrap();
+    fs::write(dir.join(".hidden"), "hidden contents\n").unwrap();
+    fs::write(dir.join(".git").join("HEAD"), "ref\n").unwrap();
+    fs::write(ctx.dir.join("zz-top").join("file.txt"), "file contents\n").unwrap();
+}
+
+/// A directory the list lists, as `ls` lists one, is a directory in the tree, which unfolds to
+/// show its entries on disk, hidden ones too but not `.git`, one level at a time; a file among
+/// them opens as a listed one does.
+#[test]
+fn a_listed_directory_unfolds_in_the_tree_to_its_entries_on_disk() {
+    let mut ctx = setup_clone!();
+    let mut app = listed_directory(&mut ctx);
+    type_and_wait(&mut ctx, &mut app, ".file.txt", 1);
+    ctx.update(&mut app, keys("<ctrl+l>"));
+    assert_eq!(
+        tree_rows(&ctx.finder()),
+        ["zz-top/", "  dir/", "  file.txt"]
+    );
+
+    ctx.update(&mut app, keys("<up><right>"));
+    let finder = ctx.finder();
+    assert_eq!(
+        tree_rows(&finder),
+        [
+            "zz-top/",
+            "  dir/",
+            "    sub/",
+            "    .hidden",
+            "    one.txt",
+            "  file.txt"
+        ]
+    );
+    assert_eq!(finder.selected().unwrap(), "dir/");
+
+    ctx.update(&mut app, keys("<down><right>"));
+    // The list's six rows, which file.txt is below.
+    assert_eq!(
+        tree_rows(&ctx.finder()),
+        [
+            "zz-top/",
+            "  dir/",
+            "    sub/",
+            "      deep.txt",
+            "    .hidden",
+            "    one.txt"
+        ]
+    );
+
+    ctx.update(&mut app, keys("<down>"));
+    let finder = wait_for_preview(&mut ctx, &mut app, "deep contents");
+    assert_eq!(finder.selected().unwrap(), "deep.txt");
+
+    ctx.update(&mut app, keys("<enter>"));
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert!(
+        ctx.redact_buffer().contains("deep contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// enter on a directory in the list, which has no file to open, shows the tree unfolded at it,
+/// with the cursor on it; ctrl+l goes back to it in the list.
+#[test]
+fn enter_on_a_directory_in_the_list_shows_the_tree_unfolded_at_it() {
+    let mut ctx = setup_clone!();
+    let mut app = listed_directory(&mut ctx);
+    type_and_wait(&mut ctx, &mut app, ".dir", 1);
+    assert_eq!(ctx.finder().selected().unwrap(), "zz-top/dir");
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    let finder = ctx.finder();
+    assert!(finder.state().tree, "{finder:#?}");
+    assert_eq!(
+        tree_rows(&finder),
+        [
+            "zz-top/",
+            "  dir/",
+            "    sub/",
+            "    .hidden",
+            "    one.txt",
+            "  file.txt"
+        ]
+    );
+    assert_eq!(finder.selected().unwrap(), "dir/");
+
+    ctx.update(&mut app, keys("<ctrl+l>"));
+    let finder = ctx.finder();
+    assert!(!finder.state().tree);
+    assert_eq!(finder.selected().unwrap(), "zz-top/dir");
+}
+
+/// A directory that has listed entries shows those alone, though it is listed too and has others
+/// on disk.
+#[test]
+fn a_listed_directory_with_listed_entries_shows_only_those() {
+    let mut ctx = setup_clone!();
+    directory_files(&ctx);
+    let mut app = init_with_file_command(&mut ctx, "printf 'zz-top/dir\\nzz-top/dir/one.txt\\n'");
+    type_and_wait(&mut ctx, &mut app, ".one", 1);
+
+    ctx.update(&mut app, keys("<ctrl+l>"));
+
+    assert_eq!(
+        tree_rows(&ctx.finder()),
+        ["zz-top/", "  dir/", "    one.txt"]
+    );
+}
+
+/// Unfolding a directory that can't be read shows nothing under it, and says why.
+#[cfg(unix)]
+#[test]
+fn unfolding_a_directory_that_cant_be_read_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut ctx = setup_clone!();
+    let mut app = listed_directory(&mut ctx);
+    let dir = ctx.dir.join("zz-top").join("dir");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = fs::read_dir(&dir).is_ok();
+    type_and_wait(&mut ctx, &mut app, ".file.txt", 1);
+    ctx.update(&mut app, keys("<ctrl+l><up><right>"));
+    let rows = tree_rows(&ctx.finder());
+    let screen = ctx.redact_buffer();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    if readable {
+        // As root, which reads any directory.
+        return;
+    }
+
+    assert_eq!(rows, ["zz-top/", "  dir/", "  file.txt"]);
+    assert!(screen.contains("Couldn't read zz-top/dir/"), "{screen}");
+}
+
 /// The finder on top of the screen stack.
 fn finder_of(app: &mut App) -> &mut crate::finder::Finder {
     app.state
