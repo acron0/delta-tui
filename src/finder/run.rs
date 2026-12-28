@@ -238,6 +238,45 @@ mod tests {
         );
     }
 
+    /// The word in place of `{query}` is the user's, not the app's: where it is an option of a
+    /// program delta tui has a model of, it must pass the check as any other line does.
+    #[test]
+    fn an_apps_command_with_a_query_that_runs_commands_never_runs_live() {
+        for (line, source) in [
+            ("rg --pre=sh", "rg {query}"),
+            ("rg --pre=sh zz-a.txt", "rg {query} zz-a.txt"),
+            ("rg --pre=sh | head", "rg {query} | head"),
+            (
+                "git grep -n --open-files-in-pager=sh",
+                "git grep -n {query}",
+            ),
+        ] {
+            assert!(live_job(line, source).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn an_apps_command_of_a_modelled_program_with_a_query_that_only_reads_runs_live() {
+        let job = live_job("git grep -n zz", "git grep -n {query}")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            job.exec,
+            Exec::Argv(vec!["git".into(), "grep".into(), "-n".into(), "zz".into()])
+        );
+        assert!(job.model.is_some());
+        let job = live_job("git grep -n zz | head", "git grep -n {query} | head")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            job.exec,
+            Exec::Script {
+                script: "git grep -n \"$1\" | head".into(),
+                args: vec!["zz".into()]
+            }
+        );
+    }
+
     #[test]
     fn an_apps_command_with_its_query_empty_lists_nothing() {
         for line in ["gh issue list --search ''", "gh issue list --search"] {

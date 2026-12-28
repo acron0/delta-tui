@@ -822,6 +822,33 @@ fn ctrl_r_replaces_the_matches_listed_under_the_users_rg_config() {
     });
 }
 
+/// What is typed in place of search's `{query}` is checked as any other line is: an option that
+/// runs commands, such as rg's `--pre`, stops the line running live, and its program never runs.
+#[cfg(unix)]
+#[test]
+fn a_query_that_makes_the_search_run_commands_never_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    if !has_rg() {
+        return;
+    }
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let pre = ctx.dir.join("zz-pre");
+    fs::write(&pre, "#!/bin/sh\ntouch zz-made\ncat \"$1\"\n").unwrap();
+    fs::set_permissions(&pre, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut app = init_with_source(&mut ctx, "rg {query} zz-a.txt zz-b.txt");
+    ctx.update(&mut app, keys(","));
+    ctx.update(&mut app, keys("--pre=./zz-pre"));
+    settle(&mut ctx, &mut app);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    settle(&mut ctx, &mut app);
+
+    let state = ctx.finder().state().clone();
+    assert_eq!(state.line, "rg --pre=./zz-pre zz-a.txt zz-b.txt | Δ ");
+    assert!(state.live && !state.runs_live, "{state:#?}");
+    assert!(!ctx.dir.join("zz-made").exists());
+}
+
 /// A repository with `zzneedle` in `zz-a.txt` and `zz-b.txt`, and in `sub/zz-c.txt`, and the
 /// directory `sub`.
 fn needles_in_sub(ctx: &TestContext) -> std::path::PathBuf {
