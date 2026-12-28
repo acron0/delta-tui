@@ -1,7 +1,7 @@
 //! Live pipelines: a source command piped through filters, each a command delta tui has a model
 //! of, checked stage by stage. A filter keeps the rows it is given as they were (sort, head,
-//! grep) or makes them text (cut, wc); what the rows are at the end decides what the finder does
-//! with them.
+//! grep) or changes them (cut, wc), leaving what they are to be decided by the first rows, as an
+//! unknown command's are; what the rows are at the end decides what the finder does with them.
 
 use super::data::{Models, Prints};
 use super::{Model, Output, Program, Unchecked, grep, parse, rg};
@@ -148,7 +148,7 @@ fn filter_checked(
                 Prints::Rows => None,
                 Prints::Paths => Some(Output::Paths),
                 Prints::Matches => Some(Output::Matches),
-                Prints::Text => Some(Output::Text),
+                Prints::Any => Some(Output::Any),
             };
             Ok((argv.to_vec(), prints))
         }
@@ -202,7 +202,7 @@ const GREP_CHANGES_ROWS: [&str; 19] = [
 ];
 
 /// What rg or grep, `table`, given `argv`, makes the rows it is piped, if it reads them: `None`
-/// if it searches files; `Some(None)` if it keeps them as they were, `Some(Some(Text))` if it
+/// if it searches files; `Some(None)` if it keeps them as they were, `Some(Some(Any))` if it
 /// changes them.
 fn filtering(table: &Program, argv: &[String]) -> Option<Option<Output>> {
     let parsed = parse(table, argv, 1).ok()?;
@@ -227,7 +227,7 @@ fn filtering(table: &Program, argv: &[String]) -> Option<Option<Output>> {
         .given
         .iter()
         .any(|(opt, _)| opt.names().any(changes_rows));
-    Some(changes.then_some(Output::Text))
+    Some(changes.then_some(Output::Any))
 }
 
 /// `argv`, a source printing search results, given line numbers if it has none: grep and git
@@ -292,11 +292,11 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_that_changes_rows_makes_them_text() {
-        assert_eq!(output("rg foo | cut -c1-5"), Output::Text);
-        assert_eq!(output("fd | grep -n x"), Output::Text);
-        assert_eq!(output("fd | rg -o x"), Output::Text);
-        assert_eq!(output("fd | cut -c1-5 | sort"), Output::Text);
+    fn a_filter_that_changes_rows_leaves_what_they_are_to_their_first_rows() {
+        assert_eq!(output("rg foo | cut -c1-5"), Output::Any);
+        assert_eq!(output("fd | grep -n x"), Output::Any);
+        assert_eq!(output("fd | rg -o x"), Output::Any);
+        assert_eq!(output("fd | cut -c1-5 | sort"), Output::Any);
     }
 
     #[test]
@@ -316,20 +316,20 @@ mod tests {
         }
     }
 
-    /// The filters delta tui ships, each keeping rows or making them text, with only the
-    /// options that GNU's and BSD's versions both have, and no files to read or write.
+    /// The filters delta tui ships, each keeping rows or changing them, with only the options
+    /// that GNU's and BSD's versions both have, and no files to read or write.
     #[test]
-    fn the_shipped_filters_keep_rows_or_make_them_text() {
+    fn the_shipped_filters_keep_rows_or_change_them() {
         for (line, prints) in [
             ("fd | sort -rn -k 2 -t :", Output::Paths),
             ("fd | uniq -i", Output::Paths),
             ("fd | head -n 2", Output::Paths),
             ("fd | tail -n 2", Output::Paths),
             ("fd | tail -n +2", Output::Paths),
-            ("fd | cut -d / -f 1", Output::Text),
-            ("fd | tr a-z A-Z", Output::Text),
-            ("fd | tr -d a", Output::Text),
-            ("fd | wc -l", Output::Text),
+            ("fd | cut -d / -f 1", Output::Any),
+            ("fd | tr a-z A-Z", Output::Any),
+            ("fd | tr -d a", Output::Any),
+            ("fd | wc -l", Output::Any),
         ] {
             assert_eq!(output(line), prints, "{line}");
         }

@@ -23,7 +23,8 @@ pub(crate) enum Role {
 pub(crate) enum Prints {
     Paths,
     Matches,
-    Text,
+    /// Rows of any kind, decided by the first that are not blank.
+    Any,
     /// The rows it is given, as they were: a filter such as sort or head.
     Rows,
 }
@@ -127,11 +128,11 @@ impl DataModel {
         )?;
         let prints = one_of(
             "output",
-            part("output").ok_or_else(|| missing("output", "text"))?,
+            part("output").ok_or_else(|| missing("output", "any"))?,
             &[
                 ("paths", Prints::Paths),
                 ("matches", Prints::Matches),
-                ("text", Prints::Text),
+                ("any", Prints::Any),
                 ("rows", Prints::Rows),
             ],
         )?;
@@ -227,7 +228,7 @@ impl DataModel {
         let output = match self.prints {
             Prints::Paths => Output::Paths,
             Prints::Matches => Output::Matches,
-            Prints::Text | Prints::Rows => Output::Text,
+            Prints::Any | Prints::Rows => Output::Any,
         };
         Ok(Model::new(output))
     }
@@ -261,14 +262,14 @@ mod tests {
                 "jq [-r] [-o <file>|--output=<file>] <filter> [<file>]...",
             ),
             ("jq", "role", "any"),
-            ("jq", "output", "text"),
+            ("jq", "output", "any"),
             ("jq", "writes", "-o"),
         ]);
         assert_eq!(errors, Vec::<String>::new());
         let jq = models.get("jq").unwrap();
         assert_eq!(
             jq.check(&argv("jq -r .")).map(|m| m.output),
-            Ok(Output::Text)
+            Ok(Output::Any)
         );
         assert_eq!(
             jq.check(&argv("jq --output=x .")),

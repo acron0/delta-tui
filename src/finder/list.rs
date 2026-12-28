@@ -898,7 +898,8 @@ fn start(job: &Job, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
 
 /// What a command `model` is of prints, run in `in_dir`, and the directory within `in_dir` its
 /// paths are from (empty, or ending in `/`), if the model knows: not if it has options the model
-/// doesn't know, which may change what it prints, nor if it prints something other than rows.
+/// doesn't know, which may change what it prints, nor if it prints rows of any kind or something
+/// other than rows.
 fn known(model: &Model, in_dir: &Path) -> Option<(Kind, String)> {
     if !model.unknown_options.is_empty() {
         return None;
@@ -906,8 +907,8 @@ fn known(model: &Model, in_dir: &Path) -> Option<(Kind, String)> {
     let kind = match model.output {
         Output::Paths => Kind::Paths,
         Output::Matches => Kind::Matches,
-        Output::Text => Kind::Text,
-        Output::NotRows => return None,
+        // Rows that could be any kind are decided by their first ones.
+        Output::Any | Output::NotRows => return None,
     };
     // ls prints the names in the directory it lists; a file it is given, as it is.
     let base = model

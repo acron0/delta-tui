@@ -359,10 +359,11 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 #            `[<file>]...` (any number). Short flags may be bundled, as `-rn`.
 #   role   - where it can be in a pipeline: `source` (first), `filter` (after a pipe, reading
 #            what is piped to it), or `any`.
-#   output - what it prints: `paths`, `matches` (search results, drawn by delta), `text`, or
-#            `rows`, the rows piped to it as they were, so that what they are is kept (filters
-#            only). What the rows are at the end of the pipeline decides the preview and what
-#            enter opens.
+#   output - what it prints: `paths`, `matches` (search results, drawn by delta), `any`, rows
+#            whose kind (paths, search results or text) is decided by the first that are not
+#            blank, as an unknown command's are, or `rows`, the rows piped to it as they were,
+#            so that what they are is kept (filters only). What the rows are at the end of the
+#            pipeline decides the preview and what enter opens.
 #   writes, runs - options in its usage that change files or run other commands, so that what
 #            the finder says of a line using one says so; an option left out of the usage
 #            stops the line running anyway.
@@ -391,17 +392,17 @@ output = "rows"
 [general.models.cut]
 usage = "cut [-b <list>] [-c <list>] [-f <list>] [-d <delim>] [-s]"
 role = "filter"
-output = "text"
+output = "any"
 
 [general.models.tr]
 usage = "tr [-c] [-C] [-d] [-s] <string1> [<string2>]"
 role = "filter"
-output = "text"
+output = "any"
 
 [general.models.wc]
 usage = "wc [-c] [-l] [-m] [-w] [-L]"
 role = "filter"
-output = "text"
+output = "any"
 
 [style]
 # fg / bg can be either of:

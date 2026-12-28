@@ -37,9 +37,10 @@ pub(crate) enum Output {
     Paths,
     /// grep-style rows: `path:line:text` (and grep's context and separator lines).
     Matches,
-    /// Rows of text that are neither, as a model written as config says (`output text`), or a
-    /// filter such as cut makes the rows it is piped.
-    Text,
+    /// Rows of any kind, paths, search results or text, decided by the first that are not
+    /// blank, as an unknown command's are: what a model written as config says it prints with
+    /// `output any`, and what a filter such as cut makes of the rows it is piped.
+    Any,
     /// Something that is not one path or match per row: help, a version, counts, JSON, a long
     /// listing, NUL-separated paths, rows without file names, and the like.
     NotRows,
