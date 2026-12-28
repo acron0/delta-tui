@@ -470,11 +470,11 @@ mod tests {
     fn search_searches_with_rg_if_it_is_installed_else_git_grep() {
         assert_eq!(
             chosen_sources(|program| program == "rg")["search"],
-            "rg -e {query}"
+            "rg {query}"
         );
         assert_eq!(
             chosen_sources(|_| false)["search"],
-            "git grep -n --untracked -e {query}"
+            "git grep -n --untracked {query}"
         );
     }
 

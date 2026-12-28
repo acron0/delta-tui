@@ -30,7 +30,7 @@ fn init_with_source(ctx: &mut TestContext, source: &str) -> App {
 
 /// The app, searching with `git grep`.
 fn init_with_git_grep(ctx: &mut TestContext) -> App {
-    init_with_source(ctx, "git grep -n --untracked -e {query}")
+    init_with_source(ctx, "git grep -n --untracked {query}")
 }
 
 /// `ctx` with search's `key` doing `target`, `edit` or `alt-edit`, to the selected row's file
@@ -93,10 +93,7 @@ fn right_moves_the_text_cursor_back_after_left() {
     ctx.update(&mut app, keys("<left><right>x"));
 
     assert!(ctx.shows_finder(), "{}", ctx.redact_buffer());
-    assert_eq!(
-        ctx.finder().state().line,
-        "git grep -n --untracked -e .x | Δ "
-    );
+    assert_eq!(ctx.finder().state().line, "git grep -n --untracked .x | Δ ");
 }
 
 /// Search opens with `.` as its query, listing every line, the query selected so that what is
@@ -126,10 +123,7 @@ fn moving_first_keeps_the_starting_query_and_backspace_first_clears_it() {
     assert_eq!(query(&ctx.finder()), "x.");
 
     ctx.update(&mut app, keys("<esc>,<backspace>"));
-    assert_eq!(
-        ctx.finder().state().line,
-        "git grep -n --untracked -e  | Δ "
-    );
+    assert_eq!(ctx.finder().state().line, "git grep -n --untracked  | Δ ");
 }
 
 /// tab, and only tab, moves the text cursor to the filter: ctrl+s is not a finder's key.
@@ -155,7 +149,7 @@ fn comma_opens_search_live() {
     ctx.update(&mut app, keys(","));
 
     let finder = ctx.finder();
-    assert_eq!(finder.state().line, "git grep -n --untracked -e . | Δ ");
+    assert_eq!(finder.state().line, "git grep -n --untracked . | Δ ");
     assert!(finder.state().live, "{finder:#?}");
 }
 
@@ -375,7 +369,7 @@ fn alt_up_recalls_the_whole_line() {
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(
         finder.state().line,
-        "git grep -n --untracked -e zzneedle | Δ zz-b"
+        "git grep -n --untracked zzneedle | Δ zz-b"
     );
 }
 
@@ -752,15 +746,27 @@ fn text_piped_in_that_is_not_grep_output_is_paged() {
     );
 }
 
-/// A pattern starting with `-` is searched for, not taken for an option.
+/// A pattern starting with `-` is read as an option, as in the shell, and searched for after
+/// `-e`: the line, no longer the app's source with one word for its query, runs live as any line
+/// passing the check does.
 #[test]
-fn a_pattern_starting_with_a_dash_is_searched_for() {
+fn a_pattern_starting_with_a_dash_is_searched_for_after_e() {
     let mut ctx = setup_clone!();
     fs::write(ctx.dir.join("zz-flags.txt"), "use --zz-flag here\n").unwrap();
     let mut app = init_with_git_grep(&mut ctx);
 
-    let finder = search(&mut ctx, &mut app, "--zz-flag", 1);
+    ctx.update(&mut app, keys(",--zz-flag"));
+    settle(&mut ctx, &mut app);
+    let state = ctx.finder().state().clone();
+    assert_eq!(state.line, "git grep -n --untracked --zz-flag | Δ ");
+    assert!(state.live && !state.runs_live, "{state:#?}");
 
+    ctx.update(
+        &mut app,
+        keys("<ctrl+a><ctrl+k>git grep -n --untracked -e --zz-flag"),
+    );
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert!(finder.state().runs_live, "{finder:#?}");
     assert_eq!(rows(finder.items()), ["zz-flags.txt:1:use --zz-flag here"]);
 }
 
@@ -808,7 +814,7 @@ fn ctrl_r_replaces_the_matches_listed_under_the_users_rg_config() {
     let rg_config = ctx.dir.parent().unwrap().join("ripgreprc");
     fs::write(&rg_config, "--ignore-case\n").unwrap();
     temp_env::with_var("RIPGREP_CONFIG_PATH", Some(&rg_config), || {
-        let mut app = init_with_source(&mut ctx, "rg -e {query} -g a.txt");
+        let mut app = init_with_source(&mut ctx, "rg {query} -g a.txt");
         search(&mut ctx, &mut app, "foo", 1);
 
         ctx.update(&mut app, keys("<ctrl+r>bar<enter>"));
@@ -957,7 +963,7 @@ fn tab_moves_between_the_query_and_the_filter() {
     needles(&ctx);
     let mut app = init_with_git_grep(&mut ctx);
     search(&mut ctx, &mut app, "zzneedle", 2);
-    let line = "git grep -n --untracked -e zzneedle | Δ ";
+    let line = "git grep -n --untracked zzneedle | Δ ";
     let (in_query, in_filter) = (line.find(" |").unwrap(), line.chars().count());
 
     for (key, at) in [
@@ -1047,7 +1053,7 @@ fn the_input_row_is_the_command_with_the_query_in_it_above_the_results() {
     assert_eq!(
         // The cursor, at the end of the query, is on the space after it.
         rows[separator - 1],
-        format!("│{:78}│", " git grep -n --untracked -e zzneedle | Δ ")
+        format!("│{:78}│", " git grep -n --untracked zzneedle | Δ ")
     );
     assert!(rows[separator + 1].contains("zz-a.txt:2:"), "{rows:#?}");
     assert!(rows[separator + 2].contains("zz-b.txt:1:"), "{rows:#?}");
@@ -1081,8 +1087,8 @@ fn what_is_typed_stays_still_as_more_is_typed() {
     let columns: std::collections::BTreeSet<usize> = ctx.frames()[drawn..]
         .iter()
         .filter_map(|frame| {
-            let row = frame.lines().find(|row| row.contains("-e z"))?;
-            Some(row[..row.find("-e z")?].chars().count())
+            let row = frame.lines().find(|row| row.contains("--untracked z"))?;
+            Some(row[..row.find("--untracked z")?].chars().count())
         })
         .collect();
     assert_eq!(columns.len(), 1, "{columns:?}");
