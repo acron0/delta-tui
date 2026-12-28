@@ -461,7 +461,7 @@ pub(crate) fn renderer() -> Vec<String> {
 }
 
 /// The command search's rows are drawn with, as `delta tui` sets it: a stand-in for delta that
-/// runs the command it is given, or with `--grep-input-from <command>` reads grep rows on its
+/// runs the command it is given, or with `--input-from <command>` reads grep rows on its
 /// input, and marks each `path:line:text` row with its file and line, in magenta as delta draws
 /// a path, leaving a row without a `:` as it is, exiting as the command did, or with `GITU_TEST_RENDERER=delta` the `delta` on `PATH`.
 pub(crate) fn grep_renderer() -> Vec<String> {
@@ -471,7 +471,7 @@ pub(crate) fn grep_renderer() -> Vec<String> {
             "-c",
             r#"if [ "$1" = rg ]; then shift; set -- rg -n --no-heading --with-filename "$@"; fi
 out=$(mktemp)
-if [ "$1" = --grep-input-from ]; then cat > "$out"; status=0; else "$@" > "$out"; status=$?; fi
+if [ "$1" = --input-from ]; then cat > "$out"; status=0; else "$@" > "$out"; status=$?; fi
 awk 'BEGIN{bs=sprintf("%c",92);osc="\033]1717;1";st="\033" bs}
 {i=index($0,":");if(i==0){print;next};path=substr($0,1,i-1);rest=substr($0,i+1)
 if(match(rest,/^[0-9]+:/))printf "%s;c;%s;;%s%s\033[35m%s\033[0m:%s\n",osc,substr(rest,1,RLENGTH-1),path,st,path,rest
