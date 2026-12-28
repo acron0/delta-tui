@@ -1,11 +1,12 @@
 //! What a finder's line runs, and how. A finder runs only the app's own command, with one word
-//! in place of its `{query}`, as the app's user chose that command, and commands delta tui has
-//! checked only read ([`crate::commands::check`]); never any other. The word is the user's, not
-//! the app's: in a command delta tui has a model of, it may be an option that runs commands, so
+//! in place of its `{query}`, as the app's user chose that command, and live pipelines: a
+//! command, or a source piped through filters, that delta tui has checked only read
+//! ([`crate::commands::check_pipeline`]); never any other. The word is the user's, not the
+//! app's: in a command delta tui has a model of, it may be an option that runs commands, so
 //! that command is checked too.
 
 use super::line::{self, Parsed, Token};
-use crate::commands::{Model, Unchecked};
+use crate::commands::{CheckedPipeline, Model, Models, Unchecked, Unpiped};
 
 /// What an app's source contains where a word of the line goes.
 pub(crate) const QUERY: &str = "{query}";
@@ -15,6 +16,8 @@ pub(crate) const QUERY: &str = "{query}";
 pub(crate) enum Exec {
     /// A program and its arguments, run without a shell.
     Argv(Vec<String>),
+    /// Programs and their arguments, each piped to the next, run without a shell.
+    Pipeline(Vec<Vec<String>>),
     /// An app's source run by `sh -c`, with `args` as its positional parameters.
     Script { script: String, args: Vec<String> },
     /// Nothing: an app's command whose query is empty has nothing to search for, and lists
@@ -38,8 +41,11 @@ pub(crate) enum Refusal {
     /// What is wrong with the line, as [`line::parse`] says: a quote not closed, or the
     /// filter not last.
     Line(String),
-    /// Its command is a pipeline.
+    /// Its command pipes to a command delta tui has no model of as a filter.
     Pipeline,
+    /// Its command starts with a program delta tui has no model of as a source; the programs
+    /// that it has, as a sentence lists them.
+    Source(String),
     /// Its command uses the shell's syntax: the first token of it, as written (`*`, `$`, `>`).
     Shell(String),
     /// Its command fails the check.
@@ -58,6 +64,10 @@ impl Refusal {
                 true,
             ),
             Refusal::Shell(token) => (format!("it uses the shell's {token}"), true),
+            Refusal::Source(sources) => (
+                format!("the only recognized executables are {sources}"),
+                true,
+            ),
             Refusal::Unchecked(Unchecked::Program) => (
                 format!(
                     "the only recognized executables are {}",
@@ -67,6 +77,10 @@ impl Refusal {
             ),
             Refusal::Unchecked(Unchecked::UnknownOption { program, option }) => (
                 format!("delta tui doesn't know {program}'s option {option}"),
+                true,
+            ),
+            Refusal::Unchecked(Unchecked::UnknownArgument { program, argument }) => (
+                format!("delta tui doesn't know {program}'s argument {argument}"),
                 true,
             ),
             Refusal::Unchecked(Unchecked::SideEffect(side_effect)) => (
@@ -90,43 +104,85 @@ impl Refusal {
     }
 }
 
-/// The job `parsed`'s command is, if a finder may run it, where `source` is the app's source:
-/// none if the line has no command; or why it may not.
-pub(crate) fn live(parsed: &Parsed, source: &str) -> Result<Option<Job>, Refusal> {
+/// The job `parsed`'s command is, if a finder may run it, where `source` is the app's source
+/// and `models` the command models written as config: none if the line has no command; or why
+/// it may not.
+pub(crate) fn live(parsed: &Parsed, source: &str, models: &Models) -> Result<Option<Job>, Refusal> {
     if parsed.command.is_empty() {
         return Ok(None);
     }
-    if let Some(job) = app_job(parsed, source) {
+    if let Some(job) = app_job(parsed, source, models) {
         return job.map(Some);
     }
-    let words = parsed
-        .words
-        .as_ref()
-        .ok_or_else(|| shell_syntax(&parsed.tokens))?;
-    let argv: Vec<String> = words.iter().map(|word| word.value.clone()).collect();
-    let checked = crate::commands::check(&argv).map_err(Refusal::Unchecked)?;
-    Ok(Some(Job {
-        text: parsed.command.clone(),
-        exec: Exec::Argv(checked.argv),
-        model: Some(checked.model),
-    }))
+    let stages = stages(&parsed.tokens)?;
+    let checked =
+        crate::commands::check_pipeline(&stages, models).map_err(|why| refusal(why, models))?;
+    Ok(Some(job_of(parsed.command.clone(), checked)))
 }
 
-/// Why a command of `tokens`, which are not words alone that the shell gives as they are, won't
-/// run: the first of them that is not, a pipe or the shell's syntax.
-fn shell_syntax<'a>(tokens: impl IntoIterator<Item = &'a Token>) -> Refusal {
-    let token = tokens.into_iter().find_map(|token| match token {
-        Token::Word(word) => word.expands.map(String::from),
-        Token::Pipe(_) => Some("|".to_owned()),
-        Token::Operator { text, .. } if text.starts_with('#') => Some("#".to_owned()),
-        Token::Operator { text, .. } if text == "\n" => Some("newline".to_owned()),
-        Token::Operator { text, .. } => Some(text.clone()),
-    });
-    match token.as_deref() {
-        Some("|") => Refusal::Pipeline,
-        Some(token) => Refusal::Shell(token.to_owned()),
-        None => unreachable!("a command with no words that expand has words to run"),
+/// The job running `checked`, which a line has as `text`.
+fn job_of(text: String, checked: CheckedPipeline) -> Job {
+    let mut stages = checked.stages;
+    let exec = match stages.len() {
+        1 => Exec::Argv(stages.remove(0)),
+        _ => Exec::Pipeline(stages),
+    };
+    Job {
+        text,
+        exec,
+        model: Some(checked.model),
     }
+}
+
+/// What a finder says of a pipeline that won't run, as `why` says, where `models` are the
+/// command models written as config.
+fn refusal(why: Unpiped, models: &Models) -> Refusal {
+    match why {
+        Unpiped::NotASource => Refusal::Source(crate::commands::sources(models)),
+        Unpiped::NotAFilter => Refusal::Pipeline,
+        Unpiped::Stage(why) => Refusal::Unchecked(why),
+    }
+}
+
+/// The words of each command of a pipeline made of `tokens`, if each is only words that the
+/// shell gives as they are; else why it won't run.
+fn stages(tokens: &[Token]) -> Result<Vec<Vec<String>>, Refusal> {
+    if let Some(refusal) = shell_syntax(tokens) {
+        return Err(refusal);
+    }
+    tokens
+        .split(|token| matches!(token, Token::Pipe(_)))
+        .map(|stage| {
+            let words: Vec<String> = stage
+                .iter()
+                .filter_map(|token| match token {
+                    Token::Word(word) => Some(word.value.clone()),
+                    _ => None,
+                })
+                .collect();
+            match words.is_empty() {
+                true => Err(Refusal::Line(
+                    "a | must have a command on each side".to_owned(),
+                )),
+                false => Ok(words),
+            }
+        })
+        .collect()
+}
+
+/// Why a command of `tokens` won't run, if any of them is not a word that the shell gives as it
+/// is, or a pipe: the shell's syntax, as the first token of it is written.
+fn shell_syntax<'a>(tokens: impl IntoIterator<Item = &'a Token>) -> Option<Refusal> {
+    tokens
+        .into_iter()
+        .find_map(|token| match token {
+            Token::Word(word) => word.expands.map(String::from),
+            Token::Pipe(_) => None,
+            Token::Operator { text, .. } if text.starts_with('#') => Some("#".to_owned()),
+            Token::Operator { text, .. } if text == "\n" => Some("newline".to_owned()),
+            Token::Operator { text, .. } => Some(text.clone()),
+        })
+        .map(Refusal::Shell)
 }
 
 /// Whether `token`, of `source`, is its `{query}`.
@@ -138,7 +194,7 @@ fn is_query(token: &Token, source: &[char]) -> bool {
 /// its `{query}`: one that lists nothing if that word is empty or missing, as then there is
 /// nothing to search for; or why it may not run, if the command the word is in has a model and
 /// fails the check with it. None if `parsed`'s command is something else.
-fn app_job(parsed: &Parsed, source: &str) -> Option<Result<Job, Refusal>> {
+fn app_job(parsed: &Parsed, source: &str, models: &Models) -> Option<Result<Job, Refusal>> {
     let template = line::lex(source).ok()?;
     let source_chars: Vec<char> = source.chars().collect();
     let command = &parsed.tokens;
@@ -177,27 +233,58 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Result<Job, Refusal>> {
             }
         }
     };
+    let query_word = query.as_ref().map(|(_, query)| query.clone());
+    let filled = |token: &Token| match token {
+        _ if is_query(token, &source_chars) => query_word.clone(),
+        Token::Word(word) if word.expands.is_none() => Some(word.value.clone()),
+        _ => None,
+    };
+    // A source that is a pipeline of words alone: with a query, each of its commands delta tui
+    // has a model of is checked with the query in place; and it runs without a shell if the
+    // whole pipeline passes the check.
+    let stages: Option<Vec<Vec<String>>> = template
+        .split(|token| matches!(token, Token::Pipe(_)))
+        .map(|stage| {
+            stage
+                .iter()
+                .map(filled)
+                .collect::<Option<Vec<String>>>()
+                .filter(|words| !words.is_empty())
+        })
+        .collect();
+    if let Some(stages) = stages.filter(|stages| stages.len() > 1) {
+        if query.is_some()
+            && let Some(why) = stages
+                .iter()
+                .find_map(|stage| crate::commands::check_alone(stage, models).err())
+        {
+            return Some(Err(Refusal::Unchecked(why)));
+        }
+        if let Ok(checked) = crate::commands::check_pipeline(&stages, models) {
+            return Some(Ok(job_of(parsed.command.clone(), checked)));
+        }
+        return Some(Ok(Job {
+            text: parsed.command.clone(),
+            exec: Exec::Script {
+                script: source.replacen(QUERY, "\"$1\"", 1),
+                args: query_word.into_iter().collect(),
+            },
+            model: None,
+        }));
+    }
     let checked = match &query {
-        Some((at, query)) => match checked_query(&template, &source_chars, *at, query) {
+        Some((at, query)) => match checked_query(&template, &source_chars, *at, query, models) {
             Ok(checked) => checked,
             Err(why) => return Some(Err(why)),
         },
         None => None,
     };
-    let query = query.map(|(_, query)| query);
     // A source that is only words runs without a shell; any other is the user's script, given
     // the query as its first parameter, so that the shell never reads what is typed.
-    let words: Option<Vec<String>> = template
-        .iter()
-        .map(|token| match token {
-            _ if is_query(token, &source_chars) => query.clone(),
-            Token::Word(word) if word.expands.is_none() => Some(word.value.clone()),
-            _ => None,
-        })
-        .collect();
+    let words: Option<Vec<String>> = template.iter().map(filled).collect();
     let (exec, model) = match (words, checked) {
         // What is checked is what runs: rg's config is given in the argv the check made.
-        (Some(_), Some(checked)) => (Exec::Argv(checked.argv), Some(checked.model)),
+        (Some(_), Some((argv, model))) => (Exec::Argv(argv), Some(model)),
         (Some(argv), None) => {
             let argv = crate::commands::numbered(&argv);
             let model = crate::commands::model(&argv).and_then(Result::ok);
@@ -206,7 +293,7 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Result<Job, Refusal>> {
         (None, _) => (
             Exec::Script {
                 script: source.replacen(QUERY, "\"$1\"", 1),
-                args: query.into_iter().collect(),
+                args: query_word.into_iter().collect(),
             },
             None,
         ),
@@ -227,7 +314,8 @@ fn checked_query(
     source: &[char],
     at: usize,
     query: &str,
-) -> Result<Option<crate::commands::Checked>, Refusal> {
+    models: &Models,
+) -> Result<Option<(Vec<String>, Model)>, Refusal> {
     let ends = |token: &Token| !matches!(token, Token::Word(_));
     let start = template[..at].iter().rposition(ends).map_or(0, |i| i + 1);
     let end = template[at..]
@@ -250,18 +338,14 @@ fn checked_query(
                 if word.expands.is_none() && crate::commands::program(&word.value).is_some()
         );
         return match modelled {
-            true => Err(shell_syntax(
-                command.iter().filter(|token| !is_query(token, source)),
-            )),
+            true => Err(
+                shell_syntax(command.iter().filter(|token| !is_query(token, source)))
+                    .expect("a word that expands"),
+            ),
             false => Ok(None),
         };
     };
-    if crate::commands::model(&argv).is_none() {
-        return Ok(None);
-    }
-    crate::commands::check(&argv)
-        .map(Some)
-        .map_err(Refusal::Unchecked)
+    crate::commands::check_alone(&argv, models).map_err(Refusal::Unchecked)
 }
 
 /// What is wrong with `source` as an app's source, if anything: a comment, which the line's
@@ -296,7 +380,19 @@ mod tests {
     use super::*;
 
     fn live_job(line: &str, source: &str) -> Result<Option<Job>, Refusal> {
-        live(&line::parse(line).unwrap(), source)
+        live(&line::parse(line).unwrap(), source, &shipped())
+    }
+
+    /// The command models delta tui ships.
+    fn shipped() -> Models {
+        let general: crate::config::GeneralConfig = figment::Figment::from(
+            <figment::providers::Toml as figment::providers::Format>::string(
+                crate::config::DEFAULT_CONFIG,
+            ),
+        )
+        .extract_inner("general")
+        .unwrap();
+        Models::of(&general.models).0
     }
 
     #[test]
@@ -372,7 +468,13 @@ mod tests {
         let job = live_job("git grep -n zz | head", "git grep -n {query} | head")
             .unwrap()
             .unwrap();
-        assert!(!matches!(job.exec, Exec::Script { .. }), "{job:?}");
+        assert_eq!(
+            job.exec,
+            Exec::Pipeline(vec![
+                ["git", "grep", "-n", "zz"].map(String::from).to_vec(),
+                vec!["head".to_owned()],
+            ])
+        );
         assert_eq!(
             job.model.map(|model| model.output),
             Some(crate::commands::Output::Matches)

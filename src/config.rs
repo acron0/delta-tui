@@ -200,6 +200,10 @@ pub struct GeneralConfig {
     /// Finder apps, by name, each a table of its parts (see [`crate::finder::app`]).
     #[serde(default)]
     pub apps: BTreeMap<String, BTreeMap<String, String>>,
+    /// Command models written as config, by program, each a table of its parts (see
+    /// [`crate::commands::Models`]).
+    #[serde(default)]
+    pub models: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Whether gitu runs commands that change the repository (stage, commit,

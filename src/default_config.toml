@@ -341,6 +341,46 @@ source = "provider config"
 items = "json"
 preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {description} {default} {value}'''
 
+# Command models, by program, for live pipelines. A finder's line is a live pipeline: a source
+# command, piped through filters, then `| delta filter <terms>`. It runs again as it is edited
+# only if each command in it is one delta tui has a model of, given only options its model
+# permits, so that it only reads and is safe to run again. delta tui has its own models of rg,
+# grep, git grep, git ls-files, fd, find and ls, which can start a pipeline (rg and grep can
+# also filter, given no files); the models here, and a user's, are config. In git config each
+# part is `model = <program> <part> <value>`; a user's model of a program replaces the one
+# here. The parts:
+#   usage  - a docopt-style usage line, starting with the program's name, which is also the
+#            list of what it may be given: an option not in it stops the line running. Options
+#            are `[-r]`, `[--raw]`, synonyms `[-r|--raw-output]`, options with values
+#            `[-k <key>]`, `[--arg <name> <value>]` or `[--max=<n>]`, and `...` after one that
+#            may be given again; arguments are `<filter>` (required), `[<file>]` (optional), and
+#            `[<file>]...` (any number). Short flags may be bundled, as `-rn`.
+#   role   - where it can be in a pipeline: `source` (first), `filter` (after a pipe, reading
+#            what is piped to it), or `any`.
+#   output - what it prints: `paths`, `matches` (search results, drawn by delta), `text`, or
+#            `rows`, the rows piped to it as they were, so that what they are is kept (filters
+#            only). What the rows are at the end of the pipeline decides the preview and what
+#            enter opens.
+#   writes, runs - options in its usage that change files or run other commands, so that what
+#            the finder says of a line using one says so; an option left out of the usage
+#            stops the line running anyway.
+# The filters here have only options that GNU's and BSD's versions both have, and no file
+# arguments: they read what is piped to them.
+[general.models.sort]
+usage = "sort [-b|--ignore-leading-blanks] [-d|--dictionary-order] [-f|--ignore-case] [-g|--general-numeric-sort] [-h|--human-numeric-sort] [-i|--ignore-nonprinting] [-M|--month-sort] [-n|--numeric-sort] [-r|--reverse] [-V|--version-sort] [-s] [-u|--unique] [-k <key>|--key=<key>]... [-t <char>|--field-separator=<char>]"
+role = "filter"
+output = "rows"
+
+[general.models.head]
+usage = "head [-n <count>|--lines=<count>]"
+role = "filter"
+output = "rows"
+
+[general.models.cut]
+usage = "cut [-b <list>] [-c <list>] [-f <list>] [-d <delim>] [-s]"
+role = "filter"
+output = "text"
+
 [style]
 # fg / bg can be either of:
 # - a hex value: "#707070"

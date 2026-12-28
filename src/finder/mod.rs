@@ -84,6 +84,8 @@ pub(crate) struct Finder {
     pub(crate) list: List,
     /// The directory the items' paths are from.
     root: PathBuf,
+    /// The command models written as config, which a line's commands are checked with.
+    models: Rc<crate::commands::Models>,
     /// The lines typed before, once alt+up has stepped into them.
     history: Option<crate::prompt::History>,
     pub(crate) preview: Preview,
@@ -110,6 +112,7 @@ pub(crate) struct Start {
     pub(crate) listed: Option<String>,
     pub(crate) exact: bool,
     pub(crate) root: PathBuf,
+    pub(crate) models: Rc<crate::commands::Models>,
 }
 
 impl Finder {
@@ -130,6 +133,7 @@ impl Finder {
             list: start.list,
             preview: Preview::new(start.root.clone()),
             root: start.root,
+            models: start.models,
             history: None,
             tree: None,
             tree_of: (0, 0),
@@ -194,7 +198,7 @@ impl Finder {
                 .is_some_and(|job| job.exec != run::Exec::Nothing);
             return;
         }
-        match run::live(parsed, &self.app.source) {
+        match run::live(parsed, &self.app.source, &self.models) {
             Ok(job) => {
                 // A line that runs nothing, as an empty one or an app's with nothing in place of
                 // its query, is not shown as running.
@@ -291,7 +295,8 @@ impl Finder {
         if parsed.command == line::STDIN && self.listed.as_deref() == Some(line::STDIN) {
             return Ok(());
         }
-        let job = run::live(&parsed, &self.app.source).map_err(|refusal| refusal.message())?;
+        let job = run::live(&parsed, &self.app.source, &self.models)
+            .map_err(|refusal| refusal.message())?;
         self.live = true;
         if let Some(job) = job {
             self.start(job);

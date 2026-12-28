@@ -546,7 +546,7 @@ impl List {
                 // Search results are drawn by delta, as a command's are, told that grep wrote
                 // them.
                 Kind::Matches => spawn(
-                    grep.reading("grep"),
+                    vec![grep.reading("grep")],
                     Some(text.to_owned()),
                     "grep",
                     Plan::Known(How::Kind(Kind::Matches), list.runs.dir.clone()),
@@ -834,31 +834,35 @@ enum Plan {
     Decide(Grep, String),
 }
 
-/// The process that runs `exec`, if it runs one.
-fn process(exec: &Exec) -> Option<Command> {
+/// The process running `argv`, without a shell.
+fn argv_process(argv: &[String]) -> Command {
+    let mut process = Command::new(&argv[0]);
+    // grep before 3.6 takes options from GREP_OPTIONS, which a command's check doesn't see.
+    process.args(&argv[1..]).env_remove("GREP_OPTIONS");
+    process
+}
+
+/// The processes that run `exec`, each piped to the next: none if it runs nothing.
+fn processes(exec: &Exec) -> Vec<Command> {
     match exec {
-        Exec::Argv(argv) => {
-            let mut process = Command::new(&argv[0]);
-            // grep before 3.6 takes options from GREP_OPTIONS, which a command's check doesn't
-            // see.
-            process.args(&argv[1..]).env_remove("GREP_OPTIONS");
-            Some(process)
-        }
+        Exec::Argv(argv) => vec![argv_process(argv)],
+        Exec::Pipeline(stages) => stages.iter().map(|argv| argv_process(argv)).collect(),
         Exec::Script { script, args } => {
             let mut process = Command::new("sh");
             process.arg("-c").arg(script).arg("sh").args(args);
-            Some(process)
+            vec![process]
         }
-        Exec::Nothing => None,
+        Exec::Nothing => vec![],
     }
 }
 
 /// Run `job` as `runs` says, adding each line it prints to `nucleo`: as its model says, if
 /// delta tui has one of it, else as its first rows decide.
 fn start(job: &Job, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
-    let Some(process) = process(&job.exec) else {
+    let process = processes(&job.exec);
+    if process.is_empty() {
         return Run::finished(None);
-    };
+    }
     let grep = match &runs.reading {
         Reading::Json => {
             let plan = Plan::Known(How::Json, runs.dir.clone());
@@ -870,14 +874,16 @@ fn start(job: &Job, runs: &Runs, nucleo: &Nucleo<Item>) -> Run {
         .model
         .as_ref()
         .and_then(|model| known(model, &runs.root.join(&runs.dir)));
-    // delta reads rows by the command that wrote them, which is the argv run, not the line.
+    // delta reads rows by the command that wrote them, which is the argv run, not the line: a
+    // pipeline's search results are those of its first command.
     let wrote = match &job.exec {
         Exec::Argv(argv) => super::line::join(argv),
+        Exec::Pipeline(stages) => super::line::join(&stages[0]),
         _ => job.text.clone(),
     };
     let (process, plan) = match (&job.exec, known) {
         (Exec::Argv(argv), Some((Kind::Matches, _))) if drawn_by_delta(argv) => (
-            grep.running(argv),
+            vec![grep.running(argv)],
             Plan::Known(How::Kind(Kind::Matches), runs.dir.clone()),
         ),
         (_, Some((Kind::Matches, _))) => (process, Plan::Draw(grep.clone(), wrote)),
@@ -900,6 +906,7 @@ fn known(model: &Model, in_dir: &Path) -> Option<(Kind, String)> {
     let kind = match model.output {
         Output::Paths => Kind::Paths,
         Output::Matches => Kind::Matches,
+        Output::Text => Kind::Text,
         Output::NotRows => return None,
     };
     // ls prints the names in the directory it lists; a file it is given, as it is.
@@ -984,10 +991,11 @@ fn draw(
     unreadable
 }
 
-/// Run `process`, given `input`, as `runs` says, adding each line it prints to `nucleo`, read as
-/// `plan` says; `command` is what it runs, as messages say.
+/// Run `processes`, each piped to the next, the first given `input`, as `runs` says, adding each
+/// line the last prints to `nucleo`, read as `plan` says; `command` is what they run, as
+/// messages say. They run as one process group, so that the run is killed as a whole.
 fn spawn(
-    mut process: Command,
+    processes: Vec<Command>,
     input: Option<String>,
     command: &str,
     plan: Plan,
@@ -1003,42 +1011,76 @@ fn spawn(
     };
     let (outcome, kind) = (Arc::clone(&run.outcome), Arc::clone(&run.kind));
     let injector = nucleo.injector();
-    let child = crate::diff_renderer::in_own_group(&mut process)
-        .current_dir(root.join(&dir))
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match child {
-        Ok(child) => child,
-        Err(err) => {
-            let _ = outcome.set(Some(format!("Couldn't run {command}: {err}")));
-            return run;
+    let pipeline = processes.len() > 1;
+    let mut children: Vec<std::process::Child> = vec![];
+    let mut programs = vec![];
+    let mut stderrs = vec![];
+    let mut stdin = None;
+    let mut piped = None;
+    for (n, mut process) in processes.into_iter().enumerate() {
+        let program = process.get_program().to_string_lossy().into_owned();
+        match children.first() {
+            None => {
+                crate::diff_renderer::in_own_group(&mut process);
+            }
+            Some(_first) => {
+                #[cfg(unix)]
+                std::os::unix::process::CommandExt::process_group(&mut process, _first.id() as i32);
+            }
         }
-    };
-    let stdout = child.stdout.take().expect("stdout was piped");
-    let mut stderr = child.stderr.take().expect("stderr was piped");
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        let stdin_of = match piped.take() {
+            Some(stdout) => Stdio::from(stdout),
+            None if input.is_some() => Stdio::piped(),
+            None => Stdio::null(),
+        };
+        let child = process
+            .current_dir(root.join(&dir))
+            .stdin(stdin_of)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        let mut child = match child {
+            Ok(child) => child,
+            Err(err) => {
+                let what = if pipeline { &program } else { command };
+                let _ = outcome.set(Some(format!("Couldn't run {what}: {err}")));
+                // Those started are killed as the run is.
+                killer.hold_all(children);
+                killer.kill();
+                return run;
+            }
+        };
+        if n == 0 {
+            stdin = child.stdin.take();
+        }
+        piped = child.stdout.take();
+        programs.push(program);
+        stderrs.push(child.stderr.take().expect("stderr was piped"));
+        children.push(child);
+    }
+    let stdout = piped.expect("stdout was piped");
+    if let (Some(input), Some(mut stdin)) = (input, stdin) {
         std::thread::spawn(move || {
             use std::io::Write;
             let _ = stdin.write_all(input.as_bytes());
         });
     }
-    if !killer.hold(child) {
+    if !killer.hold_all(children) {
         let _ = outcome.set(None);
         return run;
     }
     let command = command.to_owned();
     std::thread::spawn(move || {
-        let errors = std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = stderr.read_to_string(&mut text);
-            text
-        });
+        let errors: Vec<_> = stderrs
+            .into_iter()
+            .map(|mut stderr| {
+                std::thread::spawn(move || {
+                    let mut text = String::new();
+                    let _ = stderr.read_to_string(&mut text);
+                    text
+                })
+            })
+            .collect();
         let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
         // Whether the command printed a row, if that is all that is known of what it printed.
         let mut printed = true;
@@ -1074,25 +1116,57 @@ fn spawn(
                 }
             }
         };
-        let errors = errors.join().unwrap_or_default();
-        let failed = killer
-            .release()
-            .and_then(|mut child| child.wait().ok())
-            .filter(|status| {
-                !status.success()
-                    // A search exits 1, saying nothing, when nothing matches.
-                    && !((kind.get() == Some(&Kind::Matches) || !printed)
-                        && status.code() == Some(1)
-                        && errors.trim().is_empty())
-            })
-            .map(|status| match errors.trim() {
-                "" => format!("{command} exited with {status}"),
-                // The command is on the line above the list.
-                said => said.to_owned(),
+        let errors: Vec<String> = errors
+            .into_iter()
+            .map(|errors| errors.join().unwrap_or_default())
+            .collect();
+        // Every process is waited for, so that none is left behind.
+        let statuses: Vec<_> = killer
+            .release_all()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut child| child.wait().ok())
+            .collect();
+        let last = statuses.len().saturating_sub(1);
+        let failed = statuses
+            .into_iter()
+            .zip(&errors)
+            .zip(&programs)
+            .enumerate()
+            .find_map(|(n, ((status, errors), program))| {
+                let status = status?;
+                let quiet = errors.trim().is_empty();
+                let fine = status.success()
+                    // A search exits 1, saying nothing, when nothing matches: the last command
+                    // when its rows are search results or it printed none, or any before it.
+                    || (status.code() == Some(1)
+                        && quiet
+                        && (n < last || kind.get() == Some(&Kind::Matches) || !printed))
+                    // A command before the last is ended by the next having read all it wants.
+                    || (n < last && broken_pipe(&status));
+                (!fine).then(|| match errors.trim() {
+                    "" if pipeline => format!("{program} exited with {status}"),
+                    "" => format!("{command} exited with {status}"),
+                    // The command is on the line above the list.
+                    said => said.to_owned(),
+                })
             });
         let _ = outcome.set(failed.or(unreadable));
     });
     run
+}
+
+/// Whether `status` is that of a process ended by writing to a pipe no longer read.
+fn broken_pipe(status: &std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::process::ExitStatusExt::signal(status) == Some(libc::SIGPIPE)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        false
+    }
 }
 
 #[cfg(test)]

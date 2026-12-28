@@ -1,5 +1,7 @@
 //! Models of common search and listing commands: from a command line alone, what the command
 //! prints, where its search pattern is, and whether it runs other commands or writes files.
+//! Models can also be written as config ([`data`]), as delta tui's own filters (sort, head, cut,
+//! …) are; a pipeline of modelled commands is checked stage by stage ([`pipeline`]).
 //!
 //! Each program has a table of its options (one module per program), read by one parser
 //! ([`parse`]). An option a table does not have is taken as a flag
@@ -12,13 +14,19 @@
 //! one path or match per row on either is taken to do so. Where they differ in whether an
 //! option takes a value, the GNU form is used, and said so in the program's module.
 
+mod data;
 mod fd;
 mod find;
 mod git_grep;
 mod git_ls_files;
 mod grep;
 mod ls;
+mod pipeline;
 mod rg;
+mod usage;
+
+pub(crate) use data::Models;
+pub(crate) use pipeline::{CheckedPipeline, Unpiped, check as check_pipeline, check_alone};
 
 use std::path::Path;
 
@@ -29,6 +37,9 @@ pub(crate) enum Output {
     Paths,
     /// grep-style rows: `path:line:text` (and grep's context and separator lines).
     Matches,
+    /// Rows of text that are neither, as a model written as config says (`output text`), or a
+    /// filter such as cut makes the rows it is piped.
+    Text,
     /// Something that is not one path or match per row: help, a version, counts, JSON, a long
     /// listing, NUL-separated paths, rows without file names, and the like.
     NotRows,
@@ -64,7 +75,7 @@ pub(crate) struct Model {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SideEffect {
     /// The program, as messages say it: `rg`, `git grep`, or `git` for git's own options.
-    pub(crate) program: &'static str,
+    pub(crate) program: String,
     /// The option as it is given: `--pre`, `-x`, `-delete`.
     pub(crate) option: String,
     /// Whether it changes files, rather than running other commands.
@@ -114,11 +125,34 @@ const MODELLED: [Modelled; 7] = [
 /// ls`.
 pub(crate) fn modelled() -> String {
     let names: Vec<&str> = MODELLED.iter().map(|modelled| modelled.name).collect();
+    sentence(&names, "and")
+}
+
+/// The names of the programs that can start a pipeline, those modelled here and then those of
+/// `models`, as a sentence lists them.
+pub(crate) fn sources(models: &Models) -> String {
+    let names: Vec<&str> = MODELLED
+        .iter()
+        .map(|modelled| modelled.name)
+        .chain(models.sources())
+        .collect();
+    sentence(&names, "and")
+}
+
+/// `names` as a sentence lists them, the last after `and` (`a, b and c`).
+fn sentence(names: &[&str], and: &str) -> String {
     match names.split_last() {
         Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        Some((last, rest)) => format!("{} {and} {last}", rest.join(", ")),
         None => String::new(),
     }
+}
+
+/// Whether `program` is one modelled here, which a model written as config can't replace.
+fn is_built_in(program: &str) -> bool {
+    program == "git"
+        || program == "fdfind"
+        || MODELLED.iter().any(|modelled| modelled.name == program)
 }
 
 /// The model of `argv`, if its program is one modelled here ([`MODELLED`], with fdfind as fd;
@@ -244,6 +278,8 @@ pub(crate) enum Unchecked {
     Program,
     /// An option the model of `program` (as messages say it: `rg`, `git grep`) doesn't know.
     UnknownOption { program: String, option: String },
+    /// An argument more than the model of `program`, written as config, takes.
+    UnknownArgument { program: String, argument: String },
     /// An option that runs other commands or changes files.
     SideEffect(SideEffect),
     /// What is wrong with the command line, which no shell would run as meant: an option
@@ -262,11 +298,16 @@ pub(crate) enum Unchecked {
 /// from `RIPGREP_CONFIG_PATH`, is checked too, and given in the argv to run, after
 /// `--no-config`; and a grep or git grep is given `-n` if it needs it (see [`numbered`]).
 pub(crate) fn check(argv: &[String]) -> Result<Checked, Unchecked> {
-    let config = std::env::var_os("RIPGREP_CONFIG_PATH").map(|path| {
+    checked(argv, rg_config())
+}
+
+/// The text of rg's config file, from `RIPGREP_CONFIG_PATH`, if there is one, or why it can't
+/// be read.
+fn rg_config() -> Option<Result<String, String>> {
+    std::env::var_os("RIPGREP_CONFIG_PATH").map(|path| {
         std::fs::read_to_string(&path)
             .map_err(|e| format!("couldn't read rg's config {}: {e}", path.to_string_lossy()))
-    });
-    checked(argv, config)
+    })
 }
 
 /// [`check`], with rg's config file's text, if there is one.
@@ -274,7 +315,14 @@ fn checked(
     argv: &[String],
     rg_config: Option<Result<String, String>>,
 ) -> Result<Checked, Unchecked> {
-    let argv = &numbered(argv);
+    checked_as_given(&numbered(argv), rg_config)
+}
+
+/// [`checked`], without giving a grep line numbers.
+fn checked_as_given(
+    argv: &[String],
+    rg_config: Option<Result<String, String>>,
+) -> Result<Checked, Unchecked> {
     let program = argv.first().map_or("", String::as_str);
     let model = model(argv)
         .ok_or(Unchecked::Program)?
@@ -600,7 +648,7 @@ impl Parsed {
             Effect::NotRows => self.not_rows = true,
             Effect::RunsCommands | Effect::Command => {
                 self.side_effect.get_or_insert_with(|| SideEffect {
-                    program: program.name,
+                    program: program.name.to_owned(),
                     option: option.to_owned(),
                     changes_files: false,
                 });
@@ -838,7 +886,7 @@ mod tests {
 
     fn side_effect(program: &'static str, option: &str, changes_files: bool) -> Unchecked {
         Unchecked::SideEffect(SideEffect {
-            program,
+            program: program.to_owned(),
             option: option.to_owned(),
             changes_files,
         })

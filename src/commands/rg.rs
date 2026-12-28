@@ -263,7 +263,7 @@ mod tests {
         assert_eq!(
             ok("rg --pre pdftotext foo").side_effect,
             Some(super::super::SideEffect {
-                program: "rg",
+                program: "rg".to_owned(),
                 option: "--pre".to_owned(),
                 changes_files: false
             })

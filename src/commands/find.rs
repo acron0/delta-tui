@@ -98,7 +98,7 @@ pub(super) fn model(argv: &[String]) -> Result<Model, String> {
         let changes_files = CHANGES_FILES.contains(&word);
         if changes_files || COMMANDS.contains(&word) {
             model.side_effect.get_or_insert_with(|| SideEffect {
-                program: "find",
+                program: "find".to_owned(),
                 option: word.to_owned(),
                 changes_files,
             });
@@ -162,7 +162,7 @@ mod tests {
             assert_eq!(
                 model.side_effect,
                 Some(SideEffect {
-                    program: "find",
+                    program: "find".to_owned(),
                     option: option.to_owned(),
                     changes_files
                 }),
@@ -178,7 +178,7 @@ mod tests {
             ok("find . -exec echo -print0 ; -name x"),
             Model {
                 side_effect: Some(SideEffect {
-                    program: "find",
+                    program: "find".to_owned(),
                     option: "-exec".to_owned(),
                     changes_files: false
                 }),

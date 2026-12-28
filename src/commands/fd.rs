@@ -96,7 +96,7 @@ mod tests {
     /// A side effect of fd's, running `option`.
     fn running(option: &str) -> Option<SideEffect> {
         Some(SideEffect {
-            program: "fd",
+            program: "fd".to_owned(),
             option: option.to_owned(),
             changes_files: false,
         })

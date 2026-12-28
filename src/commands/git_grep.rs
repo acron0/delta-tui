@@ -190,7 +190,7 @@ mod tests {
             assert_eq!(
                 ok(command).side_effect,
                 Some(super::super::SideEffect {
-                    program: "git grep",
+                    program: "git grep".to_owned(),
                     option: option.to_owned(),
                     changes_files: false
                 }),

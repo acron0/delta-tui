@@ -434,8 +434,9 @@ pub(crate) fn file_renderer_command(
     Some(cmd)
 }
 
-/// A process run by [`run_command`], which another thread can kill. On unix it is killed with
-/// every process it started, as [`in_own_group`] makes them its own process group.
+/// A process run by [`run_command`], or the processes of a pipeline, which another thread can
+/// kill. On unix each is killed with every process it started, as [`in_own_group`] makes the
+/// first a process group of its own, which the others of a pipeline join.
 #[derive(Clone, Default)]
 pub(crate) struct Killer(Arc<Mutex<Run>>);
 
@@ -443,7 +444,7 @@ pub(crate) struct Killer(Arc<Mutex<Run>>);
 enum Run {
     #[default]
     NotStarted,
-    Running(std::process::Child),
+    Running(Vec<std::process::Child>),
     Done,
     Killed,
 }
@@ -452,28 +453,40 @@ impl Killer {
     /// Kill the process, or keep it from starting.
     pub(crate) fn kill(&self) {
         let run = std::mem::replace(&mut *self.0.lock().unwrap(), Run::Killed);
-        if let Run::Running(child) = run {
-            kill(child);
+        if let Run::Running(children) = run {
+            children.into_iter().for_each(kill);
         }
     }
 
     /// Keep `child`, its pipes taken, for [`Killer::kill`], unless it was killed already: then
     /// kill `child` and return `false`.
     pub(crate) fn hold(&self, child: std::process::Child) -> bool {
+        self.hold_all(vec![child])
+    }
+
+    /// Keep `children`, a pipeline's processes, for [`Killer::kill`], unless it was killed
+    /// already: then kill them and return `false`.
+    pub(crate) fn hold_all(&self, children: Vec<std::process::Child>) -> bool {
         let mut run = self.0.lock().unwrap();
         if matches!(*run, Run::Killed) {
-            kill(child);
+            children.into_iter().for_each(kill);
             return false;
         }
-        *run = Run::Running(child);
+        *run = Run::Running(children);
         true
     }
 
     /// The child [`Killer::hold`] kept, to wait for now that its output is read, unless it was
     /// killed.
     pub(crate) fn release(&self) -> Option<std::process::Child> {
+        self.release_all()?.into_iter().next()
+    }
+
+    /// The children [`Killer::hold_all`] kept, to wait for now that their output is read,
+    /// unless they were killed.
+    pub(crate) fn release_all(&self) -> Option<Vec<std::process::Child>> {
         match std::mem::replace(&mut *self.0.lock().unwrap(), Run::Done) {
-            Run::Running(child) => Some(child),
+            Run::Running(children) => Some(children),
             _ => None,
         }
     }
@@ -487,8 +500,10 @@ pub(crate) fn in_own_group(command: &mut Command) -> &mut Command {
     command
 }
 
-/// Kill `child` and, on unix, its process group (see [`in_own_group`]); then wait for it. Its
-/// group is killed before it is waited for, so that its id is not yet another process's.
+/// Kill `child` and, on unix, the process group it leads, if it leads one (see
+/// [`in_own_group`]); then wait for it. Its group is killed before it is waited for, so that its
+/// id is not yet another process's. A process that joined another's group leads none, and its
+/// id is then no group's.
 fn kill(mut child: std::process::Child) {
     #[cfg(unix)]
     // SAFETY: kill(2) with a negative pid signals a process group and touches no memory.

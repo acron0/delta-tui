@@ -77,6 +77,8 @@ pub(crate) fn finder_screen(
         }
     };
     let exact = app.state.config.general.finder_exact;
+    // What is wrong with the models is said on startup; those that are right are used.
+    let models = Rc::new(crate::commands::Models::of(&app.state.config.general.models).0);
     let start = match given {
         // A provider's list is made here, and the line is only its filter.
         None if let Some(provider) = app::provider_of(&definition.source) => {
@@ -88,6 +90,7 @@ pub(crate) fn finder_screen(
                 root,
                 reading,
                 exact,
+                models,
             )
         }
         None => {
@@ -95,7 +98,7 @@ pub(crate) fn finder_screen(
             let parsed = line::parse(line.text())
                 .map_err(|why| format!("{name}: {}", run::Refusal::Line(why).message()))?;
             // The app's own command, which runs without enter as its user chose it.
-            let job = run::live(&parsed, &definition.source)
+            let job = run::live(&parsed, &definition.source, &models)
                 .map_err(|refusal| format!("{name}: {}", refusal.message()))?;
             let runs = list::Runs {
                 root: root.clone(),
@@ -110,6 +113,7 @@ pub(crate) fn finder_screen(
                 list: list::List::of_job(job, runs),
                 exact,
                 root,
+                models: Rc::clone(&models),
             }
         }
         // A command given on the command line runs as if enter were pressed on it.
@@ -117,8 +121,8 @@ pub(crate) fn finder_screen(
             let line = with_filter(&command, exact);
             let parsed =
                 line::parse(line.text()).map_err(|why| run::Refusal::Line(why).message())?;
-            let job =
-                run::live(&parsed, &definition.source).map_err(|refusal| refusal.message())?;
+            let job = run::live(&parsed, &definition.source, &models)
+                .map_err(|refusal| refusal.message())?;
             let runs = list::Runs {
                 root: root.clone(),
                 dir,
@@ -132,6 +136,7 @@ pub(crate) fn finder_screen(
                 list: list::List::of_job(job, runs),
                 exact,
                 root,
+                models: Rc::clone(&models),
             }
         }
         Some(Given::Rows { text, dir }) => {
@@ -148,6 +153,7 @@ pub(crate) fn finder_screen(
                 list: list::List::of_text(&text, runs),
                 exact,
                 root,
+                models,
             }
         }
     };
@@ -194,6 +200,7 @@ fn given_rows(
     root: PathBuf,
     reading: list::Reading,
     exact: bool,
+    models: Rc<crate::commands::Models>,
 ) -> Start {
     let runs = list::Runs {
         root: root.clone(),
@@ -208,6 +215,7 @@ fn given_rows(
         list: list::List::of_text(rows, runs),
         exact,
         root,
+        models,
     }
 }
 
@@ -346,6 +354,7 @@ pub(crate) fn choose(
         app.state.workspace_root().unwrap_or_default(),
         list::Reading::Json,
         app.state.config.general.finder_exact,
+        Rc::default(),
     );
     let screen = screen_of(app, size, Finder::new(definition, start))?;
     app.state.screens.push(screen);

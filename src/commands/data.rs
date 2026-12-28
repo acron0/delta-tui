@@ -1,0 +1,358 @@
+//! Command models written as config (`model = <program> <part> <value>` in git config,
+//! `[general.models.<program>]` in delta tui's default config, which ships some): a usage line
+//! that is the allowlist of the program's options, the place it can take in a pipeline, and
+//! what it prints.
+
+use std::collections::BTreeMap;
+
+use super::usage::{Unfit, Usage};
+use super::{Model, Output, SideEffect, Unchecked};
+
+/// Where a program can be in a pipeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// First: it reads files, not what is piped to it.
+    Source,
+    /// After a pipe: it reads what is piped to it.
+    Filter,
+    Any,
+}
+
+/// What a program prints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Prints {
+    Paths,
+    Matches,
+    Text,
+    /// The rows it is given, as they were: a filter such as sort or head.
+    Rows,
+}
+
+/// A command model written as config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DataModel {
+    usage: Usage,
+    role: Role,
+    prints: Prints,
+    /// The options that change files.
+    writes: Vec<String>,
+    /// The options that run other commands.
+    runs: Vec<String>,
+}
+
+/// The command models written as config, by program.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Models(BTreeMap<String, DataModel>);
+
+const PARTS: [&str; 5] = ["usage", "role", "output", "writes", "runs"];
+
+impl Models {
+    /// The models `config` has, by program, each a table of its parts, and what is wrong with
+    /// those that can't be read, as config errors are listed.
+    pub(crate) fn of(config: &BTreeMap<String, BTreeMap<String, String>>) -> (Self, Vec<String>) {
+        let mut models = BTreeMap::new();
+        let mut errors = vec![];
+        for (program, parts) in config {
+            match DataModel::parse(program, parts) {
+                Ok(model) => {
+                    models.insert(program.clone(), model);
+                }
+                Err(error) => errors.push(format!("- model {program}: {error}")),
+            }
+        }
+        (Self(models), errors)
+    }
+
+    pub(crate) fn get(&self, program: &str) -> Option<&DataModel> {
+        self.0.get(program)
+    }
+
+    /// The programs that can start a pipeline.
+    pub(crate) fn sources(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .iter()
+            .filter(|(_, model)| model.role != Role::Filter)
+            .map(|(program, _)| program.as_str())
+    }
+}
+
+/// `value` as one of `choices`, or what is wrong.
+fn one_of<T: Copy>(part: &str, value: &str, choices: &[(&str, T)]) -> Result<T, String> {
+    choices
+        .iter()
+        .find(|(name, _)| *name == value)
+        .map(|(_, choice)| *choice)
+        .ok_or_else(|| {
+            let names: Vec<&str> = choices.iter().map(|(name, _)| *name).collect();
+            format!(
+                "its {part} is '{value}', which is not {}",
+                super::sentence(&names, "or")
+            )
+        })
+}
+
+impl DataModel {
+    /// The model of `program` whose parts are `parts`, or what is wrong with it.
+    fn parse(program: &str, parts: &BTreeMap<String, String>) -> Result<Self, String> {
+        if super::is_built_in(program) {
+            return Err(format!(
+                "delta tui has its own model of {program}, which can't be replaced"
+            ));
+        }
+        if let Some(part) = parts.keys().find(|part| !PARTS.contains(&part.as_str())) {
+            return Err(format!(
+                "there is no part {part}: the parts are {}",
+                super::sentence(&PARTS, "and")
+            ));
+        }
+        let part = |part: &str| parts.get(part).map(|value| value.trim());
+        let missing = |part: &str, example: &str| {
+            format!("it has no {part}: add `model = {program} {part} {example}`")
+        };
+        let usage = Usage::parse(
+            part("usage").ok_or_else(|| missing("usage", &format!("{program} [-r]")))?,
+        )
+        .map_err(|why| format!("its usage can't be read: {why}"))?;
+        if usage.program != program {
+            return Err(format!("its usage must start with {program}"));
+        }
+        let role = one_of(
+            "role",
+            part("role").ok_or_else(|| missing("role", "filter"))?,
+            &[
+                ("source", Role::Source),
+                ("filter", Role::Filter),
+                ("any", Role::Any),
+            ],
+        )?;
+        let prints = one_of(
+            "output",
+            part("output").ok_or_else(|| missing("output", "text"))?,
+            &[
+                ("paths", Prints::Paths),
+                ("matches", Prints::Matches),
+                ("text", Prints::Text),
+                ("rows", Prints::Rows),
+            ],
+        )?;
+        if prints == Prints::Rows && role != Role::Filter {
+            return Err(
+                "its output is rows, the rows piped to it, so its role must be filter".to_owned(),
+            );
+        }
+        let options = |part_name: &str| -> Result<Vec<String>, String> {
+            let names: Vec<String> = part(part_name)
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect();
+            for name in &names {
+                if !usage.has(name) {
+                    return Err(format!(
+                        "its {part_name} part has {name}, which its usage doesn't: add it to its usage, or leave it out of both"
+                    ));
+                }
+            }
+            Ok(names)
+        };
+        let writes = options("writes")?;
+        let runs = options("runs")?;
+        Ok(Self {
+            role,
+            prints,
+            writes,
+            runs,
+            usage,
+        })
+    }
+
+    /// Whether it can start a pipeline.
+    pub(crate) fn is_source(&self) -> bool {
+        self.role != Role::Filter
+    }
+
+    /// Whether it can read what is piped to it.
+    pub(crate) fn is_filter(&self) -> bool {
+        self.role != Role::Source
+    }
+
+    /// What it prints.
+    pub(crate) fn prints(&self) -> Prints {
+        self.prints
+    }
+
+    /// The model of `argv` as a source, if it fits the usage line and gives no option that
+    /// changes files or runs other commands; else why not.
+    pub(crate) fn check(&self, argv: &[String]) -> Result<Model, Unchecked> {
+        let program = &self.usage.program;
+        let given = self.usage.fit(argv).map_err(|unfit| match unfit {
+            Unfit::Option(option) => Unchecked::UnknownOption {
+                program: program.clone(),
+                option,
+            },
+            Unfit::Argument(argument) => Unchecked::UnknownArgument {
+                program: program.clone(),
+                argument,
+            },
+            Unfit::NeedsValue(option) => {
+                Unchecked::Wrong(format!("{program}'s {option} needs a value"))
+            }
+            Unfit::TakesNoValue(option) => {
+                Unchecked::Wrong(format!("{program}'s {option} takes no value"))
+            }
+            Unfit::Missing(what) => Unchecked::Wrong(format!("{program} needs {what}")),
+        })?;
+        let is = |listed: &[String], option: &str| {
+            listed.iter().any(|name| {
+                self.usage
+                    .synonyms(name)
+                    .is_some_and(|names| names.iter().any(|n| n == option))
+            })
+        };
+        if let Some((option, changes_files)) = given.iter().find_map(|option| {
+            if is(&self.writes, option) {
+                Some((option, true))
+            } else if is(&self.runs, option) {
+                Some((option, false))
+            } else {
+                None
+            }
+        }) {
+            return Err(Unchecked::SideEffect(SideEffect {
+                program: program.clone(),
+                option: option.clone(),
+                changes_files,
+            }));
+        }
+        let output = match self.prints {
+            Prints::Paths => Output::Paths,
+            Prints::Matches => Output::Matches,
+            Prints::Text | Prints::Rows => Output::Text,
+        };
+        Ok(Model::new(output))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn models(lines: &[(&str, &str, &str)]) -> (Models, Vec<String>) {
+        let mut config: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        for (program, part, value) in lines {
+            config
+                .entry((*program).to_owned())
+                .or_default()
+                .insert((*part).to_owned(), (*value).to_owned());
+        }
+        Models::of(&config)
+    }
+
+    fn argv(command: &str) -> Vec<String> {
+        shell_words::split(command).unwrap()
+    }
+
+    #[test]
+    fn a_model_checks_options_against_its_usage_and_says_which_change_files() {
+        let (models, errors) = models(&[
+            (
+                "jq",
+                "usage",
+                "jq [-r] [-o <file>|--output=<file>] <filter> [<file>]...",
+            ),
+            ("jq", "role", "any"),
+            ("jq", "output", "text"),
+            ("jq", "writes", "-o"),
+        ]);
+        assert_eq!(errors, Vec::<String>::new());
+        let jq = models.get("jq").unwrap();
+        assert_eq!(
+            jq.check(&argv("jq -r .")).map(|m| m.output),
+            Ok(Output::Text)
+        );
+        assert_eq!(
+            jq.check(&argv("jq --output=x .")),
+            Err(Unchecked::SideEffect(SideEffect {
+                program: "jq".to_owned(),
+                option: "--output".to_owned(),
+                changes_files: true
+            }))
+        );
+        assert_eq!(
+            jq.check(&argv("jq -S .")),
+            Err(Unchecked::UnknownOption {
+                program: "jq".to_owned(),
+                option: "-S".to_owned()
+            })
+        );
+        assert_eq!(
+            jq.check(&argv("jq")),
+            Err(Unchecked::Wrong("jq needs <filter>".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_model_that_cant_be_read_says_why() {
+        for (lines, said) in [
+            (
+                vec![("jq", "role", "any"), ("jq", "output", "text")],
+                "- model jq: it has no usage: add `model = jq usage jq [-r]`",
+            ),
+            (
+                vec![
+                    ("jq", "usage", "jq [-r"),
+                    ("jq", "role", "any"),
+                    ("jq", "output", "text"),
+                ],
+                "- model jq: its usage can't be read: a [ isn't closed",
+            ),
+            (
+                vec![
+                    ("jq", "usage", "yq [-r]"),
+                    ("jq", "role", "any"),
+                    ("jq", "output", "text"),
+                ],
+                "- model jq: its usage must start with jq",
+            ),
+            (
+                vec![
+                    ("jq", "usage", "jq"),
+                    ("jq", "role", "all"),
+                    ("jq", "output", "text"),
+                ],
+                "- model jq: its role is 'all', which is not source, filter or any",
+            ),
+            (
+                vec![
+                    ("jq", "usage", "jq"),
+                    ("jq", "role", "any"),
+                    ("jq", "output", "rows"),
+                ],
+                "- model jq: its output is rows, the rows piped to it, so its role must be filter",
+            ),
+            (
+                vec![
+                    ("jq", "usage", "jq"),
+                    ("jq", "role", "any"),
+                    ("jq", "output", "text"),
+                    ("jq", "writes", "-o"),
+                ],
+                "- model jq: its writes part has -o, which its usage doesn't: add it to its usage, or leave it out of both",
+            ),
+            (
+                vec![("jq", "usage", "jq"), ("jq", "frob", "x")],
+                "- model jq: there is no part frob: the parts are usage, role, output, writes and runs",
+            ),
+            (
+                vec![
+                    ("rg", "usage", "rg"),
+                    ("rg", "role", "any"),
+                    ("rg", "output", "text"),
+                ],
+                "- model rg: delta tui has its own model of rg, which can't be replaced",
+            ),
+        ] {
+            assert_eq!(models(&lines).1, [said]);
+        }
+    }
+}
