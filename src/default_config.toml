@@ -76,8 +76,8 @@ status_cursor_on_changes = true
 # `"'term"`); `'term` matches the term exactly, `^term` at the row's start, `term$` at its end,
 # and `!term` matches rows without the term; a term with a capital letter matches case. Other
 # terms match fuzzily: their letters in order, anywhere in the row. `true` starts the filter as
-# `delta filter --exact`, which makes other terms match exactly instead, and `'term` fuzzily,
-# as `fzf --exact` does.
+# `delta filter -e` (`--exact`), which makes other terms match exactly instead, and `'term`
+# fuzzily, as `fzf --exact` does.
 finder_exact = false
 
 # Renderer features that `renderer_features` offers, to turn on and off while

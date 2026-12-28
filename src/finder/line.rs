@@ -358,7 +358,7 @@ impl Parsed {
     }
 }
 
-/// The filter that ends a line: `delta filter [--exact] <terms>`.
+/// The filter that ends a line: `delta filter [-e|--exact] <terms>`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Filter {
     /// The terms, joined by spaces.
@@ -475,7 +475,7 @@ fn filter(arguments: &[Token], len: usize) -> Result<Filter, String> {
     let mut options = true;
     for word in words {
         match word.value.as_str() {
-            "--exact" if options => exact = true,
+            "-e" | "--exact" if options => exact = true,
             "--" if options => options = false,
             option if options && option.starts_with('-') && option.len() > 1 => {
                 return Err(format!(

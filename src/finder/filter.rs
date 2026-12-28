@@ -14,7 +14,7 @@ use crate::{Res, error::Error};
 #[command(name = "delta filter", bin_name = "delta filter")]
 pub struct Args {
     /// Match each term exactly, and `'term` fuzzily, as `fzf --exact` does.
-    #[arg(long)]
+    #[arg(short, long)]
     pub exact: bool,
     /// The terms, joined by spaces: `\ ` is a space within a term.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

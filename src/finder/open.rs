@@ -159,7 +159,7 @@ pub(crate) fn finder_screen(
 fn with_filter(command: &str, exact: bool) -> Line {
     let text = format!(
         "{command} | delta filter {}",
-        if exact { "--exact " } else { "" }
+        if exact { "-e " } else { "" }
     );
     let cursor = text.chars().count();
     Line::new(text, cursor, None)
