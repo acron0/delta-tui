@@ -95,8 +95,8 @@ pub(crate) fn finder_screen(
         }
         None => {
             let line = first_line(&definition.source, &definition.query, exact);
-            let parsed = line::parse(line.text())
-                .map_err(|why| format!("{name}: {}", run::Refusal::Line(why).message()))?;
+            let parsed =
+                line::parse(line.text()).map_err(|why| format!("{name}: {}", why.message()))?;
             // The app's own command, which runs without enter as its user chose it.
             let job = run::live(&parsed, &definition.source, &models)
                 .map_err(|refusal| format!("{name}: {}", refusal.message()))?;
@@ -126,8 +126,7 @@ pub(crate) fn finder_screen(
                 }
                 _ => with_filter(&command, exact),
             };
-            let parsed =
-                line::parse(line.text()).map_err(|why| run::Refusal::Line(why).message())?;
+            let parsed = line::parse(line.text()).map_err(|why| why.message())?;
             let job = run::live(&parsed, &definition.source, &models)
                 .map_err(|refusal| refusal.message())?;
             let runs = list::Runs {

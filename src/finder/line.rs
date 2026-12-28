@@ -5,6 +5,8 @@ use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::run::Refusal;
+
 use crate::text_input::TextInput;
 
 /// What the line shows in place of a command for rows piped to delta tui.
@@ -342,6 +344,9 @@ pub(crate) struct Parsed {
     /// Where the command ends, as a tab stop: before the space before the filter's `|`, or the
     /// end of a line with no filter; none if the line is the filter alone.
     pub(crate) command_stop: Option<usize>,
+    /// Why the command is unfinished, if a shell would ask for more of it: it ends with a `|` or
+    /// a `\`. A finder takes it as still being typed.
+    pub(crate) unfinished: Option<String>,
 }
 
 impl Parsed {
@@ -370,15 +375,16 @@ pub(crate) struct Filter {
 
 const FILTER_LAST: &str = "delta filter must come last";
 
-/// What `line` runs and filters with, or what is wrong with it.
-pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
-    let tokens = lex(line)?;
+/// What `line` runs and filters with, or what is wrong with it: [`Refusal::Unfinished`] for a
+/// quote or substitution not closed, which a shell would ask for more of, else [`Refusal::Line`].
+pub(crate) fn parse(line: &str) -> Result<Parsed, Refusal> {
+    let tokens = lex(line).map_err(Refusal::Unfinished)?;
     let stages: Vec<&[Token]> = tokens
         .split(|token| matches!(token, Token::Pipe(_)))
         .collect();
     let (last, before) = stages.split_last().expect("split gives a stage");
     if before.iter().any(|stage| is_filter(stage)) {
-        return Err(FILTER_LAST.to_owned());
+        return Err(Refusal::Line(FILTER_LAST.to_owned()));
     }
     let chars: Vec<char> = line.chars().collect();
     let (command_end, command_stop, filter) = match is_filter(last) {
@@ -395,7 +401,7 @@ pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
             (
                 pipe.unwrap_or(0),
                 stop,
-                Some(filter(&last[2..], chars.len())?),
+                Some(filter(&last[2..], chars.len()).map_err(Refusal::Line)?),
             )
         }
         false => (chars.len(), Some(chars.len()), None),
@@ -417,14 +423,33 @@ pub(crate) fn parse(line: &str) -> Result<Parsed, String> {
         })
         .collect::<Option<Vec<Word>>>()
         .filter(|words| !words.is_empty());
+    let typed = &chars[..command_stop.unwrap_or(0)];
     Ok(Parsed {
         command,
+        unfinished: unfinished(command_tokens, typed),
         tokens: command_tokens.to_vec(),
         words,
         filter,
         command_stop,
     })
 }
+
+/// Why a command of `tokens`, typed as `typed`, is unfinished, if a shell would ask for more of
+/// it: it ends with a `|` that has a command before it, or with a `\` escaping what comes next.
+fn unfinished(tokens: &[Token], typed: &[char]) -> Option<String> {
+    if let Some((Token::Pipe(_), before)) = tokens.split_last()
+        && before
+            .split(|token| matches!(token, Token::Pipe(_)))
+            .all(|stage| !stage.is_empty())
+    {
+        return Some(PIPE_BETWEEN.to_owned());
+    }
+    let backslashes = typed.iter().rev().take_while(|&&c| c == '\\').count();
+    (backslashes % 2 == 1).then(|| "it ends with a \\".to_owned())
+}
+
+/// What is wrong with a line in which a `|` has nothing on one side.
+pub(crate) const PIPE_BETWEEN: &str = "a | must have a command on each side";
 
 /// The parsed line of a finder whose line is only its filter, as a chooser's is: `line`'s terms,
 /// matched exactly if `exact`.
@@ -439,6 +464,7 @@ pub(crate) fn filter_alone(line: &str, exact: bool) -> Parsed {
             stop: line.chars().count(),
         }),
         command_stop: None,
+        unfinished: None,
     }
 }
 
@@ -746,7 +772,7 @@ mod tests {
                 "delta filter's terms can't use the shell's *",
             ),
         ] {
-            assert_eq!(parse(line), Err(said.to_owned()), "{line}");
+            assert_eq!(parse(line), Err(Refusal::Line(said.to_owned())), "{line}");
         }
     }
 }

@@ -38,9 +38,13 @@ pub(crate) struct Job {
 /// Why a finder won't run a line.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Refusal {
-    /// What is wrong with the line, as [`line::parse`] says: a quote not closed, or the
-    /// filter not last.
+    /// What is wrong with the line: a `|` with nothing on one side, or, as [`line::parse`] says,
+    /// the filter not last.
     Line(String),
+    /// The line is unfinished, as a shell would ask for more of it: a quote or substitution not
+    /// closed, or a command ending with a `|` or a `\`. A finder takes it as still being typed,
+    /// and says why only on enter.
+    Unfinished(String),
     /// Its command pipes to a command delta tui has no model of as a filter.
     Pipeline,
     /// Its command starts with a program delta tui has no model of as a source; the programs
@@ -59,7 +63,7 @@ impl Refusal {
     pub(crate) fn message(&self) -> String {
         let (why, in_shell) = match self {
             Refusal::Unchecked(why) => return why.message(),
-            Refusal::Line(why) => (why.clone(), false),
+            Refusal::Line(why) | Refusal::Unfinished(why) => (why.clone(), false),
             Refusal::Pipeline => (
                 "piping to an arbitrary command is not supported".to_owned(),
                 true,
@@ -80,6 +84,9 @@ impl Refusal {
 pub(crate) fn live(parsed: &Parsed, source: &str, models: &Models) -> Result<Option<Job>, Refusal> {
     if parsed.command.is_empty() {
         return Ok(None);
+    }
+    if let Some(why) = &parsed.unfinished {
+        return Err(Refusal::Unfinished(why.clone()));
     }
     if let Some(job) = app_job(parsed, source, models) {
         return job.map(Some);
@@ -131,9 +138,7 @@ fn stages(tokens: &[Token]) -> Result<Vec<Vec<String>>, Refusal> {
                 })
                 .collect();
             match words.is_empty() {
-                true => Err(Refusal::Line(
-                    "a | must have a command on each side".to_owned(),
-                )),
+                true => Err(Refusal::Line(line::PIPE_BETWEEN.to_owned())),
                 false => Ok(words),
             }
         })

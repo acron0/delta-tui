@@ -65,7 +65,7 @@ pub(crate) struct Finder {
     /// The line as the finder opened with it, which is not remembered as typed.
     first_line: String,
     /// The line as it is, read: what it runs and filters with, or what is wrong with it.
-    parsed: Result<Parsed, String>,
+    parsed: Result<Parsed, run::Refusal>,
     /// Whether the line's command runs again as the line is edited, if a finder may run it: not
     /// over rows piped in until enter runs a command. Typing never makes a line live.
     pub(crate) live: bool,
@@ -131,7 +131,7 @@ impl Finder {
             source: start.source,
             selected_background: None,
             first_line: start.line.text().to_owned(),
-            parsed: Err(String::new()),
+            parsed: Err(run::Refusal::Line(String::new())),
             line: start.line,
             live: start.live,
             runs_live: false,
@@ -166,7 +166,7 @@ impl Finder {
     }
 
     /// The line read: a command and its filter, or, where the items are given, the filter alone.
-    fn parse(&self) -> Result<Parsed, String> {
+    fn parse(&self) -> Result<Parsed, run::Refusal> {
         match self.source {
             Source::Line => line::parse(self.line.text()),
             Source::Provider | Source::Chooser(_) => {
@@ -195,7 +195,7 @@ impl Finder {
         let parsed = match &self.parsed {
             Ok(parsed) => parsed,
             Err(why) => {
-                self.refuse(refused, run::Refusal::Line(why.clone()));
+                self.refuse(refused, why.clone());
                 return;
             }
         };
@@ -222,8 +222,12 @@ impl Finder {
 
     /// The live line won't run, as `refusal` says, where `before` is why the line before it
     /// wouldn't: the list says so once typing pauses, or at once if it says why the line before
-    /// wouldn't, so that the rows do not come and go as a line that won't run is edited.
+    /// wouldn't, so that the rows do not come and go as a line that won't run is edited. A line
+    /// that is unfinished is still being typed: the list keeps its rows, and only enter says why.
     fn refuse(&mut self, before: Option<Refused>, refusal: run::Refusal) {
+        if matches!(refusal, run::Refusal::Unfinished(_)) {
+            return;
+        }
         let shown = before.is_some_and(|before| before.shown);
         self.refused = Some(Refused {
             message: refusal.message(),
@@ -297,10 +301,7 @@ impl Finder {
         if let Some(refused) = &mut self.refused {
             refused.shown = true;
         }
-        let parsed = self
-            .parsed
-            .clone()
-            .map_err(|why| run::Refusal::Line(why).message())?;
+        let parsed = self.parsed.clone().map_err(|why| why.message())?;
         if parsed.command == line::STDIN && self.listed.as_deref() == Some(line::STDIN) {
             return Ok(());
         }
