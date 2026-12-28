@@ -267,10 +267,12 @@ confirm_discard = "line"
 #              or `provider config`, a list delta tui gives: its settings, as JSON lines with
 #              the fields `name`, `description`, `default` and `value`. A `{query}` in a
 #              command, a word of its own, is where the line has a word to type, quoted only
-#              if the shell needs it; while it is empty, the command lists nothing. files and
-#              search have no source here: delta tui chooses theirs by what is installed. files
-#              lists with fd, else with find (on Windows, git ls-files); search searches with
-#              rg, else with git grep.
+#              if the shell needs it; while it is empty, the command lists nothing. In a
+#              command delta tui knows what it does (see `items`), the word is checked as any
+#              line is: one that makes it run other commands or write files, such as rg's
+#              `--pre`, stops it running. files and search have no source here: delta tui
+#              chooses theirs by what is installed. files lists with fd, else with find (on
+#              Windows, git ls-files); search searches with rg, else with git grep.
 #   items    - how its lines are read: `rows` (the default), read by what the command prints:
 #              paths, each with the fields `text`, `file` and an empty `line`, shown as a tree
 #              by ctrl+l; search results, drawn by delta, each with `text`, `file` and `line`;

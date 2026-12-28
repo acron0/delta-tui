@@ -1,6 +1,8 @@
 //! What a finder's line runs, and how. A finder runs only the app's own command, with one word
 //! in place of its `{query}`, as the app's user chose that command, and commands delta tui has
-//! checked only read ([`crate::commands::check`]); never any other.
+//! checked only read ([`crate::commands::check`]); never any other. The word is the user's, not
+//! the app's: in a command delta tui has a model of, it may be an option that runs commands, so
+//! that command is checked too.
 
 use super::line::{self, Parsed, Token};
 use crate::commands::Model;
@@ -37,7 +39,7 @@ pub(crate) fn live(parsed: &Parsed, source: &str) -> Result<Option<Job>, String>
         return Ok(None);
     }
     if let Some(job) = app_job(parsed, source) {
-        return Ok(Some(job));
+        return job.map(Some);
     }
     let words = parsed
         .words
@@ -64,8 +66,9 @@ fn is_query(token: &Token, source: &[char]) -> bool {
 
 /// The job of the app's command `source` if `parsed`'s command is it, with one word in place of
 /// its `{query}`: one that lists nothing if that word is empty or missing, as then there is
-/// nothing to search for. None if `parsed`'s command is something else.
-fn app_job(parsed: &Parsed, source: &str) -> Option<Job> {
+/// nothing to search for; or why it may not run, if the command the word is in has a model and
+/// fails the check with it. None if `parsed`'s command is something else.
+fn app_job(parsed: &Parsed, source: &str) -> Option<Result<Job, String>> {
     let template = line::lex(source).ok()?;
     let source_chars: Vec<char> = source.chars().collect();
     let command = &parsed.tokens;
@@ -93,17 +96,25 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Job> {
                 return None;
             }
             match given {
-                Some(query) if !query.is_empty() => Some(query),
+                Some(query) if !query.is_empty() => Some((at, query)),
                 _ => {
-                    return Some(Job {
+                    return Some(Ok(Job {
                         text: parsed.command.clone(),
                         exec: Exec::Nothing,
                         model: None,
-                    });
+                    }));
                 }
             }
         }
     };
+    let checked = match &query {
+        Some((at, query)) => match checked_query(&template, &source_chars, *at, query) {
+            Ok(checked) => checked,
+            Err(why) => return Some(Err(why)),
+        },
+        None => None,
+    };
+    let query = query.map(|(_, query)| query);
     // A source that is only words runs without a shell; any other is the user's script, given
     // the query as its first parameter, so that the shell never reads what is typed.
     let words: Option<Vec<String>> = template
@@ -114,12 +125,14 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Job> {
             _ => None,
         })
         .collect();
-    let (exec, model) = match words {
-        Some(argv) => {
+    let (exec, model) = match (words, checked) {
+        // What is checked is what runs: rg's config is given in the argv the check made.
+        (Some(_), Some(checked)) => (Exec::Argv(checked.argv), Some(checked.model)),
+        (Some(argv), None) => {
             let model = crate::commands::model(&argv).and_then(Result::ok);
             (Exec::Argv(argv), model)
         }
-        None => (
+        (None, _) => (
             Exec::Script {
                 script: source.replacen(QUERY, "\"$1\"", 1),
                 args: query.into_iter().collect(),
@@ -127,11 +140,53 @@ fn app_job(parsed: &Parsed, source: &str) -> Option<Job> {
             None,
         ),
     };
-    Some(Job {
+    Some(Ok(Job {
         text: parsed.command.clone(),
         exec,
         model,
-    })
+    }))
+}
+
+/// The check of the command of `template`, an app's source, that its `{query}`, the token at
+/// `at`, is in, with `query` in its place, if delta tui has a model of that command's program;
+/// or why it may not run: it fails the check, or uses the shell's syntax, which delta tui
+/// doesn't check.
+fn checked_query(
+    template: &[Token],
+    source: &[char],
+    at: usize,
+    query: &str,
+) -> Result<Option<crate::commands::Checked>, String> {
+    let ends = |token: &Token| !matches!(token, Token::Word(_));
+    let start = template[..at].iter().rposition(ends).map_or(0, |i| i + 1);
+    let end = template[at..]
+        .iter()
+        .position(ends)
+        .map_or(template.len(), |i| at + i);
+    let command = &template[start..end];
+    let words: Option<Vec<String>> = command
+        .iter()
+        .map(|token| match token {
+            _ if is_query(token, source) => Some(query.to_owned()),
+            Token::Word(word) if !word.expands => Some(word.value.clone()),
+            _ => None,
+        })
+        .collect();
+    let Some(argv) = words else {
+        let modelled = matches!(
+            command.first(),
+            Some(Token::Word(word))
+                if !word.expands && crate::commands::program(&word.value).is_some()
+        );
+        return match modelled {
+            true => Err("it uses the shell's syntax, which delta tui doesn't check".to_owned()),
+            false => Ok(None),
+        };
+    };
+    if crate::commands::model(&argv).is_none() {
+        return Ok(None);
+    }
+    crate::commands::check(&argv).map(Some)
 }
 
 /// Where tab stops the text cursor in `parsed`'s line, whose app's source is `source`: at the
