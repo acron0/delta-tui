@@ -718,6 +718,73 @@ mod tests {
         }
     }
 
+    /// grep's and git grep's match rows without line numbers have no line to preview or open at,
+    /// so `-n` is added to what runs, where it is an option of grep's or git grep's own: before
+    /// any `--` and the pattern.
+    #[test]
+    fn a_grep_printing_matches_without_line_numbers_runs_with_them() {
+        for (command, runs) in [
+            ("git grep foo", "git grep -n foo"),
+            ("git grep -i foo", "git grep -n -i foo"),
+            (
+                "git -C sub grep foo -- src",
+                "git -C sub grep -n foo -- src",
+            ),
+            (
+                "git grep -e foo --and -e bar",
+                "git grep -n -e foo --and -e bar",
+            ),
+            ("git grep -C3 foo HEAD~1", "git grep -n -C3 foo HEAD~1"),
+            ("grep -r foo .", "grep -n -r foo ."),
+            ("grep -ri -- -foo .", "grep -n -ri -- -foo ."),
+            ("grep foo a b", "grep -n foo a b"),
+        ] {
+            assert_eq!(check_with(command, None), Ok(argv(runs)), "{command}");
+        }
+    }
+
+    /// A grep or git grep already given line numbers, or printing no match rows, runs as it is.
+    #[test]
+    fn a_grep_with_line_numbers_or_without_match_rows_runs_as_it_is() {
+        for command in [
+            "git grep -n foo",
+            "git grep -in foo",
+            "git grep -n5 foo",
+            "git grep --line-number foo",
+            "git grep --line foo",
+            "git grep --no-line-number foo",
+            "git grep -l foo",
+            "git grep -L foo",
+            "git grep --name-only foo",
+            "git grep --files-with-matches foo",
+            "git grep -c foo",
+            "git grep --count foo",
+            "git grep -q foo",
+            "grep -rn foo .",
+            "grep -r --line-number foo .",
+            "grep -rl foo .",
+            "grep -rL foo .",
+            "grep -r --files-with-matches foo .",
+            "grep -rc foo .",
+            "grep -r --count foo .",
+            "grep -rq foo .",
+            // Rows without file names.
+            "grep foo a",
+            "rg foo",
+            "git ls-files",
+        ] {
+            assert_eq!(check_with(command, None), Ok(argv(command)), "{command}");
+        }
+    }
+
+    /// The model is of what runs, so its pattern is where the pattern is in that argv.
+    #[test]
+    fn the_model_of_a_grep_given_line_numbers_is_of_what_runs() {
+        let checked = checked(&argv("git grep foo"), None).unwrap();
+        assert_eq!(checked.model.pattern, Some(3));
+        assert_eq!(checked.argv[3], "foo");
+    }
+
     #[test]
     fn rgs_config_is_checked_and_given_in_the_argv() {
         let config = "--smart-case\n  # a comment\n\n  --hidden  \n";

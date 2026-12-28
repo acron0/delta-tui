@@ -332,6 +332,19 @@ mod tests {
         );
     }
 
+    /// A git grep without `-n` runs with it, whether it is the app's source or any other line
+    /// passing the check; the job's text is the line as typed.
+    #[test]
+    fn a_git_grep_without_line_numbers_runs_with_them() {
+        let numbered = Exec::Argv(["git", "grep", "-n", "zz"].map(String::from).to_vec());
+        for source in ["git grep {query}", "git grep zz", "rg {query}"] {
+            let job = live_job("git grep zz", source).unwrap().unwrap();
+            assert_eq!(job.exec, numbered, "{source}");
+            assert_eq!(job.text, "git grep zz", "{source}");
+            assert_eq!(job.model.unwrap().pattern, Some(3), "{source}");
+        }
+    }
+
     #[test]
     fn an_apps_command_with_its_query_empty_lists_nothing() {
         for line in ["gh issue list --search ''", "gh issue list --search"] {

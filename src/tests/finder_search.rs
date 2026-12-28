@@ -1161,3 +1161,147 @@ fn ctrl_r_replaces_only_in_the_files_the_filter_leaves() {
     let screen = ctx.redact_buffer();
     assert!(screen.contains("Replaced 1 match in 1 file"), "{screen}");
 }
+
+/// What the preview shows and asks `cat-command` for, with `fake_cat` as `cat-command`: the
+/// result at `file`'s line `line`, with that line highlighted.
+fn assert_previewed_at(ctx: &mut TestContext, app: &mut App, file: &str, line: usize) {
+    let text = fs::read_to_string(ctx.dir.join(file.trim_start_matches("./"))).unwrap();
+    let wanted = text.lines().nth(line - 1).unwrap().to_owned();
+    ctx.wait_for_finder(app, |finder| {
+        finder
+            .preview
+            .iter()
+            .any(|row| row.starts_with('▌') && row.contains(&wanted))
+    });
+    let args = super::finder::cat_args(ctx);
+    assert!(
+        args.iter()
+            .any(|args| args.contains(&format!("--highlight-lines {line} ")) && args.contains(file)),
+        "{args:?}"
+    );
+}
+
+/// `ctx` with `fake_cat` as `cat-command`.
+fn with_fake_cat(ctx: &mut TestContext) {
+    let cat = super::finder::fake_cat(ctx);
+    ctx.config().general.diff_renderer.cat_command =
+        vec!["sh".into(), cat.to_str().unwrap().replace('\\', "/")];
+}
+
+/// A git grep without `-n` is run with it, so that its results are previewed at their line;
+/// the line stays as typed.
+#[test]
+fn a_git_grep_typed_without_line_numbers_previews_each_result_at_its_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    with_fake_cat(&mut ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    ctx.update(&mut app, keys(","));
+
+    ctx.update(
+        &mut app,
+        keys("<ctrl+a><ctrl+k>git grep --untracked 'the zzneedle'"),
+    );
+
+    ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_previewed_at(&mut ctx, &mut app, "zz-a.txt", 2);
+    assert_eq!(
+        ctx.finder().state().line,
+        "git grep --untracked 'the zzneedle'"
+    );
+}
+
+/// enter on a result of a git grep without `-n` opens the file view at its line.
+#[test]
+fn enter_on_a_git_grep_without_line_numbers_opens_the_file_view_at_the_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_command_line(&mut ctx, &["git", "grep", "--untracked", "zzneedle"]);
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+    assert_eq!(finder.state().line, "git grep --untracked zzneedle | Δ ");
+    assert_eq!(
+        rows(finder.items()),
+        ["zz-a.txt:2:the zzneedle line", "zz-b.txt:1:zzneedle again"]
+    );
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(
+        cursor_row(&ctx).contains("the zzneedle line"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// An app whose source is a git grep without `-n` has its results at their lines.
+#[test]
+fn an_apps_git_grep_without_line_numbers_previews_each_result_at_its_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    with_fake_cat(&mut ctx);
+    let mut app = init_with_source(&mut ctx, "git grep --untracked {query}");
+
+    search(&mut ctx, &mut app, "'the zzneedle'", 1);
+
+    assert_previewed_at(&mut ctx, &mut app, "zz-a.txt", 2);
+    assert_eq!(
+        ctx.finder().state().line,
+        "git grep --untracked 'the zzneedle' | Δ "
+    );
+}
+
+/// A `git grep` without `-n` paged by delta tui is run again with it.
+#[test]
+fn git_grep_without_line_numbers_paged_by_delta_tui_goes_to_each_results_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = ctx.init_app_as_pager_of(&["git", "grep", "--untracked", "the zzneedle"]);
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(
+        finder.state().line,
+        "git grep --untracked 'the zzneedle' | Δ "
+    );
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(
+        cursor_row(&ctx).contains("the zzneedle line"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// A grep without `-n` is run with it, so that its results are previewed and opened at their
+/// line; the line stays as typed.
+#[test]
+fn a_grep_without_line_numbers_goes_to_each_results_line() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    with_fake_cat(&mut ctx);
+    let mut app = init_with_command_line(&mut ctx, &["grep", "-r", "the zzneedle", "."]);
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
+    assert_eq!(finder.state().line, "grep -r 'the zzneedle' . | Δ ");
+    assert_previewed_at(&mut ctx, &mut app, "zz-a.txt", 2);
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(
+        cursor_row(&ctx).contains("the zzneedle line"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// A git grep that lists the files with matches still lists them: it is not given `-n`.
+#[test]
+fn a_git_grep_listing_files_lists_paths() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app =
+        init_with_command_line(&mut ctx, &["git", "grep", "--untracked", "-l", "zzneedle"]);
+
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 2);
+
+    assert_eq!(finder.items(), ["zz-a.txt", "zz-b.txt"]);
+    assert_eq!(finder.state().line, "git grep --untracked -l zzneedle | Δ ");
+}
