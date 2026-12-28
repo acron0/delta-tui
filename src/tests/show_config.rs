@@ -53,6 +53,25 @@ fn every_setting_is_listed_with_what_it_does() {
     }
 }
 
+/// Command models are not a setting: nothing lists or reads `model`, or a setting made of a
+/// model's parts.
+#[test]
+fn command_models_are_not_a_setting() {
+    let mut ctx = setup_clone!();
+    let shown = shown(&mut ctx, &[]);
+    let names: Vec<String> = config_git::names()
+        .into_iter()
+        .chain(shown.into_iter().map(|setting| setting.name))
+        .collect();
+    let models: Vec<&String> = names
+        .iter()
+        .filter(|name| *name == "model" || name.starts_with("models-"))
+        .collect();
+    assert_eq!(models, Vec::<&String>::new());
+    let help = help("--help");
+    assert!(!help.contains("model ="), "{help}");
+}
+
 /// agent-prompt says what it does, not what view, written above it, does.
 #[test]
 fn agent_prompt_says_what_it_does() {

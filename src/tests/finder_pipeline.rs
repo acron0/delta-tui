@@ -293,6 +293,34 @@ fn with_models(ctx: &mut TestContext, models: &[&str]) {
     ctx.config().general.models = config.general.models;
 }
 
+/// A `model` line in git config, or a model in gitu's config file, has no effect, as a key delta
+/// tui doesn't read has none: users can't define models or replace the shipped ones.
+#[test]
+fn a_model_in_users_config_has_no_effect() {
+    let shipped = crate::config::configured("", "").general.models;
+    for (toml, gitconfig) in [
+        (
+            "",
+            "[delta]\n\tmodel = rev usage rev\n\tmodel = rev role filter\n\tmodel = rev output any\n",
+        ),
+        ("", "[delta]\n\tmodel = sort usage sort [-r]\n"),
+        ("", "[delta]\n\tmodel = jq usage jq [-r\n"),
+        (
+            "[general.models.rev]\nusage = \"rev\"\nrole = \"filter\"\noutput = \"any\"\n",
+            "",
+        ),
+        ("[general.models.sort]\nusage = \"sort [-r]\"\n", ""),
+    ] {
+        let config = crate::config::configured_with(toml, gitconfig, None).unwrap();
+        assert_eq!(
+            config.binding_errors,
+            Vec::<String>::new(),
+            "{toml}{gitconfig}"
+        );
+        assert_eq!(config.general.models, shipped, "{toml}{gitconfig}");
+    }
+}
+
 /// The files app, listing `zz-one.txt` and `zz-two.txt`.
 fn files_app(ctx: &mut TestContext) -> App {
     super::finder::two_files(ctx);
