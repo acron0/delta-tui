@@ -1,4 +1,4 @@
-//! `delta filter`, which `Δ` in a finder's command line stands for: it prints the lines of its
+//! `delta filter`, the filter at the end of a finder's command line: it prints the lines of its
 //! input that a finder over them lists for the same filter, in the same order. delta parses its
 //! arguments with [`crate::filter::Args`] and runs [`crate::filter::run`], as these tests do.
 
@@ -62,7 +62,7 @@ fn filter_prints_the_lines_a_finder_lists_for_the_same_filter() {
     }
 }
 
-/// Terms given as separate words are one filter, as typed after `Δ` they are.
+/// Terms given as separate words are one filter, as typed after `delta filter` they are.
 #[test]
 fn filter_joins_its_words_into_one_filter() {
     let dir = Path::new(".");

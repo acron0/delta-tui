@@ -804,9 +804,9 @@ mod tests {
 
     #[test]
     fn text_after_the_cursor_stays_put_as_the_cursor_moves_and_is_cut_at_its_end() {
-        let line = "abc | Δ longfilter";
-        assert_eq!(input_row(line, 0, 12), " abc | Δ lo…");
+        let line = "abc | delta filter longfilter";
+        assert_eq!(input_row(line, 0, 23), " abc | delta filter lo…");
         // The terminal's cursor, on the space after `abc`, drawn as a block cursor is.
-        assert_eq!(input_row(line, 3, 12), " abc█| Δ lo…");
+        assert_eq!(input_row(line, 3, 23), " abc█| delta filter lo…");
     }
 }

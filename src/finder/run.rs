@@ -331,9 +331,12 @@ mod tests {
 
     #[test]
     fn an_apps_command_with_one_word_for_its_query_runs_live_without_a_shell() {
-        let job = live_job("printf '%s\\n' 'a b' | Δ x", "printf '%s\\n' {query}")
-            .unwrap()
-            .unwrap();
+        let job = live_job(
+            "printf '%s\\n' 'a b' | delta filter x",
+            "printf '%s\\n' {query}",
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(
             job.exec,
             Exec::Argv(vec!["printf".into(), "%s\\n".into(), "a b".into()])
@@ -342,7 +345,7 @@ mod tests {
 
     #[test]
     fn an_apps_script_is_given_its_query_as_a_parameter() {
-        let job = live_job("ls zz-$x* | head | Δ x", "ls zz-$x* | head")
+        let job = live_job("ls zz-$x* | head | delta filter x", "ls zz-$x* | head")
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -432,7 +435,7 @@ mod tests {
     #[test]
     fn a_line_without_a_command_has_nothing_to_run() {
         assert_eq!(live_job("", "x"), Ok(None));
-        assert_eq!(live_job("Δ ab", "x"), Ok(None));
+        assert_eq!(live_job("delta filter ab", "x"), Ok(None));
     }
 
     #[test]

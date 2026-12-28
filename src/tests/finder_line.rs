@@ -1,7 +1,7 @@
-//! A finder's line: a command and `| Δ <terms>`, its filter, edited as plain text. A line whose
-//! command is the app's own, or one delta tui has checked only reads, runs again as it is edited
-//! (live); any other command never runs. Typing never makes a line live: only enter, or an app's
-//! own command, does.
+//! A finder's line: a command and `| delta filter <terms>`, its filter, edited as plain text. A
+//! line whose command is the app's own, or one delta tui has checked only reads, runs again as it
+//! is edited (live); any other command never runs. Typing never makes a line live: only enter, or
+//! an app's own command, does.
 
 use super::finder::{init_with_fake_cat, init_with_file_command, settle, two_files};
 use super::helpers::finder::{FinderFrame, FinderState};
@@ -40,12 +40,12 @@ fn an_apps_line_is_its_command_and_the_filter_and_is_live() {
     two_files(&ctx);
     let _app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
     let state = state(&ctx);
-    assert_eq!(state.line, "ls zz-one.txt zz-two.txt | Δ ");
+    assert_eq!(state.line, "ls zz-one.txt zz-two.txt | delta filter ");
     assert!(state.live && state.runs_live, "{state:#?}");
     assert!(
         ctx.finder()
             .input
-            .contains("ls zz-one.txt zz-two.txt | Δ █"),
+            .contains("ls zz-one.txt zz-two.txt | delta filter █"),
         "{}",
         ctx.redact_buffer()
     );
@@ -100,7 +100,10 @@ fn typing_at_first_filters() {
     let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
     ctx.update(&mut app, keys("two"));
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    assert_eq!(finder.state().line, "ls zz-one.txt zz-two.txt | Δ two");
+    assert_eq!(
+        finder.state().line,
+        "ls zz-one.txt zz-two.txt | delta filter two"
+    );
     assert_eq!(finder.items(), ["zz-two.txt"]);
 }
 
@@ -111,7 +114,10 @@ fn finder_exact_starts_the_filter_exact() {
     two_files(&ctx);
     ctx.config().general.finder_exact = true;
     let _app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
-    assert_eq!(state(&ctx).line, "ls zz-one.txt zz-two.txt | Δ --exact ");
+    assert_eq!(
+        state(&ctx).line,
+        "ls zz-one.txt zz-two.txt | delta filter --exact "
+    );
 }
 
 /// The line is plain text: any of it can be edited, with readline's keys, and an edit leaving a
@@ -204,8 +210,14 @@ const WONT_RUN: [(&str, &str); 14] = [
     ),
     ("rg -A", "Won't run: rg's -A needs a value"),
     ("ls 'zz-one.txt", "Won't run: a quote isn't closed"),
-    ("Δ x | ls", "Won't run: Δ must come last"),
-    ("ls | Δ zz*", "Won't run: Δ's terms can't use the shell's *"),
+    (
+        "delta filter x | ls",
+        "Won't run: delta filter must come last",
+    ),
+    (
+        "ls | delta filter zz*",
+        "Won't run: delta filter's terms can't use the shell's *",
+    ),
 ];
 
 /// A live line that won't run says why in the list, in place of the rows of the line that ran
@@ -379,17 +391,17 @@ fn the_starting_query_is_selected_and_typing_replaces_it() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let mut app = open(&mut ctx, "ls {query}", Some("zz-one.txt"), 1);
-    assert_eq!(state(&ctx).line, "ls zz-one.txt | Δ ");
+    assert_eq!(state(&ctx).line, "ls zz-one.txt | delta filter ");
 
     ctx.update(&mut app, keys("zz-two.txt"));
     let finder = wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
-    assert_eq!(finder.state().line, "ls zz-two.txt | Δ ");
+    assert_eq!(finder.state().line, "ls zz-two.txt | delta filter ");
 
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let mut app = open(&mut ctx, "ls {query}", Some("zz-one.txt"), 1);
     ctx.update(&mut app, keys("<backspace>"));
-    assert_eq!(state(&ctx).line, "ls  | Δ ");
+    assert_eq!(state(&ctx).line, "ls  | delta filter ");
 }
 
 /// A starting query the shell would read otherwise is in single quotes, which are selected with
@@ -400,29 +412,32 @@ fn a_starting_query_is_quoted_only_if_the_shell_needs_it() {
     fs::write(ctx.dir.join("zz one.txt"), "one\n").unwrap();
     two_files(&ctx);
     let mut app = open(&mut ctx, "ls {query}", Some("zz one.txt"), 1);
-    assert_eq!(state(&ctx).line, "ls 'zz one.txt' | Δ ");
+    assert_eq!(state(&ctx).line, "ls 'zz one.txt' | delta filter ");
     assert_eq!(state(&ctx).position, "ls 'zz one.txt".len());
 
     ctx.update(&mut app, keys("zz-two.txt"));
     let finder = wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
-    assert_eq!(finder.state().line, "ls zz-two.txt | Δ ");
+    assert_eq!(finder.state().line, "ls zz-two.txt | delta filter ");
 }
 
-/// A line starts with the filter's terms empty and nothing after `Δ` but a space, the text
-/// cursor after it, where terms are typed, and tab's stop there.
+/// A line starts with the filter's terms empty and nothing after `delta filter` but a space, the
+/// text cursor after it, where terms are typed, and tab's stop there.
 #[test]
 fn the_filter_starts_with_no_terms_and_the_cursor_where_they_are_typed() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let mut app = open(&mut ctx, "ls {query} zz-two.txt", Some("zz-one.txt"), 2);
-    let line = "ls zz-one.txt zz-two.txt | Δ ";
+    let line = "ls zz-one.txt zz-two.txt | delta filter ";
     assert_eq!(state(&ctx).line, line);
 
     ctx.update(&mut app, keys("<tab>"));
     assert_eq!(state(&ctx).position, line.chars().count());
     ctx.update(&mut app, keys("two"));
     let finder = wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
-    assert_eq!(finder.state().line, "ls zz-one.txt zz-two.txt | Δ two");
+    assert_eq!(
+        finder.state().line,
+        "ls zz-one.txt zz-two.txt | delta filter two"
+    );
 }
 
 /// An app's command runs again as one word in place of its `{query}` is edited, though delta
@@ -454,7 +469,7 @@ fn tab_moves_between_the_pattern_and_the_filter_in_a_live_line() {
         Some("contents"),
         2,
     );
-    let line = "grep -rn contents zz-one.txt zz-two.txt | Δ ";
+    let line = "grep -rn contents zz-one.txt zz-two.txt | delta filter ";
     assert_eq!(state(&ctx).line, line);
 
     ctx.update(&mut app, keys("<tab>"));
@@ -470,9 +485,13 @@ fn tab_moves_between_the_pattern_and_the_filter_in_a_live_line() {
 fn enter_on_a_line_that_is_wrong_says_what_is_wrong() {
     let mut ctx = setup_clone!();
     let mut app = init_with_fake_cat(&mut ctx);
-    ctx.update(&mut app, keys(".<ctrl+a><ctrl+k>Δ x | ls<enter>"));
+    ctx.update(
+        &mut app,
+        keys(".<ctrl+a><ctrl+k>delta filter x | ls<enter>"),
+    );
     assert!(
-        ctx.redact_buffer().contains("Won't run: Δ must come last"),
+        ctx.redact_buffer()
+            .contains("Won't run: delta filter must come last"),
         "{}",
         ctx.redact_buffer()
     );

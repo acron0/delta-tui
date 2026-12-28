@@ -600,7 +600,7 @@ mod tests {
         assert_eq!((quoted.span, quoted.text_end), (6..11, 10));
         let plain = word("rg foo", 1);
         assert_eq!((plain.span, plain.text_end), (3..6, 6));
-        let empty = word("Δ ''", 1);
+        let empty = word("x ''", 1);
         assert_eq!((empty.value.as_str(), empty.text_end), ("", 3));
     }
 
@@ -620,7 +620,7 @@ mod tests {
 
     #[test]
     fn a_line_is_a_command_and_the_filter_that_ends_it() {
-        let parsed = parse("rg -e foo | Δ 'ab'").unwrap();
+        let parsed = parse("rg -e foo | delta filter 'ab'").unwrap();
         assert_eq!(parsed.command, "rg -e foo");
         let values: Vec<&str> = parsed
             .words
@@ -635,16 +635,16 @@ mod tests {
             Some(Filter {
                 terms: "ab".to_owned(),
                 exact: false,
-                stop: 17
+                stop: 28
             })
         );
     }
 
     #[test]
-    fn the_filter_is_delta_filter_by_any_of_its_names() {
+    fn the_filter_is_delta_filter() {
         for line in [
-            "fd | Δ --exact a b",
-            "fd | ∆ --exact 'a b'",
+            "fd | delta filter --exact a b",
+            "fd | delta filter --exact 'a b'",
             "fd | delta filter --exact a 'b'",
         ] {
             let filter = parse(line).unwrap().filter.unwrap();
@@ -654,48 +654,67 @@ mod tests {
                 "{line}"
             );
         }
-        let filter = parse("fd | Δ").unwrap().filter.unwrap();
-        assert_eq!((filter.terms.as_str(), filter.stop), ("", 6));
-        let filter = parse("fd | Δ ").unwrap().filter.unwrap();
-        assert_eq!((filter.terms.as_str(), filter.stop), ("", 7));
+        let filter = parse("fd | delta filter").unwrap().filter.unwrap();
+        assert_eq!((filter.terms.as_str(), filter.stop), ("", 17));
+        let filter = parse("fd | delta filter ").unwrap().filter.unwrap();
+        assert_eq!((filter.terms.as_str(), filter.stop), ("", 18));
         assert_eq!(parse("fd | delta tui filter x").unwrap().filter, None);
-        assert_eq!(parse("fd | Δ -- -x").unwrap().filter.unwrap().terms, "-x");
+        assert_eq!(
+            parse("fd | delta filter -- -x")
+                .unwrap()
+                .filter
+                .unwrap()
+                .terms,
+            "-x"
+        );
     }
 
     #[test]
     fn a_line_without_a_filter_is_all_command() {
         let parsed = parse("ls -l").unwrap();
         assert_eq!((parsed.command.as_str(), parsed.filter), ("ls -l", None));
-        assert_eq!(parse("Δ ab").unwrap().command, "");
+        assert_eq!(parse("delta filter ab").unwrap().command, "");
         assert_eq!(parse("").unwrap().command, "");
     }
 
     #[test]
     fn a_command_using_the_shells_syntax_has_no_words_to_run_without_a_shell() {
         for line in [
-            "find . | head | Δ x",
-            "cargo test 2>&1 | Δ x",
-            "ls $HOME | Δ x",
-            "ls *.rs | Δ x",
-            "<stdin> | Δ x",
+            "find . | head | delta filter x",
+            "cargo test 2>&1 | delta filter x",
+            "ls $HOME | delta filter x",
+            "ls *.rs | delta filter x",
+            "<stdin> | delta filter x",
         ] {
             assert_eq!(parse(line).unwrap().words, None, "{line}");
         }
         assert_eq!(
-            parse("find . | head | Δ x").unwrap().command,
+            parse("find . | head | delta filter x").unwrap().command,
             "find . | head"
         );
-        assert_eq!(parse("<stdin> | Δ x").unwrap().command, STDIN);
+        assert_eq!(parse("<stdin> | delta filter x").unwrap().command, STDIN);
     }
 
     #[test]
     fn delta_filters_only_as_the_last_command_and_with_terms_as_written() {
         for (line, said) in [
-            ("Δ x | rg foo", "Δ must come last"),
-            ("rg foo | Δ x | head", "Δ must come last"),
-            ("rg foo | Δ x > out", "Δ must come last"),
-            ("rg foo | Δ $x", "Δ's terms can't use the shell's $"),
-            ("rg foo | Δ 'a' b*", "Δ's terms can't use the shell's *"),
+            ("delta filter x | rg foo", "delta filter must come last"),
+            (
+                "rg foo | delta filter x | head",
+                "delta filter must come last",
+            ),
+            (
+                "rg foo | delta filter x > out",
+                "delta filter must come last",
+            ),
+            (
+                "rg foo | delta filter $x",
+                "delta filter's terms can't use the shell's $",
+            ),
+            (
+                "rg foo | delta filter 'a' b*",
+                "delta filter's terms can't use the shell's *",
+            ),
         ] {
             assert_eq!(parse(line), Err(said.to_owned()), "{line}");
         }

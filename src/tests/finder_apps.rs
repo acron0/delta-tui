@@ -740,7 +740,7 @@ fn blank_rows_in_a_preview_keep_the_finder_at_the_bottom() {
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.preview_text().contains("bottom"));
 
-    assert_eq!(finder.state().line, "printf '%s\\n' one | Δ ");
+    assert_eq!(finder.state().line, "printf '%s\\n' one | delta filter ");
     assert_eq!(finder.preview[..4], ["top", "", "", "bottom"]);
 }
 
@@ -833,10 +833,10 @@ fn the_querys_word_is_between_quotes_and_typed_in_first() {
     let mut ctx = setup_clone!();
     let mut app = init_with_app(&mut ctx, &[("source", "echo zz {query}")]);
     ctx.update(&mut app, keys(&KEY.to_string()));
-    assert_eq!(input_row(&ctx), "echo zz '' | Δ");
+    assert_eq!(input_row(&ctx), "echo zz '' | delta filter");
 
     ctx.update(&mut app, keys("ab"));
-    assert_eq!(input_row(&ctx), "echo zz 'ab' | Δ");
+    assert_eq!(input_row(&ctx), "echo zz 'ab' | delta filter");
 }
 
 /// What follows what is typed stays where it is as the text cursor moves: at the end of the

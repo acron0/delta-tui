@@ -170,8 +170,14 @@ fn files_command_is_the_one_chosen_by_what_is_installed() {
 
     let finder = ctx.finder();
     let chosen = crate::finder::app::chosen_sources(crate::finder::app::installed);
-    assert_eq!(finder.state().line, format!("{} | Δ ", chosen["files"]));
-    assert_eq!(finder.input.trim(), format!("{} | Δ █", chosen["files"]));
+    assert_eq!(
+        finder.state().line,
+        format!("{} | delta filter ", chosen["files"])
+    );
+    assert_eq!(
+        finder.input.trim(),
+        format!("{} | delta filter █", chosen["files"])
+    );
 }
 
 /// The text cursor is the terminal's own, so that it has the shape the user's terminal gives it,
@@ -212,7 +218,7 @@ fn the_input_row_is_the_line() {
 
     ctx.update(&mut app, keys(".zz"));
 
-    assert_eq!(ctx.finder().input.trim(), "ls zz-* | Δ zz█");
+    assert_eq!(ctx.finder().input.trim(), "ls zz-* | delta filter zz█");
 }
 
 /// Every row of the list has a bar at its left edge, as a screen's selected section has, the
@@ -477,7 +483,7 @@ fn ctrl_b_and_ctrl_f_move_the_text_cursor() {
     assert_eq!(ctx.finder().filter(), "abc");
 
     ctx.update(&mut app, keys("<ctrl+a><ctrl+f>X"));
-    assert_eq!(ctx.finder().state().line, "lXs zz-* | Δ abc");
+    assert_eq!(ctx.finder().state().line, "lXs zz-* | delta filter abc");
 }
 
 /// The style of the cells of the row showing `text`, as (fg, bg, modifier), for the cursor bar
@@ -711,7 +717,10 @@ fn the_line_starts_with_the_file_command() {
 
     ctx.update(&mut app, keys("."));
 
-    assert_eq!(ctx.finder().state().line, "printf 'one.txt\\n' | Δ ");
+    assert_eq!(
+        ctx.finder().state().line,
+        "printf 'one.txt\\n' | delta filter "
+    );
 }
 
 /// Coming back to the finder shows the list as it was at once, and runs the command again in the
@@ -1270,7 +1279,10 @@ fn typing_in_the_line_does_not_wait_for_its_command() {
         assert!(started.elapsed() < Duration::from_secs(5), "waited at {n}");
         let line = ctx.finder().state().line.clone();
         let so_far: String = "abcde".chars().take(n + 1).collect();
-        assert!(line.ends_with(&format!(" {so_far} | Δ ")), "{line}");
+        assert!(
+            line.ends_with(&format!(" {so_far} | delta filter ")),
+            "{line}"
+        );
     }
 }
 
@@ -1323,7 +1335,10 @@ fn returning_to_the_finder_keeps_its_line() {
     ctx.wait_for_finder(&mut app, |finder| finder.items() == ["x-one"]);
     ctx.update(&mut app, keys("<tab>one<shift+tab>"));
     let before = ctx.finder();
-    assert_eq!(before.state().line, "printf '%s\\n' 'x-one' | Δ one");
+    assert_eq!(
+        before.state().line,
+        "printf '%s\\n' 'x-one' | delta filter one"
+    );
 
     ctx.update(&mut app, keys("<enter><left>"));
 
