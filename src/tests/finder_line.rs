@@ -170,7 +170,7 @@ fn a_command_that_may_do_more_than_read_never_runs() {
 }
 
 /// Lines that won't run, and what the list and enter say of each.
-const WONT_RUN: [(&str, &str); 14] = [
+const WONT_RUN: [(&str, &str); 15] = [
     (
         "ls zz-one.txt | xargs rm",
         "Won't run: piping to an arbitrary command is not supported. Run it in your shell",
@@ -191,6 +191,10 @@ const WONT_RUN: [(&str, &str); 14] = [
         "ls; ls",
         "Won't run: it uses the shell's ;. Run it in your shell",
     ),
+    (
+        "rg zz || sort",
+        "Won't run: it uses the shell's ||. Run it in your shell",
+    ),
     ("cargo test", UNKNOWN_PROGRAM),
     (
         "ls --frobnicate",
@@ -209,7 +213,7 @@ const WONT_RUN: [(&str, &str); 14] = [
         "Won't run: find's -delete changes files. Run it in your shell",
     ),
     ("rg -A", "Won't run: rg's -A needs a value"),
-    ("ls 'zz-one.txt", "Won't run: a quote isn't closed"),
+    ("| sort", "Won't run: a | must have a command on each side"),
     (
         "delta filter x | ls",
         "Won't run: delta filter must come last",
@@ -240,6 +244,66 @@ fn a_line_that_wont_run_says_why_in_place_of_the_list() {
             ctx.redact_buffer()
         );
         assert!(!ctx.dir.join("zz-out").exists(), "{line}");
+
+        ctx.update(&mut app, keys("<ctrl+a><ctrl+k>ls zz-one.txt zz-two.txt"));
+        wait_for_items(&mut ctx, &mut app, &["zz-one.txt", "zz-two.txt"]);
+    }
+}
+
+/// Lines that are unfinished, as a shell would ask for more of them, and what enter says of each.
+const UNFINISHED: [(&str, &str); 7] = [
+    (
+        "rg zz | sort |",
+        "Won't run: a | must have a command on each side",
+    ),
+    (
+        "rg zz | sort | | delta filter zz",
+        "Won't run: a | must have a command on each side",
+    ),
+    ("rg 'zz", "Won't run: a quote isn't closed"),
+    ("ls 'zz-one.txt", "Won't run: a quote isn't closed"),
+    ("ls $(pwd", "Won't run: a $( isn't closed"),
+    ("rg zz \\", "Won't run: it ends with a \\"),
+    ("rg zz \\ | delta filter zz", "Won't run: it ends with a \\"),
+];
+
+/// A live line that is unfinished is still being typed: once typing pauses, the list says nothing
+/// and keeps the rows of the line that ran last, the box is drawn as for a line that runs nothing,
+/// and nothing runs. enter says why it won't run.
+#[test]
+fn an_unfinished_line_says_nothing_until_enter() {
+    let mut ctx = setup_wide!();
+    two_files(&ctx);
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+    for (line, said) in UNFINISHED {
+        let before = ctx.frames().len();
+        ctx.update(&mut app, keys(&format!("<ctrl+a><ctrl+k>{line}")));
+        settle(&mut ctx, &mut app);
+
+        let finder = ctx.finder();
+        assert_eq!(finder.state().line, line);
+        assert!(!finder.state().runs_live, "{line}");
+        assert_eq!(finder.items(), ["zz-one.txt", "zz-two.txt"], "{line}");
+        let screen = ctx.redact_buffer();
+        assert!(
+            screen.contains('╭') && !screen.contains('┏'),
+            "{line}: {screen}"
+        );
+        let said_early: Vec<&String> = ctx.frames()[before..]
+            .iter()
+            .filter(|frame| frame.contains("Won't run") || frame.contains("rg:"))
+            .collect();
+        assert!(said_early.is_empty(), "{line}: {said_early:#?}");
+
+        ctx.update(&mut app, keys("<enter>"));
+        settle(&mut ctx, &mut app);
+        let finder = ctx.finder();
+        assert!(
+            finder.preview_text().contains(said),
+            "{line}: {}",
+            ctx.redact_buffer()
+        );
+        assert_eq!(finder.items(), ["zz-one.txt", "zz-two.txt"], "{line}");
 
         ctx.update(&mut app, keys("<ctrl+a><ctrl+k>ls zz-one.txt zz-two.txt"));
         wait_for_items(&mut ctx, &mut app, &["zz-one.txt", "zz-two.txt"]);
