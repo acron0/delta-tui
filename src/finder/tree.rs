@@ -1,17 +1,24 @@
 //! The tree presentation of a finder's list of paths, as file explorers show one: the top
 //! directory's entries, directories first, each directory unfolded in place, its entries
 //! indented under it. A directory's entries are those the list leads to; a directory with none,
-//! listed itself, as `ls` lists one, shows its entries on disk, read as it is unfolded.
+//! listed itself, as `ls` lists one, shows its entries on disk, read as it is unfolded. A path
+//! typed in the tree ([`TypedPath`]) is shown once gone to, though the list does not list it.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+use super::typed_path::TypedPath;
 
 pub(crate) struct Tree {
     /// The directory the paths are from.
     root: PathBuf,
     /// The directories unfolded, as paths ending in `/`.
     unfolded: BTreeSet<String>,
+    /// The paths typed and gone to, shown as if listed.
+    gone_to: BTreeSet<String>,
+    /// The path being typed.
+    pub(crate) typed: TypedPath,
     /// The rows shown: the entries of the top directory and of each directory unfolded.
     rows: Vec<Row>,
     cursor: usize,
@@ -69,6 +76,27 @@ impl Dir {
         }
         Ok(read)
     }
+
+    /// Show the entry `path` among the entries listed: in the first directory on its way that
+    /// does not show it, as if that directory's entry there were listed. A directory whose
+    /// entries are read from disk shows it already, as it is on disk.
+    fn show(&mut self, path: &str) {
+        let mut dir = self;
+        for part in path.trim_end_matches('/').split('/') {
+            if dir.files.contains(part) {
+                return;
+            }
+            if !dir.dirs.contains_key(part) {
+                dir.files.insert(part.to_owned());
+                return;
+            }
+            let sub = dir.dirs.get_mut(part).unwrap();
+            if sub.is_empty() {
+                return;
+            }
+            dir = sub;
+        }
+    }
 }
 
 impl Tree {
@@ -88,6 +116,8 @@ impl Tree {
         let mut tree = Self {
             root,
             unfolded,
+            gone_to: BTreeSet::new(),
+            typed: TypedPath::default(),
             rows: vec![],
             cursor: 0,
             offset: Cell::new(0),
@@ -133,6 +163,9 @@ impl Tree {
             if let Some(file) = file {
                 dir.files.insert(file.to_owned());
             }
+        }
+        for path in &self.gone_to {
+            top.show(path);
         }
         self.rows.clear();
         let mut unreadable = vec![];
@@ -214,6 +247,36 @@ impl Tree {
     /// The path of the selected entry, ending in `/` for a directory.
     pub(crate) fn selected_path(&self) -> Option<String> {
         self.selected().map(|row| row.path.clone())
+    }
+
+    /// The directory a path typed is relative to, ending in `/`: the selected directory, or the
+    /// selected file's; empty for the top.
+    pub(crate) fn directory(&self) -> &str {
+        match self.selected() {
+            Some(row) if row.is_dir() => &row.path,
+            Some(row) => row.path.rfind('/').map_or("", |at| &row.path[..=at]),
+            None => "",
+        }
+    }
+
+    /// Show `path`, a path of the tree's, ending in `/` for a directory, though the list may not
+    /// list it, and the directories above it unfolded, and, with `unfold`, a directory itself;
+    /// with the cursor on it. Returns what could not be read of the directories unfolded.
+    pub(crate) fn go_to<'a>(
+        &mut self,
+        path: &str,
+        unfold: bool,
+        paths: impl Iterator<Item = &'a str>,
+    ) -> Vec<String> {
+        let mut at = 0;
+        while let Some(slash) = path[at..].find('/') {
+            at += slash + 1;
+            if at < path.len() || unfold {
+                self.unfolded.insert(path[..at].to_owned());
+            }
+        }
+        self.gone_to.insert(path.to_owned());
+        self.make_rows(paths, Some(path.to_owned()))
     }
 
     /// Whether the selected entry is a directory unfolded.

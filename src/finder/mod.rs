@@ -29,6 +29,7 @@ pub(crate) mod preview;
 mod replace;
 pub(crate) mod run;
 pub(crate) mod tree;
+mod typed_path;
 
 pub(crate) use keys::{handle_key, handle_mouse, paste};
 use line::{Line, Parsed};
@@ -93,6 +94,14 @@ pub(crate) struct Finder {
     pub(crate) tree: Option<Tree>,
     /// The list's version the tree was last made from.
     tree_of: (u64, usize),
+}
+
+/// What enter on a path typed in the tree did.
+#[derive(Clone, Copy, PartialEq)]
+enum Entered {
+    WentTo,
+    CreatedDirectory,
+    CreatedFile,
 }
 
 /// Why a live line won't run, and whether the list shows it yet.
@@ -394,6 +403,34 @@ impl Finder {
         unreadable
     }
 
+    /// enter on the path typed in the tree: go to it if it is on disk, else create it, a
+    /// directory if it ends in `/`, shown unfolded, else an empty file, in directories made as
+    /// needed. Returns what was done, and what could not be read of the directories unfolded; or
+    /// why it couldn't be gone to or created, keeping what is typed.
+    fn enter_typed_path(&mut self) -> Result<(Entered, Vec<String>), String> {
+        let tree = self.tree.as_mut().unwrap();
+        let mut path = tree.typed.path(tree.directory())?;
+        let on_disk = self.root.join(&path);
+        let entered = if on_disk.exists() {
+            if on_disk.is_dir() && !path.ends_with('/') {
+                path.push('/');
+            }
+            Entered::WentTo
+        } else if path.ends_with('/') {
+            std::fs::create_dir_all(&on_disk)
+                .map_err(|e| format!("Couldn't create {path}: {e}"))?;
+            Entered::CreatedDirectory
+        } else {
+            create(&on_disk).map_err(|e| format!("Couldn't create {path}: {e}"))?;
+            Entered::CreatedFile
+        };
+        tree.typed.clear();
+        let unfold = entered == Entered::CreatedDirectory;
+        let unreadable = tree.go_to(&path, unfold, self.list.paths());
+        self.tree_of = self.list.version();
+        Ok((entered, unreadable))
+    }
+
     /// Whether the selected item is a directory the tree can show, which enter unfolds there,
     /// having no file to open.
     fn selected_is_directory(&self) -> bool {
@@ -461,6 +498,18 @@ impl Finder {
         self.line = Line::new(text, end, None);
         self.line_changed();
     }
+}
+
+/// Make the empty file `path`, and any directories it is in.
+fn create(path: &std::path::Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(|_| ())
 }
 
 /// How many rows of a list are kept in view above and below the cursor, where the list is tall

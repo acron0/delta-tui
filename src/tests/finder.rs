@@ -1364,37 +1364,6 @@ fn a_directory_in_the_list_has_no_preview() {
     assert!(finder.preview_text().trim().is_empty(), "{finder:#?}");
 }
 
-/// Typing a path that no file matches, then a key that edits, makes that file and edits it; the
-/// list then lists it.
-#[test]
-fn a_key_that_edits_a_path_that_matches_nothing_creates_that_file() {
-    let mut ctx = setup_clone!();
-    bind_files_key(&mut ctx, "alt+enter", "edit");
-    let mut app = tree_files(&mut ctx);
-    // In a/, which the list's command lists.
-    type_and_wait(&mut ctx, &mut app, ".a/zz-new.txt", 0);
-
-    ctx.update(&mut app, keys("<alt+enter>"));
-
-    assert!(ctx.dir.join("a").join("zz-new.txt").is_file());
-    assert!(edited(&app), "{}", ctx.redact_buffer());
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    assert_eq!(finder.items(), ["a/zz-new.txt"]);
-}
-
-/// As fsi does, a new file's path may go into directories that do not exist yet.
-#[test]
-fn a_new_files_path_may_make_directories() {
-    let mut ctx = setup_clone!();
-    bind_files_key(&mut ctx, "alt+enter", "edit");
-    let mut app = tree_files(&mut ctx);
-    type_and_wait(&mut ctx, &mut app, ".x/y/new.txt", 0);
-
-    ctx.update(&mut app, keys("<alt+enter>"));
-
-    assert!(ctx.dir.join("x").join("y").join("new.txt").is_file());
-}
-
 #[test]
 fn returning_to_the_tree_from_a_file_finds_it_as_it_was() {
     let mut ctx = setup_clone!();

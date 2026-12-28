@@ -673,6 +673,7 @@ pub enum ConfirmDiscardOption {
 pub struct StyleConfig {
     pub separator: StyleConfigEntry,
     pub finder_live: StyleConfigEntry,
+    pub finder_directory: StyleConfigEntry,
 
     pub info_msg: StyleConfigEntry,
     pub error_msg: StyleConfigEntry,

@@ -163,8 +163,9 @@ fn enter(app: &mut App, term: &mut Term, action: Option<Action>) -> Res<()> {
     Ok(())
 }
 
-/// What a key does in the tree, where nothing is typed: right and left unfold and fold, and keys
-/// act on files.
+/// What a key does in the tree: right and left unfold and fold, keys act on files, and the rest
+/// type a path, which tab completes, enter goes to or creates, and esc clears. With a path typed,
+/// left and right move its text cursor.
 fn handle_tree_key(
     app: &mut App,
     term: &mut Term,
@@ -176,6 +177,8 @@ fn handle_tree_key(
     let tree = finder.tree.as_mut().unwrap();
     let on_dir = tree.selected().is_some_and(Row::is_dir);
     let plain = key.modifiers == KeyModifiers::NONE;
+    let typing = !tree.typed.is_empty();
+    let left_or_right = matches!(key.code, KeyCode::Left | KeyCode::Right);
     let unreadable = match shared {
         Some(Shared::ToggleTree) => finder.toggle_tree(),
         Some(Shared::Next) => {
@@ -196,8 +199,23 @@ fn handle_tree_key(
             finder_mut(app).unwrap().tree.as_mut().unwrap().up(page);
             vec![]
         }
+        Some(stop @ (Shared::NextStop | Shared::PreviousStop)) => {
+            let directory = tree.directory().to_owned();
+            let back = stop == Shared::PreviousStop;
+            tree.typed.complete(&finder.root, &directory, back);
+            vec![]
+        }
+        Some(Shared::Cancel) if typing => {
+            tree.typed.clear();
+            vec![]
+        }
         Some(Shared::Cancel) => {
             close(app)?;
+            vec![]
+        }
+        Some(Shared::Done) if typing => return enter_typed_path(app, term, action),
+        _ if left_or_right && typing => {
+            tree.typed.key(key);
             vec![]
         }
         // left never closes a finder: at the top it stays.
@@ -220,14 +238,35 @@ fn handle_tree_key(
             finder.refresh_tree()
         }
         _ => {
-            if let Some(action) = action.filter(|_| !on_dir) {
-                act(app, term, action)?;
+            match action {
+                Some(action) if !on_dir => act(app, term, action)?,
+                None if shared.is_none() => tree.typed.key(key),
+                _ => {}
             }
             vec![]
         }
     };
     say_unreadable(app, unreadable);
     Ok(())
+}
+
+/// enter on a path typed in the tree: the tree goes to it, creating it if it is not on disk, and
+/// a file created is opened as enter, `action`, opens one.
+fn enter_typed_path(app: &mut App, term: &mut Term, action: Option<Action>) -> Res<()> {
+    let finder = finder_mut(app).unwrap();
+    match finder.enter_typed_path() {
+        Ok((entered, unreadable)) => {
+            say_unreadable(app, unreadable);
+            match action {
+                Some(action) if entered == super::Entered::CreatedFile => act(app, term, action),
+                _ => Ok(()),
+            }
+        }
+        Err(error) => {
+            app.display_error(error);
+            Ok(())
+        }
+    }
 }
 
 /// Say what could not be read of the directories the tree unfolded.
@@ -286,9 +325,9 @@ pub(crate) fn handle_mouse(
 /// Insert pasted text where the finder's text cursor is.
 pub(crate) fn paste(app: &mut App, text: &str) {
     if let Some(finder) = finder_mut(app) {
-        // Nothing is typed in the tree.
-        if finder.tree.is_none() {
-            finder.paste(text);
+        match &mut finder.tree {
+            Some(tree) => tree.typed.paste(text),
+            None => finder.paste(text),
         }
     }
 }
@@ -356,23 +395,8 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
         return Ok(());
     }
     let finder = finder_mut(app).unwrap();
-    let typed = finder.filter().to_owned();
-    let fields = match finder.selected_fields() {
-        Some(fields) => fields,
-        // A path typed in the filter of paths that matches nothing is a new file to make, by a
-        // key that edits.
-        None if finder.list.kind() == Some(super::Kind::Paths)
-            && finder.tree.is_none()
-            && action.target == Target::Edit
-            && !typed.is_empty() =>
-        {
-            if let Err(e) = create(&finder.root.join(&typed)) {
-                app.display_error(format!("Couldn't make {typed}: {e}"));
-                return Ok(());
-            }
-            [("text".to_owned(), typed)].into()
-        }
-        None => return Ok(()),
+    let Some(fields) = finder.selected_fields() else {
+        return Ok(());
     };
     let name = finder.app.name.clone();
     let root = finder.root.clone();
@@ -484,18 +508,6 @@ fn printed(command: &str, root: &Path, app: &str) -> Result<String, String> {
         return Err(format!("{app}: {command} printed nothing"));
     }
     Ok(printed.to_owned())
-}
-
-/// Make the empty file `path`, and any directories it is in.
-fn create(path: &Path) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map(|_| ())
 }
 
 /// Replace every match of what the list lists, an rg command's matches, in the files of the

@@ -427,6 +427,8 @@ separator = { mods = "DIM" }
 # line won't run, the box is of light lines in the separator's style, and the list says why in
 # that style too.
 finder_live = { fg = "green", mods = "BOLD" }
+# In a finder's tree, the directory a path typed is in, before what is typed.
+finder_directory = { mods = "DIM" }
 
 # A message saying what was done.
 info_msg = { fg = "green", mods = "BOLD" }
@@ -621,7 +623,7 @@ picker.cancel = ["esc", "ctrl+c"]
 # list of every theme, where typing searches them.
 picker.toggle_list = ["ctrl+l"]
 # In a finder's live line, move the text cursor between the end of the command and the end of
-# the filter's terms.
+# the filter's terms. In the tree, complete the path typed from what is on disk.
 picker.next_stop = ["tab"]
 picker.previous_stop = ["shift+tab"]
 # Cancel in theme mode's one row, where letters are not typed, and in the

@@ -245,10 +245,22 @@ fn layout_finder_line<'a>(
 }
 
 /// A finder's line as a row being edited, its selected text in the style of the list's selected
-/// row. In the tree, where nothing is typed, none.
+/// row. In the tree, the path typed, after the directory it is in, in `finder_directory`; none
+/// while nothing is typed.
 fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<InputRow> {
-    if finder.tree.is_some() {
-        return None;
+    if let Some(tree) = &finder.tree {
+        if tree.typed.is_empty() {
+            return None;
+        }
+        let mut row = InputRow::default();
+        row.label(" ", Style::new());
+        // Part of what is edited, so that a long directory is cut before what is typed is.
+        row.push(
+            tree.directory(),
+            Style::from(&config.style.finder_directory),
+        );
+        row.typed(&tree.typed.input, Style::new());
+        return Some(row);
     }
     let mut row = InputRow::default();
     row.label(" ", Style::new());
