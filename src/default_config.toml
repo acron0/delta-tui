@@ -545,6 +545,9 @@ root.renderer_themes = ["T"]
 
 picker.next = ["down", "ctrl+n"]
 picker.previous = ["up", "ctrl+p"]
+# In a finder, move the cursor down or up a page of the list or tree: its rows, less one.
+picker.page_down = ["pagedown"]
+picker.page_up = ["pageup"]
 picker.done = ["enter"]
 picker.cancel = ["esc", "ctrl+c"]
 # In theme mode, switch between the one row showing the theme on screen and the

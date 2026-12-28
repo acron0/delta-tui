@@ -52,6 +52,10 @@ pub(crate) struct PickerBindingsConfig {
     #[serde(default)]
     pub previous: Vec<String>,
     #[serde(default)]
+    pub page_down: Vec<String>,
+    #[serde(default)]
+    pub page_up: Vec<String>,
+    #[serde(default)]
     pub done: Vec<String>,
     #[serde(default)]
     pub cancel: Vec<String>,
@@ -797,6 +801,8 @@ impl From<&SymbolStyleConfigEntry> for Style {
 pub struct PickerBindings {
     pub next: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub previous: Vec<Vec<(KeyModifiers, KeyCode)>>,
+    pub page_down: Vec<Vec<(KeyModifiers, KeyCode)>>,
+    pub page_up: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub done: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub cancel: Vec<Vec<(KeyModifiers, KeyCode)>>,
     pub toggle_list: Vec<Vec<(KeyModifiers, KeyCode)>>,
@@ -812,6 +818,8 @@ impl PickerBindings {
     ) -> Self {
         let next = parse_picker_keys(&config.next, "next", bad_bindings);
         let previous = parse_picker_keys(&config.previous, "previous", bad_bindings);
+        let page_down = parse_picker_keys(&config.page_down, "page_down", bad_bindings);
+        let page_up = parse_picker_keys(&config.page_up, "page_up", bad_bindings);
         let done = parse_picker_keys(&config.done, "done", bad_bindings);
         let cancel = parse_picker_keys(&config.cancel, "cancel", bad_bindings);
         let toggle_list = parse_picker_keys(&config.toggle_list, "toggle_list", bad_bindings);
@@ -822,6 +830,8 @@ impl PickerBindings {
         Self {
             next,
             previous,
+            page_down,
+            page_up,
             done,
             cancel,
             toggle_list,

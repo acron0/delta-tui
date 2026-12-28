@@ -113,6 +113,8 @@ fn finder_keys(app: &App, finder: &super::Finder) -> Vec<(String, String)> {
     for (combos, what) in [
         (&bindings.next, "move the cursor down"),
         (&bindings.previous, "move the cursor up"),
+        (&bindings.page_down, "move the cursor down a page"),
+        (&bindings.page_up, "move the cursor up a page"),
         (
             &bindings.next_stop,
             "move the text cursor to the next of the search pattern and the filter",

@@ -149,12 +149,22 @@ impl Tree {
 
     /// Move the cursor down, stopping at the last row.
     pub(crate) fn next(&mut self) {
-        self.move_to((self.cursor + 1).min(self.rows.len().saturating_sub(1)));
+        self.down(1);
     }
 
     /// Move the cursor up, stopping at the first row.
     pub(crate) fn previous(&mut self) {
-        self.move_to(self.cursor.saturating_sub(1));
+        self.up(1);
+    }
+
+    /// Move the cursor `n` rows down, stopping at the last.
+    pub(crate) fn down(&mut self, n: usize) {
+        self.move_to((self.cursor + n).min(self.rows.len().saturating_sub(1)));
+    }
+
+    /// Move the cursor `n` rows up, stopping at the first.
+    pub(crate) fn up(&mut self, n: usize) {
+        self.move_to(self.cursor.saturating_sub(n));
     }
 
     fn move_to(&mut self, cursor: usize) {

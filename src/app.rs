@@ -1943,6 +1943,11 @@ impl App {
                 picker.next();
             } else if bindings.previous.iter().any(|b| b == &key_combo) {
                 picker.previous();
+            } else if [&bindings.page_down, &bindings.page_up]
+                .iter()
+                .any(|keys| keys.contains(&key_combo))
+            {
+                // Paging is for a finder's list; this picker's columns and one row have no pages.
             } else if bindings.done.iter().any(|b| b == &key_combo) {
                 picker.done();
             } else if bindings.cancel.iter().any(|b| b == &key_combo) {

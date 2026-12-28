@@ -284,6 +284,7 @@ A key means the same thing in every app: left and right move the text cursor, as
 | enter | the app's main action when the list is the line's output (in files and search the file view; on a directory in the tree, fold or unfold); otherwise run the line |
 | esc, ctrl+c | close |
 | up/down, ctrl+p/ctrl+n | move the cursor |
+| pageup/pagedown (fn+up/fn+down on a Mac) | move the cursor a page of the list or tree, its rows less one, as in fzf; the modal picker ignores them |
 | alt+up/alt+down | history of lines, kept per repository |
 | ctrl+a, ctrl+e, ctrl+k, … | readline editing, as in every text input |
 | tab, shift+tab | in live mode, the text cursor to the next or previous tab stop |

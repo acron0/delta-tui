@@ -38,6 +38,8 @@ enum Shared {
     PreviousStop,
     Next,
     Previous,
+    PageDown,
+    PageUp,
     Cancel,
     Done,
 }
@@ -50,6 +52,8 @@ fn shared(bindings: &PickerBindings, combo: &KeyCombo) -> Option<Shared> {
         (&bindings.previous_stop, Shared::PreviousStop),
         (&bindings.next, Shared::Next),
         (&bindings.previous, Shared::Previous),
+        (&bindings.page_down, Shared::PageDown),
+        (&bindings.page_up, Shared::PageUp),
         (&bindings.cancel, Shared::Cancel),
         (&bindings.done, Shared::Done),
     ]
@@ -93,6 +97,14 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
         Some(Shared::PreviousStop) => finder.move_to_stop(true),
         Some(Shared::Next) => finder.list.next(),
         Some(Shared::Previous) => finder.list.previous(),
+        Some(Shared::PageDown) => {
+            let page = page(app, term)?;
+            finder_mut(app).unwrap().list.down(page);
+        }
+        Some(Shared::PageUp) => {
+            let page = page(app, term)?;
+            finder_mut(app).unwrap().list.up(page);
+        }
         Some(Shared::Cancel) => close(app)?,
         Some(Shared::Done) if matches!(finder.source, Source::Chooser(_)) => {
             choose_selected(app, term)?
@@ -116,6 +128,14 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
         },
     }
     Ok(())
+}
+
+/// How far pagedown and pageup move the cursor: the list's rows, less one, as in fzf.
+fn page(app: &App, term: &Term) -> Res<usize> {
+    let size = term.size().map_err(crate::error::Error::Term)?;
+    let below = crate::ui::panels_height(&app.state, size);
+    let (list_rows, _) = super::rows(size.1, below);
+    Ok((list_rows as usize).saturating_sub(1).max(1))
 }
 
 /// enter: the app's main `action` on the selected item once the list is the line's output, and
@@ -151,6 +171,14 @@ fn handle_tree_key(
         Some(Shared::ToggleTree) => finder.toggle_tree(),
         Some(Shared::Next) => tree.next(),
         Some(Shared::Previous) => tree.previous(),
+        Some(Shared::PageDown) => {
+            let page = page(app, term)?;
+            finder_mut(app).unwrap().tree.as_mut().unwrap().down(page);
+        }
+        Some(Shared::PageUp) => {
+            let page = page(app, term)?;
+            finder_mut(app).unwrap().tree.as_mut().unwrap().up(page);
+        }
         Some(Shared::Cancel) => close(app)?,
         // left never closes a finder: at the top it stays.
         _ if key.code == KeyCode::Left && plain => {

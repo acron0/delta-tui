@@ -736,12 +736,22 @@ impl List {
 
     /// Move the cursor down, stopping at the last item, as fzf does.
     pub(crate) fn next(&mut self) {
-        self.cursor = (self.cursor + 1).min(self.matched_count().saturating_sub(1));
+        self.down(1);
     }
 
     /// Move the cursor up, stopping at the first item.
     pub(crate) fn previous(&mut self) {
-        self.cursor = self.cursor.saturating_sub(1);
+        self.up(1);
+    }
+
+    /// Move the cursor `n` items down, stopping at the last.
+    pub(crate) fn down(&mut self, n: usize) {
+        self.cursor = (self.cursor + n).min(self.matched_count().saturating_sub(1));
+    }
+
+    /// Move the cursor `n` items up, stopping at the first.
+    pub(crate) fn up(&mut self, n: usize) {
+        self.cursor = self.cursor.saturating_sub(n);
     }
 
     /// The first matching item of `rows` shown, scrolled as little as keeps the cursor in view
