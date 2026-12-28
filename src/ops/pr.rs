@@ -613,7 +613,11 @@ pub(crate) fn file_screen(
 /// `path` without the `\\?\` that canonicalizing a path gives it on Windows, where it is a
 /// drive's path, as few programs a `visit-command` runs take it.
 fn without_verbatim_prefix(path: &std::path::Path) -> std::path::PathBuf {
-    path.to_path_buf()
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => std::path::PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
 }
 
 /// Run `visit-command` for a visit to `disk_path` at `line`, in `dir`, without waiting for it.
@@ -624,6 +628,7 @@ fn run_visit_command(
     dir: std::path::PathBuf,
 ) {
     let path = std::fs::canonicalize(disk_path).unwrap_or_else(|_| disk_path.to_path_buf());
+    let path = without_verbatim_prefix(&path);
     let location = match line {
         Some(line) => format!("{}:{line}", path.display()),
         None => path.display().to_string(),
