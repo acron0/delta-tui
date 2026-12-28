@@ -1027,9 +1027,16 @@ fn a_key_that_edits_opens_the_editor_on_a_file_in_the_tree() {
     assert!(edited(&app), "{}", ctx.redact_buffer());
 }
 
-/// In the tree, nothing is typed: its input row is empty, and letters do nothing.
+/// The tree's input row, without the box around it: the directory a path typed is in, then what
+/// is typed, with the text cursor.
+fn tree_input(ctx: &TestContext) -> String {
+    ctx.finder().input.trim().to_owned()
+}
+
+/// In the tree, nothing typed, the input row is empty; typing starts a path in the directory of
+/// the selected file, which the row shows before what is typed.
 #[test]
-fn typing_in_the_tree_does_nothing() {
+fn typing_in_the_tree_starts_a_path_in_the_selected_files_directory() {
     let mut ctx = setup_clone!();
     let mut app = tree_files(&mut ctx);
     let before = tree_at_a(&mut ctx, &mut app);
@@ -1039,7 +1046,287 @@ fn typing_in_the_tree_does_nothing() {
 
     let after = ctx.finder();
     assert_eq!(tree_rows(&after), tree_rows(&before));
-    assert_eq!(after.input.trim(), "", "{after:#?}");
+    assert_eq!(tree_input(&ctx), "a/zx█");
+}
+
+/// On a directory, a path typed starts in it; moving the cursor changes the directory and keeps
+/// what is typed.
+#[test]
+fn a_path_typed_in_the_tree_starts_in_the_selected_directory() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("new"));
+    assert_eq!(tree_input(&ctx), "a/new█");
+
+    ctx.update(&mut app, keys("<up><up>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "b/");
+    assert_eq!(tree_input(&ctx), "a/b/new█");
+
+    ctx.update(&mut app, keys("<down><down><down>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "top.txt");
+    assert_eq!(tree_input(&ctx), "new█");
+}
+
+/// What is typed in the tree is edited with readline's keys, as every text input is.
+#[test]
+fn a_path_typed_in_the_tree_is_edited_with_readline_keys() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("one two<ctrl+w>three<ctrl+a>X<ctrl+e>Y"));
+    assert_eq!(tree_input(&ctx), "a/Xone threeY█");
+
+    ctx.update(&mut app, keys("<alt+b><backspace>"));
+    assert_eq!(tree_input(&ctx), "a/XonethreeY");
+
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>"));
+    assert_eq!(tree_input(&ctx), "");
+    assert!(ctx.shows_finder());
+    assert!(ctx.finder().state().tree);
+}
+
+/// With a path typed, left and right move the text cursor, as in any text field, and fold
+/// nothing; with nothing typed, they fold and unfold.
+#[test]
+fn left_and_right_move_the_text_cursor_in_a_path_typed_in_the_tree() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    let before = tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("ab<left>X<right>Y"));
+    let finder = ctx.finder();
+    assert_eq!(tree_input(&ctx), "a/aXbY█");
+    assert_eq!(tree_rows(&finder), tree_rows(&before));
+    assert_eq!(finder.selected().unwrap(), "z.txt");
+
+    ctx.update(&mut app, keys("<ctrl+u><left>"));
+    assert_eq!(ctx.finder().selected().unwrap(), "a/");
+    ctx.update(&mut app, keys("<left>"));
+    assert_eq!(tree_rows(&ctx.finder()), ["a/", "top.txt"]);
+    ctx.update(&mut app, keys("<right>"));
+    assert_eq!(tree_rows(&ctx.finder()), tree_rows(&before));
+}
+
+/// esc clears a path typed in the tree, and with nothing typed closes the finder.
+#[test]
+fn esc_clears_a_path_typed_in_the_tree_then_closes_the_finder() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("new<esc>"));
+    assert!(ctx.shows_finder());
+    assert_eq!(tree_input(&ctx), "");
+    assert_eq!(ctx.finder().selected().unwrap(), "z.txt");
+
+    ctx.update(&mut app, keys("<esc>"));
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+}
+
+/// ctrl+l goes back to the list as it was, and drops a path typed in the tree.
+#[test]
+fn ctrl_l_drops_a_path_typed_in_the_tree() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("new<ctrl+l>"));
+    let finder = ctx.finder();
+    assert!(!finder.state().tree);
+    assert_eq!(finder.filter(), "a/z.txt");
+
+    ctx.update(&mut app, keys("<ctrl+l>"));
+    assert!(ctx.finder().state().tree);
+    assert_eq!(tree_input(&ctx), "");
+}
+
+/// [`tree_files`] with `a/common-one.txt` and `a/common-two.txt` too.
+fn tree_files_in_common(ctx: &mut TestContext) -> App {
+    fs::create_dir_all(ctx.dir.join("a")).unwrap();
+    fs::write(ctx.dir.join("a").join("common-one.txt"), "one\n").unwrap();
+    fs::write(ctx.dir.join("a").join("common-two.txt"), "two\n").unwrap();
+    tree_files(ctx)
+}
+
+/// tab completes a path typed in the tree from what is on disk: the one entry it starts, a
+/// directory with its `/`.
+#[test]
+fn tab_completes_a_path_typed_in_the_tree_to_the_one_entry_it_starts() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files_in_common(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("y<tab>"));
+    assert_eq!(tree_input(&ctx), "a/y.txt█");
+
+    ctx.update(&mut app, keys("<ctrl+u>b<tab>"));
+    assert_eq!(tree_input(&ctx), "a/b/█");
+
+    ctx.update(&mut app, keys("<tab>"));
+    assert_eq!(tree_input(&ctx), "a/b/c.txt█");
+}
+
+/// tab completes as much as the entries a path starts have in common, then goes through them,
+/// round, and shift+tab goes back.
+#[test]
+fn tab_completes_what_entries_have_in_common_then_goes_through_them() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files_in_common(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    for (key, typed) in [
+        ("c<tab>", "a/common-█"),
+        ("<tab>", "a/common-one.txt█"),
+        ("<tab>", "a/common-two.txt█"),
+        ("<tab>", "a/common-one.txt█"),
+        ("<shift+tab>", "a/common-two.txt█"),
+        ("<shift+tab>", "a/common-one.txt█"),
+    ] {
+        ctx.update(&mut app, keys(key));
+        assert_eq!(tree_input(&ctx), typed, "{key}");
+    }
+}
+
+/// enter on a path typed that exists goes to it in the tree, unfolding the directories above it,
+/// and clears what is typed.
+#[test]
+fn enter_on_a_path_typed_that_exists_goes_to_it_in_the_tree() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("b/c.txt<enter>"));
+
+    let finder = ctx.finder();
+    assert!(ctx.shows_finder());
+    assert_eq!(
+        tree_rows(&finder),
+        ["a/", "  b/", "    c.txt", "  y.txt", "  z.txt", "top.txt"]
+    );
+    assert_eq!(finder.selected().unwrap(), "c.txt");
+    assert_eq!(tree_input(&ctx), "");
+}
+
+/// A path typed that exists but is not listed is shown, with its directory's entries on disk.
+#[test]
+fn enter_on_a_path_typed_that_is_not_listed_shows_it_in_the_tree() {
+    let mut ctx = setup_clone!();
+    fs::create_dir_all(ctx.dir.join("zz-other").join("deep")).unwrap();
+    fs::write(ctx.dir.join("zz-other").join("deep").join("thing.txt"), "").unwrap();
+    fs::write(ctx.dir.join("zz-other").join("deep").join("more.txt"), "").unwrap();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    // a/ folded, so that every row is shown, and on top.txt, at the top.
+    ctx.update(&mut app, keys("<left><left><down>"));
+
+    ctx.update(&mut app, keys("zz-other/deep/thing.txt<enter>"));
+
+    let finder = ctx.finder();
+    assert_eq!(
+        tree_rows(&finder),
+        [
+            "a/",
+            "zz-other/",
+            "  deep/",
+            "    more.txt",
+            "    thing.txt",
+            "top.txt"
+        ]
+    );
+    assert_eq!(finder.selected().unwrap(), "thing.txt");
+}
+
+/// enter on a path typed that does not exist creates the file, and the directories it is in, and
+/// opens it in the file view; coming back, the tree's cursor is on it.
+#[test]
+fn enter_on_a_new_path_typed_in_the_tree_creates_the_file_and_opens_it() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("x/y/zz-new.txt<enter>"));
+
+    let path = ctx.dir.join("a").join("x").join("y").join("zz-new.txt");
+    assert!(path.is_file());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "");
+    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert!(!edited(&app));
+
+    ctx.update(&mut app, keys("<left>"));
+    let finder = ctx.wait_for_finder(&mut app, |finder| {
+        finder.selected().as_deref() == Some("zz-new.txt")
+    });
+    assert!(finder.state().tree);
+    assert_eq!(tree_input(&ctx), "");
+}
+
+/// enter on a path typed that ends in `/` and does not exist creates that directory, and the
+/// tree shows it, unfolded, with the cursor on it.
+#[test]
+fn enter_on_a_new_path_typed_with_a_trailing_slash_creates_a_directory() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    // a/ folded, so that every row is shown, and on top.txt, at the top.
+    ctx.update(&mut app, keys("<left><left><down>"));
+
+    ctx.update(&mut app, keys("new-dir/sub/<enter>"));
+
+    assert!(ctx.dir.join("new-dir").join("sub").is_dir());
+    let finder = ctx.finder();
+    assert_eq!(tree_rows(&finder), ["a/", "new-dir/", "  sub/", "top.txt"]);
+    assert_eq!(finder.selected().unwrap(), "sub/");
+    assert_eq!(tree_input(&ctx), "");
+}
+
+/// A file that can't be created is not: the command log says why, and what is typed is kept.
+#[cfg(unix)]
+#[test]
+fn a_path_typed_in_the_tree_that_cant_be_created_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+    let dir = ctx.dir.join("a");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let writable = fs::write(dir.join("probe"), "").is_ok();
+
+    ctx.update(&mut app, keys("zz-new.txt<enter>"));
+    let screen = ctx.redact_buffer();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    if writable {
+        // As root, which writes in any directory.
+        return;
+    }
+
+    assert!(ctx.shows_finder(), "{screen}");
+    assert!(screen.contains("Couldn't create a/zz-new.txt:"), "{screen}");
+    assert_eq!(tree_input(&ctx), "a/zz-new.txt█");
+}
+
+/// enter with nothing typed does what it did: on a directory, unfolds or folds it.
+#[test]
+fn enter_with_nothing_typed_in_the_tree_unfolds_a_directory() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("<up><up><enter>"));
+    assert_eq!(
+        tree_rows(&ctx.finder()),
+        ["a/", "  b/", "    c.txt", "  y.txt", "  z.txt", "top.txt"]
+    );
+
+    ctx.update(&mut app, keys("<enter>"));
+    assert_eq!(
+        tree_rows(&ctx.finder()),
+        ["a/", "  b/", "  y.txt", "  z.txt", "top.txt"]
+    );
 }
 
 /// A directory has no preview: its entries are in the tree.
