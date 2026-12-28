@@ -124,6 +124,36 @@ fn an_apps_debounce_runs_the_source_once_for_keys_typed_within_it() {
     assert!(runs[0].args.ends_with("ab"), "{runs:#?}");
 }
 
+/// What a failed run said is about its line: once the line runs again, it goes, though the new
+/// run has listed nothing yet.
+#[test]
+fn a_failed_runs_message_goes_once_the_line_runs_again() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-source"));
+    let script = r#"if [ "$1" = bad ]; then echo oops >&2; exit 3; fi; echo "$1""#;
+    let source = shell_words::join(held.command(&["sh", "-c", script, "sh"])) + " {query}";
+    let mut app = init_with_app(&mut ctx, &[("source", &source)]);
+    held.release();
+    ctx.update(&mut app, keys(&KEY.to_string()));
+    ctx.update(&mut app, keys("bad"));
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder.list.iter().any(|row| row.contains("oops"))
+    });
+
+    held.hold();
+    ctx.update(&mut app, keys("<backspace><backspace><backspace>good"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    settle(&mut ctx, &mut app);
+    let finder = ctx.finder();
+    assert!(
+        !finder.list.iter().any(|row| row.contains("oops")),
+        "{finder:#?}"
+    );
+
+    held.release();
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["good"]);
+}
+
 /// An app defined only in a user's config, with the files app's definition, is the files app:
 /// built-in apps have nothing user apps cannot have.
 #[test]
