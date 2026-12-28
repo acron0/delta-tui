@@ -169,13 +169,20 @@ impl Finder {
         let Ok(parsed) = &self.parsed else {
             return;
         };
-        // The filter alone changed.
+        // The filter alone changed: the line runs what the list last ran.
         if self.listed.as_deref() == Some(parsed.command.as_str()) {
-            self.runs_live = true;
+            self.runs_live = self
+                .list
+                .job()
+                .is_some_and(|job| job.exec != run::Exec::Nothing);
             return;
         }
         if let Ok(job) = run::live(parsed, &self.app.source) {
-            self.runs_live = true;
+            // A line that runs nothing, as an empty one or an app's with nothing in place of its
+            // query, is not shown as running.
+            self.runs_live = job
+                .as_ref()
+                .is_some_and(|job| job.exec != run::Exec::Nothing);
             self.due = job.map(|job| (job, Instant::now() + self.app.debounce));
         }
     }

@@ -415,12 +415,9 @@ pub(crate) fn command_of(value: &str) -> Option<&str> {
     Some(command.trim())
 }
 
-/// What to say when an item of `app` lacks the field `name`, which `user`, its preview or a key,
-/// uses.
-pub(crate) fn missing_field(app: &str, user: &str, name: &str) -> String {
-    format!(
-        "This {app} item has no {name}, which its {user} uses: make {app}'s source print a {name}, or change its {user}"
-    )
+/// What to say when the key `key` uses the field `name`, which the row it is pressed on lacks.
+pub(crate) fn missing_field(key: &str, name: &str) -> String {
+    format!("{key} uses the row's {name}, and this row has none")
 }
 
 /// `template` with each `{name}` in it filled in with the field of that name, quoted for the

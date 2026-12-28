@@ -40,8 +40,6 @@ pub(crate) enum Wanted {
     File { path: String, line: Option<u32> },
     /// What `command` prints, rendered as markdown if `markdown`.
     Command { command: String, markdown: bool },
-    /// Why there is no preview.
-    Error(String),
 }
 
 impl Wanted {
@@ -52,15 +50,13 @@ impl Wanted {
         fields: &HashMap<String, String>,
         root: &Path,
     ) -> Option<Self> {
-        let missing = |name: String| Self::Error(app::missing_field(&app.name, "preview", &name));
+        // A row without a field the preview uses, as a row of another kind than the app expects
+        // may be (`ls -l`'s in files), has no preview.
         let (command, markdown) = match app.preview.as_ref()? {
             app::Preview::File { path, line } => {
-                let path = match app::fill(path, fields, false) {
-                    Ok(path) => path,
-                    Err(name) => return Some(missing(name)),
-                };
+                let path = app::fill(path, fields, false).ok()?;
                 let line = match line.as_ref().map(|line| app::fill(line, fields, false)) {
-                    Some(Err(name)) => return Some(missing(name)),
+                    Some(Err(_)) => return None,
                     Some(Ok(line)) => line.parse().ok(),
                     None => None,
                 };
@@ -73,10 +69,8 @@ impl Wanted {
             app::Preview::Markdown(command) => (command, true),
             app::Preview::Rows(command) => (command, false),
         };
-        Some(match app::fill(command, fields, true) {
-            Ok(command) => Self::Command { command, markdown },
-            Err(name) => missing(name),
-        })
+        let command = app::fill(command, fields, true).ok()?;
+        Some(Self::Command { command, markdown })
     }
 }
 
@@ -234,10 +228,6 @@ impl Preview {
             view,
             stale: false,
         };
-        if let Wanted::Error(message) = &wanted {
-            self.shown = Some(shown(View::Error(message.clone())));
-            return;
-        }
         if self
             .shown
             .as_ref()
@@ -318,7 +308,6 @@ impl Preview {
                     send(None, run_preview(&command, &root, markdown, &killer));
                 });
             }
-            Wanted::Error(_) => unreachable!("an error is shown without rendering"),
         }
     }
 

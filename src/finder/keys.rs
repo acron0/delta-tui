@@ -407,7 +407,7 @@ fn argument(
     root: &Path,
     app: &str,
 ) -> Result<String, String> {
-    let missing = |name: String| super::app::missing_field(app, &action.key, &name);
+    let missing = |name: String| super::app::missing_field(&action.key, &name);
     match &action.argument {
         Argument::Template(template) => super::app::fill(template, fields, true).map_err(missing),
         Argument::Command(command) => {
