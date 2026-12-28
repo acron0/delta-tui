@@ -386,6 +386,14 @@ impl Usage {
         }
         Ok(given.into_iter().map(|(name, _)| name).collect())
     }
+
+    /// Every option's names.
+    #[cfg(test)]
+    pub(crate) fn options(&self) -> impl Iterator<Item = &str> {
+        self.options
+            .iter()
+            .flat_map(|opt| opt.names.iter().map(String::as_str))
+    }
 }
 
 #[cfg(test)]

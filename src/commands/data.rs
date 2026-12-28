@@ -291,6 +291,77 @@ mod tests {
         );
     }
 
+    /// The text of `program`'s manual page `path`, if `man` can show it, without the
+    /// backspaces that embolden it.
+    #[cfg(target_os = "macos")]
+    fn manual(path: &str) -> Option<String> {
+        let output = std::process::Command::new("man")
+            .arg(path)
+            .env("MANPAGER", "cat")
+            .env("PAGER", "cat")
+            .output()
+            .ok()?;
+        let mut text = String::new();
+        for c in String::from_utf8_lossy(&output.stdout).chars() {
+            match c {
+                '\u{8}' => {
+                    text.pop();
+                }
+                c => text.push(c),
+            }
+        }
+        Some(text)
+    }
+
+    /// Whether `text`, a program's help, has `option`: a long option as itself, a short one as
+    /// a letter of a word starting with one `-`, which may bundle several (`[-Lclmw]`).
+    fn mentions(text: &str, option: &str) -> bool {
+        if option.starts_with("--") {
+            return crate::commands::tests::long_options(text)
+                .iter()
+                .any(|o| o == option);
+        }
+        let c = option.chars().nth(1).unwrap();
+        text.split(|c: char| c.is_whitespace() || "[]|,()".contains(c))
+            .any(|word| word.starts_with('-') && !word.starts_with("--") && word[1..].contains(c))
+    }
+
+    /// The models delta tui ships have only options the programs installed have: on PATH, and
+    /// on macOS BSD's in /usr/bin too, whose long options its manual pages give.
+    #[test]
+    fn the_shipped_models_have_only_options_the_installed_programs_have() {
+        let general: crate::config::GeneralConfig = figment::Figment::from(
+            <figment::providers::Toml as figment::providers::Format>::string(
+                crate::config::DEFAULT_CONFIG,
+            ),
+        )
+        .extract_inner("general")
+        .unwrap();
+        let (models, errors) = Models::of(&general.models);
+        assert_eq!(errors, Vec::<String>::new());
+        assert!(models.0.len() >= 7, "{:?}", models.0.keys());
+        for (program, model) in &models.0 {
+            let mut helps = vec![];
+            helps.extend(crate::commands::tests::help(program, &["--help"]));
+            #[cfg(target_os = "macos")]
+            {
+                let bsd = format!("/usr/bin/{program}");
+                if let Some(help) = crate::commands::tests::help(&bsd, &["--help"]) {
+                    let manual = manual(&format!("/usr/share/man/man1/{program}.1"));
+                    helps.push(help + &manual.unwrap_or_default());
+                }
+            }
+            for help in &helps {
+                let missing: Vec<&str> = model
+                    .usage
+                    .options()
+                    .filter(|option| !mentions(help, option))
+                    .collect();
+                assert!(missing.is_empty(), "{program} has no {missing:?}:\n{help}");
+            }
+        }
+    }
+
     #[test]
     fn a_model_that_cant_be_read_says_why() {
         for (lines, said) in [

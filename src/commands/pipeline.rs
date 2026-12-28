@@ -316,6 +316,42 @@ mod tests {
         }
     }
 
+    /// The filters delta tui ships, each keeping rows or making them text, with only the
+    /// options that GNU's and BSD's versions both have, and no files to read or write.
+    #[test]
+    fn the_shipped_filters_keep_rows_or_make_them_text() {
+        for (line, prints) in [
+            ("fd | sort -rn -k 2 -t :", Output::Paths),
+            ("fd | uniq -i", Output::Paths),
+            ("fd | head -n 2", Output::Paths),
+            ("fd | tail -n 2", Output::Paths),
+            ("fd | tail -n +2", Output::Paths),
+            ("fd | cut -d / -f 1", Output::Text),
+            ("fd | tr a-z A-Z", Output::Text),
+            ("fd | tr -d a", Output::Text),
+            ("fd | wc -l", Output::Text),
+        ] {
+            assert_eq!(output(line), prints, "{line}");
+        }
+        let unknown = |program: &str, option: &str| {
+            Err(Unpiped::Stage(Unchecked::UnknownOption {
+                program: program.to_owned(),
+                option: option.to_owned(),
+            }))
+        };
+        let argument = |program: &str, argument: &str| {
+            Err(Unpiped::Stage(Unchecked::UnknownArgument {
+                program: program.to_owned(),
+                argument: argument.to_owned(),
+            }))
+        };
+        assert_eq!(checked("fd | tail -f"), unknown("tail", "-f"));
+        assert_eq!(checked("fd | uniq -c"), unknown("uniq", "-c"));
+        assert_eq!(checked("fd | uniq a b"), argument("uniq", "a"));
+        assert_eq!(checked("fd | sort x"), argument("sort", "x"));
+        assert_eq!(checked("fd | wc x"), argument("wc", "x"));
+    }
+
     #[test]
     fn a_stage_that_wont_run_says_why() {
         for (line, why) in [
