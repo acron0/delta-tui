@@ -1,14 +1,15 @@
 //! A finder's preview of its selected item, rendered on another thread, so that the finder never
 //! waits for it. A preview that arrives for an item the cursor has left is kept for when the
 //! cursor comes back, but not shown, and the last preview stays on screen until the next one
-//! arrives.
+//! arrives, or, if that takes longer than [`crate::term::BUSY_DELAY`], until then a spinner and
+//! what is being run.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use crate::{
     diff_renderer::Killer,
@@ -43,6 +44,14 @@ pub(crate) enum Wanted {
 }
 
 impl Wanted {
+    /// What is run to make the preview: its command, or the file's path.
+    pub(crate) fn what(&self) -> &str {
+        match self {
+            Self::File { path, .. } => path,
+            Self::Command { command, .. } => command,
+        }
+    }
+
     /// What the preview of `app`, if it has one, shows for the item with `fields`, its paths from
     /// `root`; none for a directory.
     pub(crate) fn of(
@@ -129,6 +138,7 @@ struct Pending {
     /// Which render it is, so that what a render killed sends is not taken for a later one's.
     generation: u64,
     killer: Killer,
+    started: Instant,
 }
 
 impl Drop for Pending {
@@ -192,6 +202,17 @@ impl Preview {
     /// Whether a preview is being rendered.
     pub(crate) fn is_pending(&self) -> bool {
         self.pending.is_some()
+    }
+
+    /// What is being rendered for the selected item, once it has taken longer than
+    /// [`crate::term::BUSY_DELAY`], while what is on screen, if anything, is another item's.
+    pub(crate) fn loading(&self) -> Option<&Wanted> {
+        let pending = self.pending.as_ref()?;
+        let another = self
+            .shown
+            .as_ref()
+            .is_none_or(|shown| shown.wanted != pending.wanted);
+        (another && pending.started.elapsed() >= crate::term::BUSY_DELAY).then_some(&pending.wanted)
     }
 
     /// Render `wanted` again when it is next wanted, showing it as it is until then.
@@ -266,6 +287,7 @@ impl Preview {
             stamp: now,
             generation,
             killer: killer.clone(),
+            started: Instant::now(),
         });
         let sender = self.sender.clone();
         let root = self.root.clone();

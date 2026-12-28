@@ -120,6 +120,25 @@ fn ui_finder(
         // The preview takes its rows whatever it draws, so that the list stays at the bottom.
         layout.col(opts(), |layout| {
             let drawn = match finder.preview.view() {
+                _ if let Some(loading) = finder.preview.loading() => {
+                    layout.row(opts(), |layout| {
+                        layout_span(
+                            layout,
+                            (
+                                format!("{} ", crate::ui::cmd_log::spinner()).into(),
+                                Style::from(&state.config.style.info_msg),
+                            ),
+                        );
+                        layout_span(
+                            layout,
+                            (
+                                loading.what().to_owned().into(),
+                                Style::from(&state.config.style.command),
+                            ),
+                        );
+                    });
+                    1
+                }
                 Some(crate::finder::View::Screen(screen)) => {
                     screen::layout_screen(layout, screen, !finder.preview.is_at_a_line());
                     screen.rows_drawn()

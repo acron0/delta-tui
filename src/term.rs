@@ -44,7 +44,7 @@ pub(crate) fn take_turn(turns: &Mutex<u64>) -> MutexGuard<'_, u64> {
 }
 
 /// How long gitu can be busy before it says what with.
-const BUSY_DELAY: Duration = Duration::from_millis(200);
+pub(crate) const BUSY_DELAY: Duration = Duration::from_millis(200);
 
 /// A spinner saying what gitu is busy with, drawn from a thread of its own, since gitu's own
 /// thread is busy and can't draw: on the terminal's last row, from [`BUSY_DELAY`] on, until gitu
