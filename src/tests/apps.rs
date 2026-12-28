@@ -928,3 +928,43 @@ fn a_slow_preview_shows_a_spinner_and_its_command_until_it_arrives() {
         finder.preview.first().map(|row| row.trim()) == Some("preview of two")
     });
 }
+
+/// Moving from an item whose preview is slow to one whose preview is cached shows the cached one
+/// at once.
+#[test]
+fn moving_from_a_slow_preview_to_a_cached_one_shows_the_cached_one() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-preview"));
+    let preview = format!(
+        "rows {} preview of {{text}}",
+        shell_words::join(held.command(&["echo"]))
+    );
+    let mut app = init_with_app(
+        &mut ctx,
+        &[
+            ("source", &printing(&["one", "two"])),
+            ("preview", &preview),
+        ],
+    );
+    held.release();
+    open(&mut ctx, &mut app, 2);
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder.preview.first().map(|row| row.trim()) == Some("preview of one")
+    });
+    held.hold();
+    ctx.update(&mut app, keys("<down>"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    std::thread::sleep(Duration::from_millis(300));
+    settle(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("<up>"));
+    settle(&mut ctx, &mut app);
+
+    let finder = ctx.finder();
+    assert_eq!(
+        finder.preview.first().map(|row| row.trim()),
+        Some("preview of one"),
+        "{}",
+        finder.preview_text()
+    );
+}
