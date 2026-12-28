@@ -1,11 +1,15 @@
 //! The tree presentation of a finder's list of paths, as file explorers show one: the top
 //! directory's entries, directories first, each directory unfolded in place, its entries
-//! indented under it.
+//! indented under it. A directory's entries are those the list leads to; a directory with none,
+//! listed itself, as `ls` lists one, shows its entries on disk, read as it is unfolded.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 pub(crate) struct Tree {
+    /// The directory the paths are from.
+    root: PathBuf,
     /// The directories unfolded, as paths ending in `/`.
     unfolded: BTreeSet<String>,
     /// The rows shown: the entries of the top directory and of each directory unfolded.
@@ -42,9 +46,39 @@ struct Dir {
     files: BTreeSet<String>,
 }
 
+impl Dir {
+    fn is_empty(&self) -> bool {
+        self.dirs.is_empty() && self.files.is_empty()
+    }
+
+    /// The entries of `dir` on disk, all but `.git`, as the files app lists them.
+    fn read(dir: &Path) -> std::io::Result<Self> {
+        let mut read = Self::default();
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == ".git" {
+                continue;
+            }
+            let kind = entry.file_type()?;
+            if kind.is_dir() || (kind.is_symlink() && entry.path().is_dir()) {
+                read.dirs.insert(name, Self::default());
+            } else {
+                read.files.insert(name);
+            }
+        }
+        Ok(read)
+    }
+}
+
 impl Tree {
-    /// The tree of `paths` unfolded down to `path`, with the cursor on it.
-    pub(crate) fn at<'a>(path: &str, paths: impl Iterator<Item = &'a str>) -> Self {
+    /// The tree of `paths`, which are from `root`, unfolded down to `path`, with the cursor on
+    /// it, and what could not be read of the directories unfolded.
+    pub(crate) fn at<'a>(
+        path: &str,
+        paths: impl Iterator<Item = &'a str>,
+        root: PathBuf,
+    ) -> (Self, Vec<String>) {
         let mut unfolded = BTreeSet::new();
         let mut at = 0;
         while let Some(slash) = path[at..].find('/') {
@@ -52,24 +86,30 @@ impl Tree {
             unfolded.insert(path[..at].to_owned());
         }
         let mut tree = Self {
+            root,
             unfolded,
             rows: vec![],
             cursor: 0,
             offset: Cell::new(0),
         };
-        tree.make_rows(paths, Some(path.to_owned()));
-        tree
+        let unreadable = tree.make_rows(paths, Some(path.to_owned()));
+        (tree, unreadable)
     }
 
-    /// Make the rows from `paths`, keeping the cursor on the entry it was on.
-    pub(crate) fn refresh<'a>(&mut self, paths: impl Iterator<Item = &'a str>) {
+    /// Make the rows from `paths`, keeping the cursor on the entry it was on. Returns what could
+    /// not be read of the directories unfolded.
+    pub(crate) fn refresh<'a>(&mut self, paths: impl Iterator<Item = &'a str>) -> Vec<String> {
         let selected = self.selected_path();
-        self.make_rows(paths, selected);
+        self.make_rows(paths, selected)
     }
 
     /// Make the rows from `paths`, with the cursor on `selected` if it is one of them, else on
-    /// the row it was on.
-    fn make_rows<'a>(&mut self, paths: impl Iterator<Item = &'a str>, selected: Option<String>) {
+    /// the row it was on. Returns what could not be read of the directories unfolded.
+    fn make_rows<'a>(
+        &mut self,
+        paths: impl Iterator<Item = &'a str>,
+        selected: Option<String>,
+    ) -> Vec<String> {
         let mut top = Dir::default();
         for path in paths {
             let mut dir = &mut top;
@@ -95,28 +135,63 @@ impl Tree {
             }
         }
         self.rows.clear();
-        self.push_rows(&top, "", 0);
+        let mut unreadable = vec![];
+        self.push_rows(&top, "", 0, true, &mut unreadable);
         if let Some(at) =
             selected.and_then(|selected| self.rows.iter().position(|row| row.path == selected))
         {
             self.cursor = at;
         }
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
+        unreadable
     }
 
-    fn push_rows(&mut self, dir: &Dir, prefix: &str, depth: usize) {
-        for (name, sub) in &dir.dirs {
+    /// Push the rows of `dir`'s entries, whose paths start with `prefix`. A listed file that is
+    /// a directory on disk, as `ls` lists one, is that directory; an unfolded directory with no
+    /// entries listed shows its entries on disk.
+    fn push_rows(
+        &mut self,
+        dir: &Dir,
+        prefix: &str,
+        depth: usize,
+        listed: bool,
+        unreadable: &mut Vec<String>,
+    ) {
+        let mut dirs: BTreeMap<&str, Option<&Dir>> = dir
+            .dirs
+            .iter()
+            .map(|(name, sub)| (name.as_str(), Some(sub)))
+            .collect();
+        let mut files = vec![];
+        for name in &dir.files {
+            if dir.dirs.contains_key(name) {
+                continue;
+            }
+            if listed && self.root.join(format!("{prefix}{name}")).is_dir() {
+                dirs.insert(name, None);
+            } else {
+                files.push(name);
+            }
+        }
+        for (name, sub) in dirs {
             let path = format!("{prefix}{name}/");
             let unfolded = self.unfolded.contains(&path);
             self.rows.push(Row {
                 path: path.clone(),
                 depth,
             });
-            if unfolded {
-                self.push_rows(sub, &path, depth + 1);
+            if !unfolded {
+                continue;
+            }
+            match sub.filter(|sub| !sub.is_empty()) {
+                Some(sub) => self.push_rows(sub, &path, depth + 1, listed, unreadable),
+                None => match Dir::read(&self.root.join(&path)) {
+                    Ok(read) => self.push_rows(&read, &path, depth + 1, false, unreadable),
+                    Err(error) => unreadable.push(format!("Couldn't read {path}: {error}")),
+                },
             }
         }
-        for name in &dir.files {
+        for name in files {
             self.rows.push(Row {
                 path: format!("{prefix}{name}"),
                 depth,
@@ -243,7 +318,7 @@ mod tests {
     #[test]
     fn a_directory_listed_among_the_paths_is_shown_once() {
         let paths = ["bench/", "bench/bench-history"];
-        let tree = Tree::at("bench/bench-history", paths.into_iter());
+        let (tree, _) = Tree::at("bench/bench-history", paths.into_iter(), PathBuf::new());
         let rows: Vec<&str> = tree.rows().iter().map(|row| row.path.as_str()).collect();
         assert_eq!(rows, ["bench/", "bench/bench-history"]);
     }
@@ -252,7 +327,7 @@ mod tests {
     #[test]
     fn an_absolute_path_is_under_the_root_directory() {
         let paths = ["/a/x", "/y", "z"];
-        let tree = Tree::at("/a/x", paths.into_iter());
+        let (tree, _) = Tree::at("/a/x", paths.into_iter(), PathBuf::new());
         let rows: Vec<&str> = tree.rows().iter().map(|row| row.path.as_str()).collect();
         assert_eq!(rows, ["/", "/a/", "/a/x", "/y", "z"]);
         assert_eq!(tree.selected_path().as_deref(), Some("/a/x"));

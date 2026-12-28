@@ -92,7 +92,10 @@ pub(crate) fn handle_key(app: &mut App, term: &mut Term, key: KeyEvent) -> Res<(
         return Ok(());
     }
     match shared {
-        Some(Shared::ToggleTree) => finder.toggle_tree(),
+        Some(Shared::ToggleTree) => {
+            let unreadable = finder.toggle_tree();
+            say_unreadable(app, unreadable);
+        }
         Some(Shared::NextStop) => finder.move_to_stop(false),
         Some(Shared::PreviousStop) => finder.move_to_stop(true),
         Some(Shared::Next) => finder.list.next(),
@@ -142,6 +145,12 @@ fn page(app: &App, term: &Term) -> Res<usize> {
 /// otherwise the line run.
 fn enter(app: &mut App, term: &mut Term, action: Option<Action>) -> Res<()> {
     let finder = finder_mut(app).unwrap();
+    // A directory has no file to open: the tree shows it, unfolded.
+    if finder.is_current() && finder.selected_is_directory() {
+        let unreadable = finder.toggle_tree();
+        say_unreadable(app, unreadable);
+        return Ok(());
+    }
     if finder.is_current() {
         return match action {
             Some(action) => act(app, term, action),
@@ -167,41 +176,65 @@ fn handle_tree_key(
     let tree = finder.tree.as_mut().unwrap();
     let on_dir = tree.selected().is_some_and(Row::is_dir);
     let plain = key.modifiers == KeyModifiers::NONE;
-    match shared {
+    let unreadable = match shared {
         Some(Shared::ToggleTree) => finder.toggle_tree(),
-        Some(Shared::Next) => tree.next(),
-        Some(Shared::Previous) => tree.previous(),
+        Some(Shared::Next) => {
+            tree.next();
+            vec![]
+        }
+        Some(Shared::Previous) => {
+            tree.previous();
+            vec![]
+        }
         Some(Shared::PageDown) => {
             let page = page(app, term)?;
             finder_mut(app).unwrap().tree.as_mut().unwrap().down(page);
+            vec![]
         }
         Some(Shared::PageUp) => {
             let page = page(app, term)?;
             finder_mut(app).unwrap().tree.as_mut().unwrap().up(page);
+            vec![]
         }
-        Some(Shared::Cancel) => close(app)?,
+        Some(Shared::Cancel) => {
+            close(app)?;
+            vec![]
+        }
         // left never closes a finder: at the top it stays.
         _ if key.code == KeyCode::Left && plain => {
             if tree.go_out() {
-                finder.refresh_tree();
+                finder.refresh_tree()
+            } else {
+                vec![]
             }
         }
         _ if on_dir && key.code == KeyCode::Right && plain => {
             if tree.go_in() {
-                finder.refresh_tree();
+                finder.refresh_tree()
+            } else {
+                vec![]
             }
         }
         Some(Shared::Done) if on_dir => {
             tree.toggle();
-            finder.refresh_tree();
+            finder.refresh_tree()
         }
         _ => {
             if let Some(action) = action.filter(|_| !on_dir) {
                 act(app, term, action)?;
             }
+            vec![]
         }
-    }
+    };
+    say_unreadable(app, unreadable);
     Ok(())
+}
+
+/// Say what could not be read of the directories the tree unfolded.
+fn say_unreadable(app: &mut App, unreadable: Vec<String>) {
+    for error in unreadable {
+        app.display_error(error);
+    }
 }
 
 /// The mouse, with mouse support: the wheel over the preview scrolls it, and over the list moves

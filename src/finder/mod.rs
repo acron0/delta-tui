@@ -365,32 +365,53 @@ impl Finder {
     }
 
     /// Switch between the list and the tree, changing how the files are gone through but not
-    /// which is selected.
-    fn toggle_tree(&mut self) {
+    /// which is selected. Returns what could not be read of the directories unfolded.
+    fn toggle_tree(&mut self) -> Vec<String> {
         if let Some(tree) = self.tree.take() {
-            // Back in the list, on the file the tree's cursor is on.
-            if let Some(path) = tree.selected_path().filter(|path| !path.ends_with('/')) {
+            // Back in the list, on the entry the tree's cursor is on, if the list has it.
+            if let Some(path) = tree.selected_path() {
                 self.list.select(&path);
+                if let Some(dir) = path.strip_suffix('/') {
+                    self.list.select(dir);
+                }
             }
-            return;
+            return vec![];
         }
         // The tree is of the files the rows lead to.
         if !matches!(self.list.kind(), Some(Kind::Paths | Kind::Matches)) {
-            return;
+            return vec![];
         }
-        let Some(path) = self.list.selected_item().map(|item| item.path().to_owned()) else {
-            return;
+        let Some(mut path) = self.list.selected_item().map(|item| item.path().to_owned()) else {
+            return vec![];
         };
-        // Not moving anywhere: the tree unfolded down to the selected file, on it.
-        self.tree = Some(Tree::at(&path, self.list.paths()));
+        if !path.ends_with('/') && self.root.join(&path).is_dir() {
+            path.push('/');
+        }
+        // Not moving anywhere: the tree unfolded down to the selected entry, on it.
+        let (tree, unreadable) = Tree::at(&path, self.list.paths(), self.root.clone());
+        self.tree = Some(tree);
         self.tree_of = self.list.version();
+        unreadable
     }
 
-    /// Make the tree's entries again from the list.
-    fn refresh_tree(&mut self) {
+    /// Whether the selected item is a directory the tree can show, which enter unfolds there,
+    /// having no file to open.
+    fn selected_is_directory(&self) -> bool {
+        self.tree.is_none()
+            && matches!(self.list.kind(), Some(Kind::Paths | Kind::Matches))
+            && self
+                .list
+                .selected_item()
+                .is_some_and(|item| self.root.join(item.path()).is_dir())
+    }
+
+    /// Make the tree's entries again from the list. Returns what could not be read of the
+    /// directories unfolded.
+    fn refresh_tree(&mut self) -> Vec<String> {
         self.tree_of = self.list.version();
-        if let Some(tree) = &mut self.tree {
-            tree.refresh(self.list.paths());
+        match &mut self.tree {
+            Some(tree) => tree.refresh(self.list.paths()),
+            None => vec![],
         }
     }
 
@@ -497,6 +518,7 @@ pub(crate) fn update(app: &mut App, term: &Term, settled: bool) -> Res<()> {
         finder.run_if_due(false);
     }
     finder.list.tick();
+    // What can't be read of a directory was said as it was unfolded.
     if finder.tree.is_some() && finder.tree_of != finder.list.version() {
         finder.refresh_tree();
     }
