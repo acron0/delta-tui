@@ -304,7 +304,8 @@ preview = "file {file} {line}"
 enter = "open {file} {line}"
 "ctrl+r" = "op replace"
 
-# `,` opens search.
+# `,` opens search. Its query is a word of the command, as in the shell, so a pattern starting
+# with `-` is read as an option: give it after `-e`, as in `rg -e -foo`.
 [general.apps.search]
 query = "."
 preview = "file {file} {line}"

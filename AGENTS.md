@@ -242,7 +242,7 @@ Taking part in a Slack thread from delta tui, or sending comments on a Notion pa
 
 | app | opened by | lists | preview | keys |
 |-|-|-|-|-|
-| search | `,`; `delta tui --app search`; `delta tui rg\|git grep\|grep\|fd …` or `-- <command>`; `git grep` paged by delta tui; grep output piped in | `rg -e {query}`, else `git grep -n --untracked -e {query}`, starting with the query `.`, selected; rows drawn by delta | the file at the line, highlighted (`--highlight-lines`) | enter: file view at the line; ctrl+r: replace every match (rg only) |
+| search | `,`; `delta tui --app search`; `delta tui rg\|git grep\|grep\|fd …` or `-- <command>`; `git grep` paged by delta tui; grep output piped in | `rg {query}`, else `git grep -n --untracked {query}`, starting with the query `.`, selected (a pattern starting with `-` is an option, as in the shell: `-e -foo`); rows drawn by delta | the file at the line, highlighted (`--highlight-lines`) | enter: file view at the line; ctrl+r: replace every match (rg only) |
 | files | `.`; `delta tui --app files`; paths piped in | `fd --type file --hidden --exclude .git`, else `find` (on Windows `git ls-files`) | the file | enter: file view, or in the tree right unfolds a directory; left in the tree: fold, or the directory above; ctrl+l: list or tree, without moving off the selected file; ctrl+r: replace every match (rg only) |
 | prs | a feature key | `gh pr list` | the PR's description | enter: check it out here and open its review; ctrl+o: on GitHub |
 | issues | a feature key | `gh issue list --search {query}` | the issue and its comments | enter: a markdown copy in `<git common dir>/delta/issues/` in the file view; ctrl+o: on GitHub |

@@ -381,9 +381,9 @@ pub(crate) fn chosen_sources(installed: impl Fn(&str) -> bool) -> BTreeMap<Strin
         "find . -type f -not -path './.git/*'"
     };
     let search = if installed("rg") {
-        "rg -e {query}"
+        "rg {query}"
     } else {
-        "git grep -n --untracked -e {query}"
+        "git grep -n --untracked {query}"
     };
     BTreeMap::from([
         ("files".to_owned(), files.to_owned()),
