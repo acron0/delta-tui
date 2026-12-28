@@ -51,6 +51,30 @@ fn an_apps_line_is_its_command_and_the_filter_and_is_live() {
     );
 }
 
+/// A line that runs as it is edited is boxed in heavy lines, and one that won't run in light ones,
+/// so that the two differ whatever the colours.
+#[test]
+fn a_line_that_runs_live_is_boxed_in_heavy_lines_and_one_that_wont_in_light_ones() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains('┏') && screen.contains("┃ ls zz-one.txt") && screen.contains('┗'),
+        "{screen}"
+    );
+    assert!(!screen.contains('╭'), "{screen}");
+
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>touch zz-made"));
+    settle(&mut ctx, &mut app);
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains('╭') && screen.contains("│ touch zz-made") && screen.contains('╰'),
+        "{screen}"
+    );
+    assert!(!screen.contains('┏'), "{screen}");
+}
+
 /// The text cursor starts in the filter's quotes, so that typing filters.
 #[test]
 fn typing_at_first_filters() {

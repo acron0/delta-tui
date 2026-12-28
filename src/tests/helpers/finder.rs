@@ -70,7 +70,7 @@ impl FinderState {
 
 impl FinderFrame {
     /// The areas of `frame`, or `None` if it shows no finder: the input row is the row above the
-    /// last row drawn all in `─`, or a live line's box's bottom, without the box's sides; the
+    /// last row drawn all in `─`, or a live line's box's bottom (light or heavy), without the box's sides; the
     /// preview the rows above the line above it, and the list the rows below.
     /// Panels such as the messages are drawn above the input row, so their separators come
     /// first.
@@ -80,12 +80,16 @@ impl FinderFrame {
             .take_while(|row| !row.starts_with("styles_hash:"))
             .map(|row| row.strip_suffix('|').unwrap_or(row).trim_end())
             .collect();
+        // A live line's box is drawn in heavy lines while its command runs as it is edited, and
+        // in light ones while it won't run.
         let is_separator = |row: &&str| {
-            let row = row
-                .strip_prefix('╰')
-                .and_then(|row| row.strip_suffix('╯'))
-                .unwrap_or(row);
-            !row.is_empty() && row.chars().all(|c| c == '─')
+            let light = row.strip_prefix('╰').and_then(|row| row.strip_suffix('╯'));
+            let heavy = row.strip_prefix('┗').and_then(|row| row.strip_suffix('┛'));
+            match (light, heavy) {
+                (Some(row), _) => !row.is_empty() && row.chars().all(|c| c == '─'),
+                (_, Some(row)) => !row.is_empty() && row.chars().all(|c| c == '━'),
+                _ => !row.is_empty() && row.chars().all(|c| c == '─'),
+            }
         };
         let separator = rows.iter().rposition(is_separator)?;
         let input = separator.checked_sub(1)?;
@@ -96,9 +100,13 @@ impl FinderFrame {
                 .iter()
                 .map(|row| (*row).to_owned())
                 .collect(),
-            input: rows[input]
-                .strip_prefix('│')
-                .and_then(|row| row.trim_end().strip_suffix('│'))
+            input: ['│', '┃']
+                .into_iter()
+                .find_map(|side| {
+                    rows[input]
+                        .strip_prefix(side)
+                        .and_then(|row| row.trim_end().strip_suffix(side))
+                })
                 .unwrap_or(rows[input])
                 .to_owned(),
             list: rows[separator + 1..]
