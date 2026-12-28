@@ -127,11 +127,22 @@ fn an_edit_leaving_a_command_that_only_reads_runs_it_without_enter() {
     assert!(finder.state().runs_live);
 }
 
+/// A repository and a terminal wide enough for what the list says of a line that won't run.
+macro_rules! setup_wide {
+    () => {
+        TestContext::setup_clone_sized(function_name!(), (140, 20))
+    };
+}
+
+/// What the list and enter say of a command delta tui has no model of.
+const UNKNOWN_PROGRAM: &str = "Won't run: the only recognized executables are rg, grep, git grep, \
+     git ls-files, fd, find and ls. Run it in your shell";
+
 /// A command that may do more than read never runs: not as it is typed, the box dimming, and not
-/// on enter, which says why, the list staying as it was.
+/// on enter, which says why, as the list does in place of its rows.
 #[test]
 fn a_command_that_may_do_more_than_read_never_runs() {
-    let mut ctx = setup_clone!();
+    let mut ctx = setup_wide!();
     two_files(&ctx);
     let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
     ctx.update(&mut app, keys("<ctrl+a><ctrl+k>touch zz-made"));
@@ -143,12 +154,156 @@ fn a_command_that_may_do_more_than_read_never_runs() {
     settle(&mut ctx, &mut app);
 
     assert!(!ctx.dir.join("zz-made").exists());
-    assert_eq!(ctx.finder().items(), ["zz-one.txt", "zz-two.txt"]);
-    let screen = ctx.redact_buffer();
+    let finder = ctx.finder();
+    assert_eq!(finder.items(), [UNKNOWN_PROGRAM]);
     assert!(
-        screen.contains("Won't run touch zz-made: delta tui doesn't know what touch does"),
-        "{screen}"
+        finder.preview_text().contains(UNKNOWN_PROGRAM),
+        "{}",
+        ctx.redact_buffer()
     );
+}
+
+/// Lines that won't run, and what the list and enter say of each.
+const WONT_RUN: [(&str, &str); 14] = [
+    (
+        "ls zz-one.txt | sort",
+        "Won't run: piping to an arbitrary command is not supported. Run it in your shell",
+    ),
+    (
+        "ls zz-*.txt",
+        "Won't run: it uses the shell's *. Run it in your shell",
+    ),
+    (
+        "ls $HOME",
+        "Won't run: it uses the shell's $. Run it in your shell",
+    ),
+    (
+        "ls > zz-out",
+        "Won't run: it uses the shell's >. Run it in your shell",
+    ),
+    (
+        "ls; ls",
+        "Won't run: it uses the shell's ;. Run it in your shell",
+    ),
+    ("cargo test", UNKNOWN_PROGRAM),
+    (
+        "ls --frobnicate",
+        "Won't run: delta tui doesn't know ls's option --frobnicate. Run it in your shell",
+    ),
+    (
+        "rg --pre sh zz",
+        "Won't run: rg's --pre runs other commands. Run it in your shell",
+    ),
+    (
+        "git -c core.pager=sh grep zz",
+        "Won't run: git's -c runs other commands. Run it in your shell",
+    ),
+    (
+        "find . -delete",
+        "Won't run: find's -delete changes files. Run it in your shell",
+    ),
+    ("rg -A", "Won't run: rg's -A needs a value"),
+    ("ls 'zz-one.txt", "Won't run: a quote isn't closed"),
+    ("Δ x | ls", "Won't run: Δ must come last"),
+    ("ls | Δ zz*", "Won't run: Δ's terms can't use the shell's *"),
+];
+
+/// A live line that won't run says why in the list, in place of the rows of the line that ran
+/// last, once typing pauses; enter says the same. The rows come back as the line runs again.
+#[test]
+fn a_line_that_wont_run_says_why_in_place_of_the_list() {
+    let mut ctx = setup_wide!();
+    two_files(&ctx);
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+    for (line, said) in WONT_RUN {
+        ctx.update(&mut app, keys(&format!("<ctrl+a><ctrl+k>{line}")));
+        let finder = ctx.wait_for_finder(&mut app, |finder| finder.items() == [said]);
+        assert!(!finder.state().runs_live, "{line}");
+
+        ctx.update(&mut app, keys("<enter>"));
+        let finder = ctx.finder();
+        assert!(
+            finder.preview_text().contains(said),
+            "{line}: {}",
+            ctx.redact_buffer()
+        );
+        assert!(!ctx.dir.join("zz-out").exists(), "{line}");
+
+        ctx.update(&mut app, keys("<ctrl+a><ctrl+k>ls zz-one.txt zz-two.txt"));
+        wait_for_items(&mut ctx, &mut app, &["zz-one.txt", "zz-two.txt"]);
+    }
+}
+
+/// The reason a line won't run waits for typing to pause for the app's debounce, as a line that
+/// runs waits to run.
+#[test]
+fn why_a_line_wont_run_shows_once_typing_pauses() {
+    let mut ctx = setup_wide!();
+    two_files(&ctx);
+    ctx.config()
+        .general
+        .apps
+        .get_mut("files")
+        .unwrap()
+        .insert("debounce".to_owned(), "1s".to_owned());
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>cargo test"));
+    assert_eq!(ctx.finder().items(), ["zz-one.txt", "zz-two.txt"]);
+
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == [UNKNOWN_PROGRAM]);
+}
+
+/// Typing through a line that won't run to one that does never shows why the first won't: not
+/// with keys that arrive together, and not with keys typed within the app's debounce.
+#[test]
+fn typing_through_a_line_that_wont_run_never_says_why() {
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>ls zz-o*<backspace>ne.txt"));
+    wait_for_items(&mut ctx, &mut app, &["zz-one.txt"]);
+    settle(&mut ctx, &mut app);
+    let said: Vec<&String> = ctx
+        .frames()
+        .iter()
+        .filter(|frame| frame.contains("Won't run"))
+        .collect();
+    assert!(said.is_empty(), "{said:#?}");
+
+    let mut ctx = setup_clone!();
+    two_files(&ctx);
+    ctx.config()
+        .general
+        .apps
+        .get_mut("files")
+        .unwrap()
+        .insert("debounce".to_owned(), "1s".to_owned());
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>ls zz-t*"));
+    ctx.update(&mut app, keys("<backspace>wo.txt"));
+    wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
+    settle(&mut ctx, &mut app);
+    let said: Vec<&String> = ctx
+        .frames()
+        .iter()
+        .filter(|frame| frame.contains("Won't run"))
+        .collect();
+    assert!(said.is_empty(), "{said:#?}");
+}
+
+/// Why a line won't run goes once it is edited to one that runs, and that line's rows are listed.
+#[test]
+fn why_a_line_wont_run_goes_when_it_runs_again() {
+    let mut ctx = setup_wide!();
+    two_files(&ctx);
+    let mut app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>cargo test"));
+    ctx.wait_for_finder(&mut app, |finder| finder.items() == [UNKNOWN_PROGRAM]);
+
+    ctx.update(&mut app, keys("<ctrl+a><ctrl+k>ls zz-two.txt"));
+    let finder = wait_for_items(&mut ctx, &mut app, &["zz-two.txt"]);
+    assert!(finder.state().runs_live);
 }
 
 /// A program given as a path in the repository is not the program its file name is like, nor
@@ -272,10 +427,10 @@ fn the_filter_starts_with_no_terms_and_the_cursor_where_they_are_typed() {
 
 /// An app's command runs again as one word in place of its `{query}` is edited, though delta
 /// tui has no model of it: the app's user chose it. Any other edit leaves a command that never
-/// runs.
+/// runs, and the list says why.
 #[test]
 fn an_apps_command_runs_live_with_one_word_in_place_of_its_query() {
-    let mut ctx = setup_clone!();
+    let mut ctx = setup_wide!();
     let mut app = open(&mut ctx, "printf '%s\\n' {query}", Some("a"), 1);
     ctx.update(&mut app, keys("b"));
     let finder = wait_for_items(&mut ctx, &mut app, &["b"]);
@@ -283,7 +438,7 @@ fn an_apps_command_runs_live_with_one_word_in_place_of_its_query() {
 
     ctx.update(&mut app, keys("<ctrl+a>x"));
     settle(&mut ctx, &mut app);
-    assert_eq!(ctx.finder().items(), ["b"]);
+    assert_eq!(ctx.finder().items(), [UNKNOWN_PROGRAM]);
     assert!(!state(&ctx).runs_live);
 }
 
@@ -317,8 +472,7 @@ fn enter_on_a_line_that_is_wrong_says_what_is_wrong() {
     let mut app = init_with_fake_cat(&mut ctx);
     ctx.update(&mut app, keys(".<ctrl+a><ctrl+k>Δ x | ls<enter>"));
     assert!(
-        ctx.redact_buffer()
-            .contains("it can only be the last command in the line"),
+        ctx.redact_buffer().contains("Won't run: Δ must come last"),
         "{}",
         ctx.redact_buffer()
     );
