@@ -993,6 +993,17 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     );
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
     binding_errors.extend(crate::finder::app::apps(&general.apps).1);
+    // A user's model of a program replaces delta tui's whole, rather than its parts.
+    let models_path = crate::config_git::MODELS;
+    let users = file.clone().merge(git.clone());
+    if users.contains(models_path) {
+        let users_models: BTreeMap<String, BTreeMap<String, String>> = users
+            .extract_inner(models_path)
+            .map_err(Box::new)
+            .map_err(Error::Config)?;
+        general.models.extend(users_models);
+    }
+    binding_errors.extend(crate::commands::Models::of(&general.models).1);
 
     Ok(Config {
         general,
