@@ -141,18 +141,41 @@ fn grep_after_a_pipe_filters_the_rows_it_is_given() {
     assert_eq!(kind(&app), Some(Kind::Text));
 }
 
-/// cut makes rows text, even where what is left of each is a file's path.
+/// Rows a filter makes, such as cut's, are read as an unknown command's are, by their first
+/// rows: paths cut from `rg -l` are still paths, each opening its file.
 #[test]
-fn rows_piped_to_cut_are_text() {
+fn paths_piped_to_cut_are_paths_that_open() {
     if !has_rg() {
         return;
     }
     let mut ctx = setup_clone!();
     needles(&ctx);
-    let mut app = search_with_line(&mut ctx, "rg zzneedle | cut -c1-8 | sort", 2);
+    let mut app = search_with_line(&mut ctx, "rg -l zzneedle | cut -c1-200 | sort", 2);
 
     let finder = ctx.finder();
     assert_eq!(finder.items(), ["zz-a.txt", "zz-b.txt"]);
+    assert!(finder.state().runs_live, "{finder:#?}");
+    assert_eq!(kind(&app), Some(Kind::Paths));
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(app.state.screens.last().unwrap().finder.is_none());
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("the zzneedle line"), "{screen}");
+}
+
+/// Search results cut to their text are text.
+#[test]
+fn search_results_cut_to_their_text_are_text() {
+    if !has_rg() {
+        return;
+    }
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = search_with_line(&mut ctx, "rg -n zzneedle | cut -d: -f3 | sort", 2);
+
+    let finder = ctx.finder();
+    assert_eq!(finder.items(), ["the zzneedle line", "zzneedle again"]);
     assert!(finder.state().runs_live, "{finder:#?}");
     assert_eq!(kind(&app), Some(Kind::Text));
     settle(&mut ctx, &mut app);
@@ -239,7 +262,8 @@ fn an_apps_source_pipeline_with_a_stage_that_wont_run_never_runs() {
 }
 
 /// An app's source that is a pipeline of commands delta tui has models of is read by their
-/// models, as a line typed is: cut makes the rows text.
+/// models, as a line typed is: rg's rows stay search results through sort, so rg is given line
+/// numbers.
 #[test]
 fn an_apps_source_pipeline_is_read_by_its_models() {
     if !has_rg() {
@@ -247,14 +271,14 @@ fn an_apps_source_pipeline_is_read_by_its_models() {
     }
     let mut ctx = setup_clone!();
     needles(&ctx);
-    let mut app = init_with_source(&mut ctx, "rg {query} | cut -c1-8 | sort");
+    let mut app = init_with_source(&mut ctx, "rg {query} | sort");
     ctx.update(&mut app, keys(",zzneedle"));
 
     let finder = ctx.wait_for_finder(&mut app, |finder| {
-        finder.items() == ["zz-a.txt", "zz-b.txt"]
+        rows(finder.items()) == ["zz-a.txt:2:the zzneedle line", "zz-b.txt:1:zzneedle again"]
     });
     assert!(finder.state().runs_live, "{finder:#?}");
-    assert_eq!(kind(&app), Some(Kind::Text));
+    assert_eq!(kind(&app), Some(Kind::Matches));
 }
 
 /// `ctx` with the models that `models`, each `<program> <part> <value>` as `model` in git
@@ -286,7 +310,7 @@ fn a_model_in_git_config_lets_a_pipeline_run_its_program() {
     let mut ctx = setup_wide!();
     with_models(
         &mut ctx,
-        &["rev usage rev", "rev role filter", "rev output text"],
+        &["rev usage rev", "rev role filter", "rev output any"],
     );
     let mut app = files_app(&mut ctx);
 
@@ -336,7 +360,7 @@ fn a_users_model_replaces_the_shipped_one() {
 fn a_model_whose_usage_cant_be_read_is_reported_on_startup() {
     let config = crate::config::configured_with(
         "",
-        "[delta]\n\tmodel = jq usage jq [-r\n\tmodel = jq role any\n\tmodel = jq output text\n",
+        "[delta]\n\tmodel = jq usage jq [-r\n\tmodel = jq role any\n\tmodel = jq output any\n",
         None,
     )
     .unwrap();
@@ -367,7 +391,7 @@ fn a_superseded_pipelines_processes_are_all_killed() {
         &[
             "zz-slow usage zz-slow",
             "zz-slow role any",
-            "zz-slow output text",
+            "zz-slow output any",
         ],
     );
     let mut app = files_app(&mut ctx);

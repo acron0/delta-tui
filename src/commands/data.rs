@@ -370,14 +370,14 @@ mod tests {
     fn a_model_that_cant_be_read_says_why() {
         for (lines, said) in [
             (
-                vec![("jq", "role", "any"), ("jq", "output", "text")],
+                vec![("jq", "role", "any"), ("jq", "output", "any")],
                 "- model jq: it has no usage: add `model = jq usage jq [-r]`",
             ),
             (
                 vec![
                     ("jq", "usage", "jq [-r"),
                     ("jq", "role", "any"),
-                    ("jq", "output", "text"),
+                    ("jq", "output", "any"),
                 ],
                 "- model jq: its usage can't be read: a [ isn't closed",
             ),
@@ -385,7 +385,7 @@ mod tests {
                 vec![
                     ("jq", "usage", "yq [-r]"),
                     ("jq", "role", "any"),
-                    ("jq", "output", "text"),
+                    ("jq", "output", "any"),
                 ],
                 "- model jq: its usage must start with jq",
             ),
@@ -393,7 +393,7 @@ mod tests {
                 vec![
                     ("jq", "usage", "jq"),
                     ("jq", "role", "all"),
-                    ("jq", "output", "text"),
+                    ("jq", "output", "any"),
                 ],
                 "- model jq: its role is 'all', which is not source, filter or any",
             ),
@@ -409,10 +409,18 @@ mod tests {
                 vec![
                     ("jq", "usage", "jq"),
                     ("jq", "role", "any"),
-                    ("jq", "output", "text"),
+                    ("jq", "output", "any"),
                     ("jq", "writes", "-o"),
                 ],
                 "- model jq: its writes part has -o, which its usage doesn't: add it to its usage, or leave it out of both",
+            ),
+            (
+                vec![
+                    ("jq", "usage", "jq"),
+                    ("jq", "role", "any"),
+                    ("jq", "output", "text"),
+                ],
+                "- model jq: its output is 'text', which is not paths, matches, any or rows",
             ),
             (
                 vec![("jq", "usage", "jq"), ("jq", "frob", "x")],
@@ -422,7 +430,7 @@ mod tests {
                 vec![
                     ("rg", "usage", "rg"),
                     ("rg", "role", "any"),
-                    ("rg", "output", "text"),
+                    ("rg", "output", "any"),
                 ],
                 "- model rg: delta tui has its own model of rg, which can't be replaced",
             ),
