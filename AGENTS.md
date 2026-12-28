@@ -188,7 +188,7 @@ If a built-in app needs something a user's app cannot express, that is a gap in 
    - **screen** (not built): the screen re-rendered, for providers only (themes, features).
 
    A command's preview is cached per item for as long as the finder is open.
-5. **Actions**: what a key does with the selected item. An action is a target and its argument. The argument comes from the item's fields, or from a command that prints it: `$(notion-pull {id})` writes a page to a markdown file and prints the file's path, which the file view then opens. The targets are `open`, `edit` and `alt-edit` (a path and line), `review` (a PR by number or URL), `run` (a shell command), and `op` (delta tui's own operations: `replace` today; choosing a theme, toggling a feature, or `view`, a git view, later).
+5. **Actions**: what a key does with the selected item. An action is a target and its argument. The argument comes from the item's fields, or from a command that prints it: `$(notion pull {url})` writes a page to a markdown file and prints the file's path, which the file view then opens. The targets are `open`, `edit` and `alt-edit` (a path and line), `review` (a PR by number or URL), `run` (a shell command), and `op` (delta tui's own operations: `replace` today; choosing a theme, toggling a feature, or `view`, a git view, later).
 6. **Presentation**: how the items are laid out: a flat list, or a tree as file explorers show one (files, and anything given, built from the files its rows lead to); one row and columns are not built.
 
 A finder can also be opened by a menu to choose one item (`finder::choose`): the menu gives the list and what to do with what is chosen, and enter closes the finder and does it.
@@ -234,7 +234,7 @@ A finder looks like the rest of delta tui wherever the two show the same thing, 
 
 ### User apps
 
-`notion-search`, `notion-fetch` and `notion-pull` in the example under "Writing an app" are the user's own commands, such as those of the threads skill, which pulls a Notion page or GitHub issue as markdown and pushes edits back. A slack app has the same shape: a search command, a preview, and a command that writes a thread to a local file for the file view to open.
+`notion search`, `notion show` and `notion pull` in the example under "Writing an app" are the owner's own `notion` command, which pulls a Notion page as markdown and pushes edits back; delta knows nothing of it. A slack app has the same shape: a search command, a preview, and a command that writes a thread to a local file for the file view to open.
 
 Taking part in a Slack thread from delta tui, or sending comments on a Notion page or a GitHub issue back, needs more than a finder: a file's comment threads syncing with a service through the user's commands, as a PR's sync with GitHub through delta tui's own code. The finder's part is only to open the file a command produced.
 
@@ -257,11 +257,11 @@ An app is `app = <name> <part> <value>` lines in git config, opened with `featur
 
 ```gitconfig
 [delta]
-    app = notion source notion-search --json {query}
+    app = notion source notion search {query}
     app = notion items json
     app = notion debounce 300ms
-    app = notion preview markdown notion-fetch --markdown {id}
-    app = notion enter open $(notion-pull {id})
+    app = notion preview markdown notion show --no-comments {url}
+    app = notion enter open $(notion pull {url})
     app = notion ctrl+o run open {url}
     feature-key = notion ctrl+n
 ```
