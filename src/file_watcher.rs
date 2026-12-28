@@ -21,8 +21,8 @@ pub struct FileWatcher {
     /// half a second. A change made before then is not seen. Only tests read it, to wait for it.
     #[cfg_attr(not(test), allow(dead_code))]
     watching: Arc<AtomicBool>,
-    /// The paths whose changes it has taken as reasons to refresh. Only tests read it, to say
-    /// what the watcher saw.
+    /// The paths whose changes it has taken as reasons to refresh, kept only in tests, which read
+    /// it to say what the watcher saw.
     #[cfg_attr(not(test), allow(dead_code))]
     seen: Arc<Mutex<Vec<PathBuf>>>,
     /// What went wrong in the watcher's thread, for the user to be told: until they are, the
@@ -122,10 +122,7 @@ impl FileWatcher {
         };
         if committed {
             log::info!("Threads changed: {:?}", self.database.path());
-            self.seen
-                .lock()
-                .expect("no watcher thread panics holding it")
-                .push(self.database.path().to_owned());
+            saw(&self.seen, self.database.path().to_owned());
         }
         self.pending_thread_updates.swap(false, Ordering::Relaxed) || committed
     }
@@ -158,6 +155,15 @@ impl FileWatcher {
     }
 }
 
+/// Keep `path` in `seen`, in tests only: otherwise `seen` would grow with each change.
+fn saw(seen: &Mutex<Vec<PathBuf>>, path: PathBuf) {
+    if cfg!(test) {
+        seen.lock()
+            .expect("no watcher thread panics holding it")
+            .push(path);
+    }
+}
+
 fn report(errors: &Mutex<Vec<String>>, error: String) {
     log::error!("{error}");
     errors
@@ -186,7 +192,7 @@ fn watch(
     let common_dir_outside_workdir =
         (!git_dirs.common_dir.starts_with(&workdir)).then(|| git_dirs.common_dir.clone());
 
-    let mut watcher = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
+    let handler = move |res: Result<Event, notify::Error>| {
         let event = match res {
             Ok(event) => event,
             Err(e) => {
@@ -206,9 +212,7 @@ fn watch(
             }
             if git_dirs.is_listener(&path) {
                 log::info!("Listening agents changed: {:?} ({:?})", path, event.kind);
-                seen.lock()
-                    .expect("no watcher thread panics holding it")
-                    .push(path);
+                saw(&seen, path);
                 pending_thread_updates_w.store(true, Ordering::Relaxed);
                 break;
             }
@@ -234,14 +238,19 @@ fn watch(
             };
             if relevant {
                 log::info!("File changed: {:?} ({:?})", path, event.kind);
-                seen.lock()
-                    .expect("no watcher thread panics holding it")
-                    .push(path);
+                saw(&seen, path);
                 pending_updates_w.store(true, Ordering::Relaxed);
                 break;
             }
         }
-    })
+    };
+    // Symlinks are not followed, as git doesn't look through a symlink to a directory. Where
+    // directories link to each other, as a pnpm workspace's packages do, there are exponentially
+    // many paths through the links, and inotify's watcher would walk and keep every one of them.
+    let mut watcher = RecommendedWatcher::new(
+        handler,
+        notify::Config::default().with_follow_symlinks(false),
+    )
     .map_err(Error::FileWatcher)?;
 
     // Adding both paths before committing starts one FSEvents stream. Calling
@@ -295,9 +304,7 @@ fn watch_file(
                 continue;
             }
             if file_target.as_deref() == Some(path.as_path()) {
-                seen.lock()
-                    .expect("no watcher thread panics holding it")
-                    .push(path);
+                saw(&seen, path);
                 pending_updates_w.store(true, Ordering::Relaxed);
                 break;
             }

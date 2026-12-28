@@ -100,3 +100,26 @@ fn reading_status_does_not_trigger_refresh() {
     });
     assert!(seen.is_empty(), "the watcher saw changes to {seen:?}");
 }
+
+/// Packages that link to each other, as pnpm workspaces link them
+/// (`m<i>/node_modules/m<j> -> ../../m<j>`), make exponentially many paths through the links. A
+/// watcher that follows them never finishes starting.
+#[cfg(unix)]
+#[test]
+fn linked_packages_do_not_stop_the_watcher_starting() {
+    let ctx = repo_setup_clone!();
+    fs::write(ctx.dir.join(".gitignore"), "node_modules/\n").unwrap();
+    let n: usize = 40;
+    for i in 0..n {
+        fs::create_dir_all(ctx.dir.join(format!("m{i}/node_modules"))).unwrap();
+        for j in i.saturating_sub(4)..i {
+            std::os::unix::fs::symlink(
+                format!("../../m{j}"),
+                ctx.dir.join(format!("m{i}/node_modules/m{j}")),
+            )
+            .unwrap();
+        }
+    }
+
+    assert!(watcher_sees(&ctx.dir, &["touch", "m0/new-file"]));
+}
