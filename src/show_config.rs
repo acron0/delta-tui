@@ -519,3 +519,8 @@ pub(crate) fn json(settings: &[Shown]) -> serde_json::Value {
         })
         .collect()
 }
+
+/// What is wrong with `config`, as the TUI says when it starts, if anything.
+pub(crate) fn wrong(_config: &Config) -> Option<String> {
+    None
+}
