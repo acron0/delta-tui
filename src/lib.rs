@@ -110,16 +110,18 @@ pub type Res<T> = Result<T, Error>;
 /// open a finder (see [`cli::Args::runs_itself`]), and say how it exited; else `None`. The host
 /// calls this before anything else, so that the command starts at once.
 pub fn pass_through(args: &cli::Args) -> Option<Res<i32>> {
-    let argv = args.runs_itself(io::stdin().is_terminal(), io::stdout().is_terminal())?;
-    Some(run_itself(&argv))
+    let runs = args.runs_itself(io::stdin().is_terminal(), io::stdout().is_terminal())?;
+    Some(run_itself(&runs))
 }
 
-/// Run `argv` in place of delta tui: on Unix as the same process, so that its exit code, signals
+/// Run `runs` in place of delta tui: on Unix as the same process, so that its exit code, signals
 /// and terminal are its own.
-fn run_itself(argv: &[String]) -> Res<i32> {
-    let mut command = std::process::Command::new(&argv[0]);
-    command.args(&argv[1..]);
-    let couldnt = |err: io::Error| Error::Finder(format!("Couldn't run {}: {err}", argv[0]));
+fn run_itself(runs: &cli::PassThrough) -> Res<i32> {
+    let mut command = runs
+        .process(std::env::var_os("SHELL"))
+        .map_err(Error::Finder)?;
+    let program = command.get_program().to_string_lossy().into_owned();
+    let couldnt = |err: io::Error| Error::Finder(format!("Couldn't run {program}: {err}"));
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -215,6 +217,11 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default()),
     };
     let config = Arc::new(config.resolved(&config_dir, None)?);
+    // A command line given as one argument that a finder won't run live runs as the user's shell
+    // runs it, decided only now, as what a finder runs depends on the models written as config.
+    if let Some(runs) = args.line_runs_itself(&commands::Models::of(&config.general.models).0) {
+        return run_itself(&runs);
+    }
 
     let piped = paging
         .then(|| {

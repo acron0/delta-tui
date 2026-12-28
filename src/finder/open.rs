@@ -118,7 +118,14 @@ pub(crate) fn finder_screen(
         }
         // A command given on the command line runs as if enter were pressed on it.
         Some(Given::Command { command, dir }) => {
-            let line = with_filter(&command, exact);
+            let line = match line::parse(&command) {
+                // A command line given ending in the filter keeps it.
+                Ok(parsed) if parsed.filter.is_some() => {
+                    let cursor = command.chars().count();
+                    Line::new(command, cursor, None)
+                }
+                _ => with_filter(&command, exact),
+            };
             let parsed =
                 line::parse(line.text()).map_err(|why| run::Refusal::Line(why).message())?;
             let job = run::live(&parsed, &definition.source, &models)

@@ -16,7 +16,8 @@ pub struct Args {
     /// Open a file directly in the file view.
     pub file: Option<PathBuf>,
 
-    /// A command whose output lines search opens over: `delta tui -- <command>`.
+    /// A command whose output lines search opens over: `delta tui -- <command>`, or a command
+    /// line given as one argument, which may be a pipeline: `delta tui -- 'rg foo | sort'`.
     #[arg(last = true)]
     pub search: Vec<String>,
 
@@ -177,14 +178,56 @@ pub enum Commands {
     },
 }
 
+/// What delta tui runs in its place, as if it were not there (see [`Args::runs_itself`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PassThrough {
+    /// A program and its arguments.
+    Command(Vec<String>),
+    /// A command line, run by the user's shell.
+    Line(String),
+}
+
+impl PassThrough {
+    /// The process that runs it, where `shell` is the user's shell (`$SHELL`), or what is wrong.
+    pub(crate) fn process(&self, shell: Option<OsString>) -> Result<std::process::Command, String> {
+        match self {
+            PassThrough::Command(argv) => {
+                let mut process = std::process::Command::new(&argv[0]);
+                process.args(&argv[1..]);
+                Ok(process)
+            }
+            PassThrough::Line(line) => {
+                let shell = shell.filter(|shell| !shell.is_empty()).ok_or_else(|| {
+                    format!("Couldn't run {line}: SHELL is not set. Set it to your shell")
+                })?;
+                let mut process = std::process::Command::new(shell);
+                process.arg("-c").arg(line);
+                Ok(process)
+            }
+        }
+    }
+}
+
 impl Args {
     /// The command line search runs, given after `--` or as a search subcommand, or what is
     /// wrong with it.
     pub(crate) fn search_command(&self) -> Option<Result<String, String>> {
+        if let Some(line) = self.given_line() {
+            return Some(Ok(line.to_owned()));
+        }
         if !self.search.is_empty() {
             return Some(Ok(crate::finder::line::join(&self.search)));
         }
         self.command.as_ref().and_then(Commands::search_command)
+    }
+
+    /// The command line given as one argument after `--`, as in `delta tui -- 'rg foo | sort'`,
+    /// read as a finder's line is; more arguments are a command's words.
+    fn given_line(&self) -> Option<&str> {
+        match self.search.as_slice() {
+            [line] => Some(line),
+            _ => None,
+        }
     }
 
     /// The search command given, as `delta tui rg …`, `delta tui -- <command>` and the like, to run
@@ -193,12 +236,18 @@ impl Args {
     /// than paths or search results, such as its help or counts; and when delta tui can't be sure
     /// it only reads (see [`crate::commands::check`]), as a finder runs only commands it knows
     /// only read. So an alias such as `rg='delta tui rg'` changes only what rg does in a terminal
-    /// when it lists rows.
+    /// when it lists rows. A command line given as one argument runs as the user's shell runs
+    /// it: here when stdin or stdout is not a terminal, and otherwise as
+    /// [`Args::line_runs_itself`] decides, once the models written as config are read.
     pub fn runs_itself(
         &self,
         stdin_is_terminal: bool,
         stdout_is_terminal: bool,
-    ) -> Option<Vec<String>> {
+    ) -> Option<PassThrough> {
+        if let Some(line) = self.given_line() {
+            return (!stdin_is_terminal || !stdout_is_terminal)
+                .then(|| PassThrough::Line(line.to_owned()));
+        }
         let argv = match self.command.as_ref() {
             _ if !self.search.is_empty() => self.search.clone(),
             // A command delta tui refuses, as `git log`, is not run.
@@ -209,7 +258,22 @@ impl Args {
             crate::commands::check(&argv)
                 .is_ok_and(|checked| checked.model.output != crate::commands::Output::NotRows)
         };
-        (!stdin_is_terminal || !stdout_is_terminal || !lists_rows()).then_some(argv)
+        (!stdin_is_terminal || !stdout_is_terminal || !lists_rows())
+            .then_some(PassThrough::Command(argv))
+    }
+
+    /// The command line given as one argument, to run as the user's shell runs it, in a
+    /// terminal, if a finder won't run it live with `models`, the command models written as
+    /// config, or it prints something other than rows, as [`Args::runs_itself`] decides for a
+    /// command given as words.
+    pub(crate) fn line_runs_itself(&self, models: &crate::commands::Models) -> Option<PassThrough> {
+        let line = self.given_line()?;
+        let lists_rows = crate::finder::line::parse(line)
+            .ok()
+            .and_then(|parsed| crate::finder::run::live(&parsed, "", models).ok().flatten())
+            .and_then(|job| job.model)
+            .is_some_and(|model| model.output != crate::commands::Output::NotRows);
+        (!lists_rows).then(|| PassThrough::Line(line.to_owned()))
     }
 
     /// Whether delta tui opens a finder: over a search command, or a finder app.
@@ -600,22 +664,109 @@ pub enum WalkthroughCommand {
 
 #[cfg(test)]
 mod tests {
-    use super::Args;
+    use super::{Args, PassThrough};
     use clap::{CommandFactory, Parser};
 
-    /// What `delta tui <args>` runs itself, as if delta tui were not there, given whether stdin
-    /// and stdout are terminals.
-    fn runs_itself(args: &[&str], stdin: bool, stdout: bool) -> Option<Vec<String>> {
-        let args = crate::cli::try_parse_with(
+    /// `delta tui <args>`, parsed.
+    fn parsed(args: &[&str]) -> Args {
+        crate::cli::try_parse_with(
             Args::command(),
             std::iter::once("gitu").chain(args.iter().copied()),
         )
-        .unwrap();
-        args.runs_itself(stdin, stdout)
+        .unwrap()
     }
 
-    fn argv(words: &[&str]) -> Option<Vec<String>> {
-        Some(words.iter().map(|word| (*word).to_owned()).collect())
+    /// What `delta tui <args>` runs itself, as if delta tui were not there, given whether stdin
+    /// and stdout are terminals.
+    fn runs_itself(args: &[&str], stdin: bool, stdout: bool) -> Option<PassThrough> {
+        parsed(args).runs_itself(stdin, stdout)
+    }
+
+    fn argv(words: &[&str]) -> Option<PassThrough> {
+        Some(PassThrough::Command(
+            words.iter().map(|word| (*word).to_owned()).collect(),
+        ))
+    }
+
+    fn line(line: &str) -> Option<PassThrough> {
+        Some(PassThrough::Line(line.to_owned()))
+    }
+
+    /// The command models delta tui ships.
+    fn shipped_models() -> crate::commands::Models {
+        crate::commands::Models::of(&crate::config::Config::default().general.models).0
+    }
+
+    /// A command line given as one argument after `--`, whose output is redirected or whose
+    /// input is piped, runs as the user's shell runs it, so that `delta tui -- 'a | b'` in a
+    /// script does what the shell would. In a terminal, what runs it is decided once the models
+    /// written as config are read.
+    #[test]
+    fn a_command_line_given_not_in_a_terminal_runs_in_the_shell() {
+        for (stdin, stdout) in [(true, false), (false, true), (false, false)] {
+            assert_eq!(
+                runs_itself(&["--", "rg foo | sort"], stdin, stdout),
+                line("rg foo | sort")
+            );
+            assert_eq!(runs_itself(&["--", "ls"], stdin, stdout), line("ls"));
+        }
+        assert_eq!(runs_itself(&["--", "rg foo | sort"], true, true), None);
+    }
+
+    /// In a terminal, a command line given that a finder won't run live, or that prints
+    /// something other than rows, runs as the user's shell runs it, as a command given as words
+    /// does.
+    #[test]
+    fn a_command_line_given_that_a_finder_wont_run_runs_in_the_shell() {
+        let models = shipped_models();
+        for given in [
+            "fd | sort -r",
+            "rg foo | cut -c1-40",
+            "fd | delta filter a",
+            "ls 'a b'",
+        ] {
+            assert_eq!(
+                parsed(&["--", given]).line_runs_itself(&models),
+                None,
+                "{given}"
+            );
+        }
+        for given in [
+            "fd | xargs rm",
+            "rg foo > out",
+            "rg -c foo | sort",
+            "fd | sort -o out",
+            "rg 'foo",
+            "delta filter a",
+        ] {
+            assert_eq!(
+                parsed(&["--", given]).line_runs_itself(&models),
+                line(given),
+                "{given}"
+            );
+        }
+        // A command given as words is decided by `runs_itself` alone.
+        assert_eq!(parsed(&["--", "ls", "a"]).line_runs_itself(&models), None);
+        assert_eq!(parsed(&["rg", "foo"]).line_runs_itself(&models), None);
+    }
+
+    /// A command line runs as `$SHELL -c <line>`; with no SHELL, it doesn't run.
+    #[test]
+    fn a_command_line_runs_in_the_users_shell() {
+        let process = PassThrough::Line("rg foo | sort".to_owned())
+            .process(Some("/bin/zsh".into()))
+            .unwrap();
+        assert_eq!(process.get_program(), "/bin/zsh");
+        assert_eq!(
+            process.get_args().collect::<Vec<_>>(),
+            ["-c", "rg foo | sort"]
+        );
+        assert_eq!(
+            PassThrough::Line("rg foo | sort".to_owned())
+                .process(None)
+                .unwrap_err(),
+            "Couldn't run rg foo | sort: SHELL is not set. Set it to your shell"
+        );
     }
 
     /// A search command whose output is redirected, or whose input is piped, runs as it would
