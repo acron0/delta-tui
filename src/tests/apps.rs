@@ -880,3 +880,51 @@ fn what_follows_the_text_does_not_move_with_the_cursor() {
     let column = |row: &str| row.chars().position(|c| c == '|');
     assert_eq!(column(&at_end), column(&inside), "{at_end}\n{inside}");
 }
+
+/// A preview slow to arrive, as one asking a remote service is, shows a spinner and its command
+/// in place of the previous item's preview, which is not the selected item's.
+#[test]
+fn a_slow_preview_shows_a_spinner_and_its_command_until_it_arrives() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-preview"));
+    let preview = format!(
+        "rows {} preview of {{text}}",
+        shell_words::join(held.command(&["echo"]))
+    );
+    let mut app = init_with_app(
+        &mut ctx,
+        &[
+            ("source", &printing(&["one", "two"])),
+            ("preview", &preview),
+        ],
+    );
+    held.release();
+    open(&mut ctx, &mut app, 2);
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder.preview.first().map(|row| row.trim()) == Some("preview of one")
+    });
+
+    held.hold();
+    ctx.update(&mut app, keys("<down>"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    std::thread::sleep(Duration::from_millis(300));
+    settle(&mut ctx, &mut app);
+
+    let finder = ctx.finder();
+    let first = finder.preview.first().map(|row| row.trim()).unwrap_or("");
+    let spinner = first.chars().next().unwrap_or(' ');
+    assert!(('\u{2800}'..='\u{28ff}').contains(&spinner), "{first:?}");
+    // The command, cut to the terminal's width as every preview row is.
+    let command = shell_words::join(held.command(&["echo"])) + " preview of two";
+    let shown = first[spinner.len_utf8()..].trim();
+    assert!(shown.len() > 20 && command.starts_with(shown), "{first:?}");
+    assert!(
+        !finder.preview_text().contains("preview of one"),
+        "{first:?}"
+    );
+
+    held.release();
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder.preview.first().map(|row| row.trim()) == Some("preview of two")
+    });
+}

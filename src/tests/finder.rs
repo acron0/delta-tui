@@ -307,8 +307,10 @@ fn keys_that_arrive_together_start_one_preview_for_the_item_they_end_on() {
     assert!(runs[1].args.contains(&selected), "{runs:#?}");
 }
 
+/// The last preview stays until the next one is ready, or, if that is slow, a spinner with the
+/// next one's file: never a blank preview between them.
 #[test]
-fn the_last_preview_stays_until_the_next_one_is_ready() {
+fn the_last_preview_or_a_spinner_shows_until_the_next_one_is_ready() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let (mut app, held) = init_with_held_cat(&mut ctx);
@@ -330,8 +332,12 @@ fn the_last_preview_stays_until_the_next_one_is_ready() {
     for frame in &ctx.frames()[shown..] {
         let finder = FinderFrame::parse(frame).unwrap();
         let preview = finder.preview_text();
+        let loading = preview
+            .trim_start()
+            .starts_with(|c| ('\u{2800}'..='\u{28ff}').contains(&c))
+            && preview.contains(&second);
         assert!(
-            preview.contains(contents(&first)) || preview.contains(contents(&second)),
+            preview.contains(contents(&first)) || preview.contains(contents(&second)) || loading,
             "{frame}"
         );
     }
