@@ -1,7 +1,9 @@
-//! Live pipelines: a source command piped through filters, each a command delta tui has a model of,
-//! checked stage by stage. A filter keeps the rows it is given as they were (sort, head, grep) or
-//! changes them (cut, wc), leaving what they are to be decided by the first rows, as an unknown
-//! command's are; what the rows are at the end decides what the pipeline app does with them.
+//! Live pipelines: a first command piped through any number of commands, each one delta tui has
+//! a command model of, checked stage by stage. A command reads what is piped to it unless it is
+//! given files: the first must not, and each after a pipe must. A command after a pipe keeps the
+//! rows piped to it as they were (sort, head, grep) or changes them (cut, wc), leaving what they
+//! are to be decided by the first rows, as an unknown command's are; what the rows are at the end
+//! decides what the pipeline app does with them.
 
 use super::data::{CommandModels, Prints};
 use super::{CommandModel, Output, Program, Unchecked, grep, parse, rg};
@@ -9,11 +11,16 @@ use super::{CommandModel, Output, Program, Unchecked, grep, parse, rg};
 /// Why a pipeline may not run without the user's say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Unpiped {
-    /// Its first command is one delta tui has no model of as a source.
-    NotASource,
-    /// A command after a pipe is one delta tui has no model of as a filter: it has no model, or
-    /// it doesn't read what is piped to it.
-    NotAFilter,
+    /// Its first command is one delta tui has no command model of.
+    Unknown,
+    /// Its first command, `program`, reads what is piped to it, so it would wait for input that
+    /// never comes.
+    ReadsPipe(String),
+    /// A command after a pipe is one delta tui has no command model of.
+    NoModel,
+    /// A command after a pipe, `program`, ignores what is piped to it: it never reads it, or it
+    /// reads files here.
+    IgnoresPipe { program: String, reads_files: bool },
     /// A command fails the check.
     Stage(Unchecked),
 }
@@ -44,39 +51,39 @@ fn checked(
     models: &CommandModels,
     rg_config: &Option<Result<String, String>>,
 ) -> Result<CheckedPipeline, Unpiped> {
-    let (source, filters) = stages.split_first().expect("a pipeline has a command");
+    let (first, piped) = stages.split_first().expect("a pipeline has a command");
     // git is modelled, but not every one of its subcommands.
-    let checked_source = |numbering| {
-        source_checked(source, models, rg_config, numbering).map_err(|why| match why {
-            Unpiped::NotASource if super::program(&source[0]) == Some("git") => {
+    let checked_first = |numbering| {
+        first_checked(first, models, rg_config, numbering).map_err(|why| match why {
+            Unpiped::Unknown if super::program(&first[0]) == Some("git") => {
                 Unpiped::Stage(Unchecked::Subcommand)
             }
             why => why,
         })
     };
-    if filters.is_empty() {
-        let (argv, model) = checked_source(true)?;
+    if piped.is_empty() {
+        let (argv, model) = checked_first(true)?;
         return Ok(CheckedPipeline {
             stages: vec![argv],
             model,
         });
     }
-    let (source_argv, source_model) = checked_source(false)?;
-    let mut output = source_model.output;
-    let mut base = source_model.base.clone();
-    let mut checked = vec![source_argv];
-    for filter in filters {
-        let (argv, prints) = filter_checked(filter, models, rg_config)?;
+    let (first_argv, first_model) = checked_first(false)?;
+    let mut output = first_model.output;
+    let mut base = first_model.base.clone();
+    let mut checked = vec![first_argv];
+    for command in piped {
+        let (argv, prints) = piped_checked(command, models, rg_config)?;
         if let Some(prints) = prints {
             output = prints;
             base = None;
         }
         checked.push(argv);
     }
-    if output == Output::Matches && source_model.output == Output::Matches {
-        let numbered = numbered(source);
-        if numbered != *source {
-            checked[0] = source_checked(&numbered, models, rg_config, false)?.0;
+    if output == Output::Matches && first_model.output == Output::Matches {
+        let numbered = numbered(first);
+        if numbered != *first {
+            checked[0] = first_checked(&numbered, models, rg_config, false)?.0;
         }
     }
     Ok(CheckedPipeline {
@@ -94,15 +101,19 @@ pub(crate) fn check_alone(
     argv: &[String],
     models: &CommandModels,
 ) -> Result<Option<(Vec<String>, CommandModel)>, Unchecked> {
-    match source_checked(argv, models, &super::rg_config(), true) {
+    match first_checked(argv, models, &super::rg_config(), true) {
         Ok(checked) => Ok(Some(checked)),
         Err(Unpiped::Stage(why)) => Err(why),
-        Err(Unpiped::NotASource) => match data_model(argv, models) {
-            // A filter alone reads nothing, but its options are checked.
+        // A command that reads what is piped to it reads nothing alone, but its options are
+        // checked.
+        Err(Unpiped::ReadsPipe(_)) => match data_model(argv, models) {
             Some(model) => model.check(argv).map(|model| Some((argv.to_vec(), model))),
             None => Ok(None),
         },
-        Err(Unpiped::NotAFilter) => unreachable!("a source is not a filter"),
+        Err(Unpiped::Unknown) => Ok(None),
+        Err(Unpiped::NoModel | Unpiped::IgnoresPipe { .. }) => {
+            unreachable!("only a command after a pipe ignores it")
+        }
     }
 }
 
@@ -116,7 +127,7 @@ fn data_model<'a>(
 
 /// `argv`, the first command of a pipeline, checked: what runs and what it prints, given line
 /// numbers if it is a grep that needs them and `numbering`.
-fn source_checked(
+fn first_checked(
     argv: &[String],
     models: &CommandModels,
     rg_config: &Option<Result<String, String>>,
@@ -131,33 +142,44 @@ fn source_checked(
         return Ok((checked.argv, checked.model));
     }
     match data_model(argv, models) {
-        Some(model) if model.is_source() => model
+        Some(model) if model.reads_pipe(argv) => Err(Unpiped::ReadsPipe(model_program(argv))),
+        Some(model) => model
             .check(argv)
             .map(|model| (argv.to_vec(), model))
             .map_err(Unpiped::Stage),
-        _ => Err(Unpiped::NotASource),
+        None => Err(Unpiped::Unknown),
     }
+}
+
+/// The program `argv` runs, as the user wrote it.
+fn model_program(argv: &[String]) -> String {
+    super::program(&argv[0]).unwrap_or(&argv[0]).to_owned()
 }
 
 /// `argv`, a command after a pipe, checked: what runs, and what it makes the rows, if not what
 /// they were.
-fn filter_checked(
+fn piped_checked(
     argv: &[String],
     models: &CommandModels,
     rg_config: &Option<Result<String, String>>,
 ) -> Result<(Vec<String>, Option<Output>), Unpiped> {
+    let ignores = |reads_files| Unpiped::IgnoresPipe {
+        program: model_program(argv),
+        reads_files,
+    };
     if super::model(argv).is_some() {
         let table = match super::program(&argv[0]) {
             Some("rg") => &rg::RG,
             Some("grep") => &grep::GREP,
-            _ => return Err(Unpiped::NotAFilter),
+            _ => return Err(ignores(false)),
         };
         let checked = super::checked_as_given(argv, rg_config.clone()).map_err(Unpiped::Stage)?;
-        let prints = filtering(table, &checked.argv).ok_or(Unpiped::NotAFilter)?;
+        let prints = reading_pipe(table, &checked.argv).ok_or_else(|| ignores(true))?;
         return Ok((checked.argv, prints));
     }
     match data_model(argv, models) {
-        Some(model) if model.is_filter() => {
+        Some(model) if !model.reads_pipe(argv) => Err(ignores(true)),
+        Some(model) => {
             model.check(argv).map_err(Unpiped::Stage)?;
             let prints = match model.prints() {
                 Prints::Rows => None,
@@ -167,7 +189,7 @@ fn filter_checked(
             };
             Ok((argv.to_vec(), prints))
         }
-        _ => Err(Unpiped::NotAFilter),
+        None => Err(Unpiped::NoModel),
     }
 }
 
@@ -216,10 +238,10 @@ const GREP_CHANGES_ROWS: [&str; 19] = [
     "--label", "-Z", "-z", "-T", "-u",
 ];
 
-/// What rg or grep, `table`, given `argv`, makes the rows it is piped, if it reads them: `None`
+/// What rg or grep, `table`, given `argv`, makes the rows piped to it, if it reads them: `None`
 /// if it searches files; `Some(None)` if it keeps them as they were, `Some(Some(Any))` if it
 /// changes them.
-fn filtering(table: &Program, argv: &[String]) -> Option<Option<Output>> {
+fn reading_pipe(table: &Program, argv: &[String]) -> Option<Option<Output>> {
     let parsed = parse(table, argv, 1).ok()?;
     let (_, files) = parsed.searching(Output::Matches);
     let searches_files = !files.is_empty()

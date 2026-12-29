@@ -1,22 +1,13 @@
 //! Command models written as data (`model = <program> <part> <value>` in git config,
 //! `[general.command_models.<program>]` in delta tui's default config, which ships some): a usage
-//! line that is the allowlist of the program's options, the place it can take in a pipeline, and
-//! what it prints.
+//! line that is the allowlist of the program's options and arguments, and what it prints. A
+//! command reads what is piped to it unless it is given files (arguments written `<file>`), which
+//! decides where in a pipeline it may be.
 
 use std::collections::BTreeMap;
 
 use super::usage::{Unfit, Usage};
 use super::{CommandModel, Output, SideEffect, Unchecked};
-
-/// Where a program can be in a pipeline.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Role {
-    /// First: it reads files, not what is piped to it.
-    Source,
-    /// After a pipe: it reads what is piped to it.
-    Filter,
-    Any,
-}
 
 /// What a program prints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +16,7 @@ pub(crate) enum Prints {
     Matches,
     /// Rows of any kind, decided by the first that are not blank.
     Any,
-    /// The rows it is given, as they were: a filter such as sort or head.
+    /// The rows piped to it, as they were: as sort or head prints them.
     Rows,
 }
 
@@ -33,7 +24,6 @@ pub(crate) enum Prints {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DataCommandModel {
     usage: Usage,
-    role: Role,
     prints: Prints,
     /// The options that change files.
     writes: Vec<String>,
@@ -45,7 +35,7 @@ pub(crate) struct DataCommandModel {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CommandModels(BTreeMap<String, DataCommandModel>);
 
-const PARTS: [&str; 5] = ["usage", "role", "output", "writes", "runs"];
+const PARTS: [&str; 4] = ["usage", "output", "writes", "runs"];
 
 impl CommandModels {
     /// The models `config` has, by program, each a table of its parts, and what is wrong with
@@ -68,11 +58,11 @@ impl CommandModels {
         self.0.get(program)
     }
 
-    /// The programs that can start a pipeline.
-    pub(crate) fn sources(&self) -> impl Iterator<Item = &str> {
+    /// The programs that can be first in a pipeline: those that can be given files.
+    pub(crate) fn firsts(&self) -> impl Iterator<Item = &str> {
         self.0
             .iter()
-            .filter(|(_, model)| model.role != Role::Filter)
+            .filter(|(_, model)| model.usage.takes_files())
             .map(|(program, _)| program.as_str())
     }
 }
@@ -116,15 +106,6 @@ impl DataCommandModel {
         if usage.program != program {
             return Err(format!("its usage must start with {program}"));
         }
-        let role = one_of(
-            "role",
-            part("role").ok_or_else(|| missing("role", "filter"))?,
-            &[
-                ("source", Role::Source),
-                ("filter", Role::Filter),
-                ("any", Role::Any),
-            ],
-        )?;
         let prints = one_of(
             "output",
             part("output").ok_or_else(|| missing("output", "any"))?,
@@ -135,9 +116,10 @@ impl DataCommandModel {
                 ("rows", Prints::Rows),
             ],
         )?;
-        if prints == Prints::Rows && role != Role::Filter {
+        if prints == Prints::Rows && usage.takes_files() {
             return Err(
-                "its output is rows, the rows piped to it, so its role must be filter".to_owned(),
+                "its output is rows, the rows piped to it, so its usage can't take files"
+                    .to_owned(),
             );
         }
         let options = |part_name: &str| -> Result<Vec<String>, String> {
@@ -158,7 +140,6 @@ impl DataCommandModel {
         let writes = options("writes")?;
         let runs = options("runs")?;
         Ok(Self {
-            role,
             prints,
             writes,
             runs,
@@ -166,14 +147,9 @@ impl DataCommandModel {
         })
     }
 
-    /// Whether it can start a pipeline.
-    pub(crate) fn is_source(&self) -> bool {
-        self.role != Role::Filter
-    }
-
-    /// Whether it can read what is piped to it.
-    pub(crate) fn is_filter(&self) -> bool {
-        self.role != Role::Source
+    /// Whether `argv` reads what is piped to it: whether it is given no files.
+    pub(crate) fn reads_pipe(&self, argv: &[String]) -> bool {
+        self.usage.files(argv) == 0
     }
 
     /// What it prints.

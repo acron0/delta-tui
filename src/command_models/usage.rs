@@ -25,6 +25,9 @@ struct Opt {
     required: bool,
 }
 
+/// The argument that is a file, which a command reads in place of what is piped to it.
+const FILE: &str = "<file>";
+
 /// An argument a usage line has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Argument {
@@ -305,9 +308,31 @@ impl Usage {
             .find(|opt| opt.names.iter().any(|n| n == name))
     }
 
+    /// Whether it takes files: arguments written `<file>`.
+    pub(crate) fn takes_files(&self) -> bool {
+        self.arguments.iter().any(|argument| argument.name == FILE)
+    }
+
+    /// How many files `argv` gives, if it fits the usage line: its arguments after those that are
+    /// not files, as a usage line's files come after its other arguments.
+    pub(crate) fn files(&self, argv: &[String]) -> usize {
+        let others = self
+            .arguments
+            .iter()
+            .filter(|argument| argument.name != FILE)
+            .count();
+        self.fitted(argv)
+            .map_or(0, |(_, arguments)| arguments.saturating_sub(others))
+    }
+
     /// The options `argv` gives, each as given (`-o`, `--output`), if it fits the usage line;
     /// else why not. `argv[0]` is the program.
     pub(crate) fn fit(&self, argv: &[String]) -> Result<Vec<String>, Unfit> {
+        self.fitted(argv).map(|(options, _)| options)
+    }
+
+    /// The options `argv` gives, as [`Self::fit`] has them, and how many arguments.
+    fn fitted(&self, argv: &[String]) -> Result<(Vec<String>, usize), Unfit> {
         let mut given: Vec<(String, &Opt)> = vec![];
         let mut arguments = vec![];
         let mut options_end = false;
@@ -384,7 +409,10 @@ impl Usage {
         if !repeated && arguments.len() > self.arguments.len() {
             return Err(Unfit::Argument(arguments[self.arguments.len()].clone()));
         }
-        Ok(given.into_iter().map(|(name, _)| name).collect())
+        Ok((
+            given.into_iter().map(|(name, _)| name).collect(),
+            arguments.len(),
+        ))
     }
 
     /// Every option's names.

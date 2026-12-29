@@ -168,11 +168,11 @@ pub(crate) fn modelled() -> String {
     sentence(&executables(), "and")
 }
 
-/// The names of the programs that can start a pipeline, those modelled here and then those of
-/// `models`, as a sentence lists them.
-pub(crate) fn sources(models: &CommandModels) -> String {
+/// The names of the programs that can be first in a pipeline, those modelled here and then those
+/// of `models`, as a sentence lists them.
+pub(crate) fn firsts(models: &CommandModels) -> String {
     let mut names = executables();
-    names.extend(models.sources());
+    names.extend(models.firsts());
     sentence(&names, "and")
 }
 

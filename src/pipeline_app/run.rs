@@ -45,11 +45,16 @@ pub(crate) enum Refusal {
     /// closed, or a command ending with a `|` or a `\`. A pipeline app takes it as still being
     /// typed, and says why only on enter.
     Unfinished(String),
-    /// Its command pipes to a command delta tui has no model of as a filter.
+    /// Its command pipes to a command delta tui has no command model of.
     Pipeline,
-    /// Its command starts with a program delta tui has no model of as a source; the programs
-    /// that it has, as a sentence lists them.
+    /// Its command starts with a program delta tui has no command model of; the programs that
+    /// can be first, as a sentence lists them.
     Source(String),
+    /// Its command starts with `program`, which reads what is piped to it.
+    ReadsPipe(String),
+    /// A command after a pipe, `program`, ignores what is piped to it: it never reads it, or it
+    /// reads files here.
+    IgnoresPipe { program: String, reads_files: bool },
     /// Its command uses the shell's syntax: the first token of it, as written (`*`, `$`, `>`).
     Shell(String),
     /// Its command fails the check.
@@ -69,9 +74,24 @@ impl Refusal {
                 true,
             ),
             Refusal::Shell(token) => (format!("it uses the shell's {token}"), true),
-            Refusal::Source(sources) => (
-                format!("the only recognized executables are {sources}"),
+            Refusal::Source(firsts) => (
+                format!("the only recognized executables are {firsts}"),
                 true,
+            ),
+            Refusal::ReadsPipe(program) => (
+                format!("{program} reads what is piped to it, so it can't come first"),
+                false,
+            ),
+            Refusal::IgnoresPipe {
+                program,
+                reads_files: false,
+            } => (format!("{program} ignores what is piped to it"), false),
+            Refusal::IgnoresPipe {
+                program,
+                reads_files: true,
+            } => (
+                format!("{program} reads files here, so it ignores what is piped to it"),
+                false,
             ),
         };
         crate::command_models::wont_run(&why, in_shell)
@@ -119,8 +139,16 @@ fn job_of(text: String, checked: CheckedPipeline) -> Job {
 /// command models written as data.
 fn refusal(why: Unpiped, models: &CommandModels) -> Refusal {
     match why {
-        Unpiped::NotASource => Refusal::Source(crate::command_models::sources(models)),
-        Unpiped::NotAFilter => Refusal::Pipeline,
+        Unpiped::Unknown => Refusal::Source(crate::command_models::firsts(models)),
+        Unpiped::ReadsPipe(program) => Refusal::ReadsPipe(program),
+        Unpiped::NoModel => Refusal::Pipeline,
+        Unpiped::IgnoresPipe {
+            program,
+            reads_files,
+        } => Refusal::IgnoresPipe {
+            program,
+            reads_files,
+        },
         Unpiped::Stage(why) => Refusal::Unchecked(why),
     }
 }

@@ -373,14 +373,14 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 #            are `[-r]`, `[--raw]`, synonyms `[-r|--raw-output]`, options with values
 #            `[-k <key>]`, `[--arg <name> <value>]` or `[--max=<n>]`, and `...` after one that
 #            may be given again; arguments are `<filter>` (required), `[<file>]` (optional), and
-#            `[<file>]...` (any number). Short flags may be bundled, as `-rn`.
-#   role   - where it can be in a pipeline: `source` (first), `filter` (after a pipe, reading
-#            what is piped to it), or `any`.
+#            `[<file>]...` (any number). Short flags may be bundled, as `-rn`. A command reads
+#            what is piped to it unless it is given `<file>` arguments: so it can be first in a
+#            pipeline only if given files, and after a pipe only if given none.
 #   output - what it prints: `paths`, `matches` (search results, drawn by delta), `any`, rows
 #            whose kind (paths, search results or text) is decided by the first that are not
 #            blank, as an unknown command's are, or `rows`, the rows piped to it as they were,
-#            so that what they are is kept (after a pipe only). What the rows are at the end of the
-#            pipeline decides the preview and what enter opens.
+#            so that what they are is kept (for a usage that takes no files). What the rows are
+#            at the end of the pipeline decides the preview and what enter opens.
 #   writes, runs - options in its usage that change files or run other commands, so that what
 #            the pipeline app says of a line using one says so; an option left out of the usage
 #            stops the line running anyway.
@@ -388,37 +388,30 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 # have, and no file arguments: they read what is piped to them.
 [general.command_models.sort]
 usage = "sort [-b|--ignore-leading-blanks] [-d|--dictionary-order] [-f|--ignore-case] [-g|--general-numeric-sort] [-h|--human-numeric-sort] [-i|--ignore-nonprinting] [-M|--month-sort] [-n|--numeric-sort] [-r|--reverse] [-V|--version-sort] [-s] [-u|--unique] [-k <key>|--key=<key>]... [-t <char>|--field-separator=<char>]"
-role = "filter"
 output = "rows"
 
 [general.command_models.head]
 usage = "head [-n <count>|--lines=<count>]"
-role = "filter"
 output = "rows"
 
 [general.command_models.uniq]
 usage = "uniq [-d|--repeated] [-u|--unique] [-i|--ignore-case] [-f <n>|--skip-fields=<n>] [-s <n>|--skip-chars=<n>]"
-role = "filter"
 output = "rows"
 
 [general.command_models.tail]
 usage = "tail [-n <count>|--lines=<count>]"
-role = "filter"
 output = "rows"
 
 [general.command_models.cut]
 usage = "cut [-b <list>] [-c <list>] [-f <list>] [-d <delim>] [-s]"
-role = "filter"
 output = "any"
 
 [general.command_models.tr]
 usage = "tr [-c] [-C] [-d] [-s] <string1> [<string2>]"
-role = "filter"
 output = "any"
 
 [general.command_models.wc]
 usage = "wc [-c] [-l] [-m] [-w] [-L]"
-role = "filter"
 output = "any"
 
 [style]
