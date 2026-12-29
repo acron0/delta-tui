@@ -260,7 +260,6 @@ mod tests {
                 "usage",
                 "jq [-r] [-o <file>|--output=<file>] <filter> [<file>]...",
             ),
-            ("jq", "role", "any"),
             ("jq", "output", "any"),
             ("jq", "writes", "-o"),
         ]);
@@ -386,68 +385,47 @@ mod tests {
     fn a_model_that_cant_be_read_says_why() {
         for (lines, said) in [
             (
-                vec![("jq", "role", "any"), ("jq", "output", "any")],
+                vec![("jq", "output", "any")],
                 "- command model jq: it has no usage: add `usage = \"jq [-r]\"`",
             ),
             (
-                vec![
-                    ("jq", "usage", "jq [-r"),
-                    ("jq", "role", "any"),
-                    ("jq", "output", "any"),
-                ],
+                vec![("jq", "usage", "jq [-r"), ("jq", "output", "any")],
                 "- command model jq: its usage can't be read: a [ isn't closed",
             ),
             (
-                vec![
-                    ("jq", "usage", "yq [-r]"),
-                    ("jq", "role", "any"),
-                    ("jq", "output", "any"),
-                ],
+                vec![("jq", "usage", "yq [-r]"), ("jq", "output", "any")],
                 "- command model jq: its usage must start with jq",
             ),
             (
-                vec![
-                    ("jq", "usage", "jq"),
-                    ("jq", "role", "all"),
-                    ("jq", "output", "any"),
-                ],
-                "- command model jq: its role is 'all', which is not source, filter or any",
+                vec![("jq", "usage", "jq [<file>]..."), ("jq", "output", "rows")],
+                "- command model jq: its output is rows, the rows piped to it, so its usage can't take files",
             ),
             (
                 vec![
                     ("jq", "usage", "jq"),
-                    ("jq", "role", "any"),
-                    ("jq", "output", "rows"),
-                ],
-                "- command model jq: its output is rows, the rows piped to it, so its role must be filter",
-            ),
-            (
-                vec![
-                    ("jq", "usage", "jq"),
-                    ("jq", "role", "any"),
                     ("jq", "output", "any"),
                     ("jq", "writes", "-o"),
                 ],
                 "- command model jq: its writes part has -o, which its usage doesn't: add it to its usage, or leave it out of both",
             ),
             (
-                vec![
-                    ("jq", "usage", "jq"),
-                    ("jq", "role", "any"),
-                    ("jq", "output", "text"),
-                ],
+                vec![("jq", "usage", "jq"), ("jq", "output", "text")],
                 "- command model jq: its output is 'text', which is not paths, matches, any or rows",
             ),
             (
                 vec![("jq", "usage", "jq"), ("jq", "frob", "x")],
-                "- command model jq: there is no part frob: the parts are usage, role, output, writes and runs",
+                "- command model jq: there is no part frob: the parts are usage, output, writes and runs",
             ),
             (
                 vec![
-                    ("rg", "usage", "rg"),
-                    ("rg", "role", "any"),
-                    ("rg", "output", "any"),
+                    ("jq", "usage", "jq"),
+                    ("jq", "role", "any"),
+                    ("jq", "output", "any"),
                 ],
+                "- command model jq: there is no part role: the parts are usage, output, writes and runs",
+            ),
+            (
+                vec![("rg", "usage", "rg"), ("rg", "output", "any")],
                 "- command model rg: delta tui has its own command model of rg, which can't be replaced",
             ),
         ] {

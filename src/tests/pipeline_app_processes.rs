@@ -31,7 +31,7 @@ fn held_program(ctx: &mut TestContext) -> (Held, String) {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let models = &mut ctx.config().general.command_models;
     let parts = models.entry("zz-held".to_owned()).or_default();
-    for (part, value) in [("usage", "zz-held"), ("role", "any"), ("output", "any")] {
+    for (part, value) in [("usage", "zz-held [<file>]..."), ("output", "any")] {
         parts.insert(part.to_owned(), value.to_owned());
     }
     (held, program.to_str().unwrap().to_owned())
@@ -140,7 +140,11 @@ fn closing_a_pipeline_app_kills_its_lines_pipeline() {
     let mut ctx = setup_clone!();
     let (held, program) = held_program(&mut ctx);
     let mut app = files_over_status(&mut ctx);
-    type_line(&mut ctx, &mut app, &format!("{program} | {program}"));
+    type_line(
+        &mut ctx,
+        &mut app,
+        &format!("{program} zz-one.txt | {program}"),
+    );
     wait_for_runs(&mut ctx, &mut app, &held, 2);
 
     close(&mut ctx, app);
@@ -153,7 +157,11 @@ fn quitting_kills_a_pipeline_apps_pipeline() {
     let mut ctx = setup_clone!();
     let (held, program) = held_program(&mut ctx);
     let mut app = files_alone(&mut ctx);
-    type_line(&mut ctx, &mut app, &format!("{program} | {program}"));
+    type_line(
+        &mut ctx,
+        &mut app,
+        &format!("{program} zz-one.txt | {program}"),
+    );
     wait_for_runs(&mut ctx, &mut app, &held, 2);
 
     close(&mut ctx, app);

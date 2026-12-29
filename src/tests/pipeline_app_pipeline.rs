@@ -176,16 +176,12 @@ fn search_results_cut_to_their_text_are_text() {
     settle(&mut ctx, &mut app);
 }
 
-/// What the list and enter say of a command that can't start a pipeline.
-const UNKNOWN_PROGRAM: &str = "Won't run: the only recognized executables are rg, grep, git, fd, find and ls. \
-     Run it in your shell";
-
 const ARBITRARY: &str =
     "Won't run: piping to an arbitrary command is not supported. Run it in your shell";
 
 /// Pipelines that won't run, and what the list and enter say of each, naming the stage at
 /// fault.
-const WONT_RUN: [(&str, &str); 7] = [
+const WONT_RUN: [(&str, &str); 8] = [
     (
         "ls zz-one.txt | sort -o zz-out",
         "Won't run: delta tui doesn't know sort's option -o. Run it in your shell",
@@ -195,11 +191,22 @@ const WONT_RUN: [(&str, &str); 7] = [
         "Won't run: delta tui doesn't know sort's option --compress-program. Run it in your shell",
     ),
     ("ls zz-one.txt | xargs rm", ARBITRARY),
-    // ls lists files; it doesn't read what is piped to it.
-    ("ls zz-one.txt | ls", ARBITRARY),
-    ("ls zz-one.txt | grep one zz-one.txt", ARBITRARY),
-    // sort reads what is piped to it, so it can't start a pipeline.
-    ("sort zz-one.txt", UNKNOWN_PROGRAM),
+    (
+        "ls zz-one.txt | ls",
+        "Won't run: ls ignores what is piped to it",
+    ),
+    (
+        "ls zz-one.txt | grep one zz-one.txt",
+        "Won't run: grep reads files here, so it ignores what is piped to it",
+    ),
+    (
+        "sort",
+        "Won't run: sort reads what is piped to it, so it can't come first",
+    ),
+    (
+        "sort zz-one.txt",
+        "Won't run: sort reads what is piped to it, so it can't come first",
+    ),
     (
         "ls zz-one.txt | head -n",
         "Won't run: head's -n needs a value",
@@ -303,12 +310,12 @@ fn a_model_in_users_config_has_no_effect() {
     for (toml, gitconfig) in [
         (
             "",
-            "[delta]\n\tmodel = rev usage rev\n\tmodel = rev role filter\n\tmodel = rev output any\n",
+            "[delta]\n\tmodel = rev usage rev\n\tmodel = rev output any\n",
         ),
         ("", "[delta]\n\tmodel = sort usage sort [-r]\n"),
         ("", "[delta]\n\tmodel = jq usage jq [-r\n"),
         (
-            "[general.command_models.rev]\nusage = \"rev\"\nrole = \"filter\"\noutput = \"any\"\n",
+            "[general.command_models.rev]\nusage = \"rev\"\noutput = \"any\"\n",
             "",
         ),
         ("[general.command_models.sort]\nusage = \"sort [-r]\"\n", ""),
@@ -350,16 +357,12 @@ fn a_superseded_pipelines_processes_are_all_killed() {
     fs::set_permissions(&slow, fs::Permissions::from_mode(0o755)).unwrap();
     with_models(
         &mut ctx,
-        &[
-            "zz-slow usage zz-slow",
-            "zz-slow role any",
-            "zz-slow output any",
-        ],
+        &["zz-slow usage zz-slow [<file>]...", "zz-slow output any"],
     );
     let mut app = files_app(&mut ctx);
     let slow = slow.to_str().unwrap();
 
-    type_line(&mut ctx, &mut app, &format!("{slow} | {slow}"));
+    type_line(&mut ctx, &mut app, &format!("{slow} zz-one.txt | {slow}"));
     let pids = bin.join("pids");
     let started = |count| {
         fs::read_to_string(&pids)
@@ -401,4 +404,40 @@ fn a_superseded_pipelines_processes_are_all_killed() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// A command reads what is piped to it unless it is given files, which is what decides where in
+/// a pipeline it may be: first only if it doesn't read the pipe, and after a pipe only if it
+/// does. rev's command model takes files, so it can be either.
+#[test]
+fn where_a_command_may_be_follows_from_whether_it_is_given_files() {
+    if !crate::pipeline_app::config::installed("rev") {
+        return;
+    }
+    let mut ctx = setup_wide!();
+    with_models(&mut ctx, &["rev usage rev [<file>]...", "rev output any"]);
+    let mut app = files_app(&mut ctx);
+
+    type_line(&mut ctx, &mut app, "rev zz-one.txt");
+    let pipeline_app = ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.items() == ["stnetnoc eno"]
+    });
+    assert!(pipeline_app.state().runs_live, "{pipeline_app:#?}");
+
+    type_line(&mut ctx, &mut app, "ls zz-one.txt | rev");
+    let pipeline_app = ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.items() == ["txt.eno-zz"]
+    });
+    assert!(pipeline_app.state().runs_live, "{pipeline_app:#?}");
+
+    type_line(&mut ctx, &mut app, "ls zz-one.txt | rev zz-one.txt");
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.items()
+            == ["Won't run: rev reads files here, so it ignores what is piped to it"]
+    });
+
+    type_line(&mut ctx, &mut app, "rev");
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.items() == ["Won't run: rev reads what is piped to it, so it can't come first"]
+    });
 }

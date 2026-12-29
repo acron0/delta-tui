@@ -367,18 +367,26 @@ mod tests {
         assert_eq!(checked("fd | wc x"), argument("wc", "x"));
     }
 
+    /// That `program` ignores what is piped to it, as it reads files there if `reads_files`.
+    fn ignores(program: &str, reads_files: bool) -> Unpiped {
+        Unpiped::IgnoresPipe {
+            program: program.to_owned(),
+            reads_files,
+        }
+    }
+
     #[test]
     fn a_stage_that_wont_run_says_why() {
         for (line, why) in [
-            ("sort x", Unpiped::NotASource),
-            ("vim x | sort", Unpiped::NotASource),
+            ("sort x", Unpiped::ReadsPipe("sort".to_owned())),
+            ("vim x | sort", Unpiped::Unknown),
             ("git commit | sort", Unpiped::Stage(Unchecked::Subcommand)),
             ("git branch", Unpiped::Stage(Unchecked::Subcommand)),
-            ("fd | xargs rm", Unpiped::NotAFilter),
-            ("fd | ls", Unpiped::NotAFilter),
-            ("fd | grep x y", Unpiped::NotAFilter),
-            ("fd | grep -r x", Unpiped::NotAFilter),
-            ("fd | rg x src", Unpiped::NotAFilter),
+            ("fd | xargs rm", Unpiped::NoModel),
+            ("fd | ls", ignores("ls", false)),
+            ("fd | grep x y", ignores("grep", true)),
+            ("fd | grep -r x", ignores("grep", true)),
+            ("fd | rg x src", ignores("rg", true)),
             (
                 "fd | sort -o x",
                 Unpiped::Stage(Unchecked::UnknownOption {
