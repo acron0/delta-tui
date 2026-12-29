@@ -76,7 +76,7 @@ pub(crate) fn pipeline_app_screen(
             })
         }
     };
-    let exact = app.state.config.general.filter_exact;
+    let exact = app.state.config.general.pipeline_filter_exact;
     // What is wrong with the models is said on startup; those that are right are used.
     let models = Rc::new(
         crate::command_models::CommandModels::of(&app.state.config.general.command_models).0,
@@ -362,7 +362,7 @@ pub(crate) fn choose(
         Line::default(),
         app.state.workspace_root().unwrap_or_default(),
         list::Reading::Json,
-        app.state.config.general.filter_exact,
+        app.state.config.general.pipeline_filter_exact,
         Rc::default(),
     );
     let screen = screen_of(app, size, PipelineApp::new(definition, start))?;

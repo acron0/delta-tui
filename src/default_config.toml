@@ -78,7 +78,7 @@ status_cursor_on_changes = true
 # terms match fuzzily: their letters in order, anywhere in the row. `true` starts the filter as
 # `delta filter -e` (`--exact`), which makes other terms match exactly instead, and `'term`
 # fuzzily, as `fzf --exact` does. Fuzzy by default, as in fzf, Helix and most pickers.
-filter_exact = false
+pipeline_filter_exact = false
 
 # Renderer features that `renderer_features` offers, to turn on and off while
 # viewing a diff. They are passed to the renderer as DELTA_FEATURES=+<names>,
@@ -434,7 +434,7 @@ separator = { mods = "DIM" }
 # The box of heavy lines around a pipeline app's line while it runs again as it is edited. While the
 # line won't run, the box is of light lines in the separator's style, and the list says why in
 # that style too.
-live_pipeline = { fg = "green", mods = "BOLD" }
+pipeline_live = { fg = "green", mods = "BOLD" }
 
 # A message saying what was done.
 info_msg = { fg = "green", mods = "BOLD" }

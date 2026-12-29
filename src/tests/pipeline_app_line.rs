@@ -110,10 +110,10 @@ fn typing_at_first_filters() {
 
 /// `pipeline_app-exact` starts the filter with `-e`, short for `--exact`.
 #[test]
-fn the_filter_exact_setting_starts_the_filter_exact() {
+fn the_pipeline_filter_exact_setting_starts_the_filter_exact() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
-    ctx.config().general.filter_exact = true;
+    ctx.config().general.pipeline_filter_exact = true;
     let _app = open(&mut ctx, "ls zz-one.txt zz-two.txt", None, 2);
     assert_eq!(
         state(&ctx).line,

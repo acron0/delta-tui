@@ -2414,7 +2414,7 @@ fn the_mouse_wheel_over_the_list_moves_the_cursor() {
 /// each term as it is written, unless it starts with `'`, which makes it fuzzy, as `fzf --exact`
 /// does.
 #[test]
-fn filter_exact_matches_each_term_as_it_is_written() {
+fn pipeline_filter_exact_matches_each_term_as_it_is_written() {
     // What is typed, as the shell reads it: `'` is in quotes to be part of a term.
     for (exact, typed, filter, matched) in [
         (false, "or.rs", "or.rs", 2),
@@ -2422,8 +2422,8 @@ fn filter_exact_matches_each_term_as_it_is_written() {
         (true, "\"'or.rs\"", "'or.rs", 2),
         (true, "ops rev", "ops rev", 1),
     ] {
-        let mut ctx = TestContext::setup_clone(&format!("filter_exact_{exact}_{filter}"));
-        ctx.config().general.filter_exact = exact;
+        let mut ctx = TestContext::setup_clone(&format!("pipeline_filter_exact_{exact}_{filter}"));
+        ctx.config().general.pipeline_filter_exact = exact;
         let mut app =
             init_with_file_command(&mut ctx, "printf '%s\\n' src/error.rs src/ops/revert.rs");
         type_and_wait(&mut ctx, &mut app, ".", 2);

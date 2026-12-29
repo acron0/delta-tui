@@ -125,7 +125,7 @@ pub struct GeneralConfig {
     /// Whether a pipeline app's line starts with its filter matching each term as it is written,
     /// unless it starts with `'`, rather than fuzzily, as `fzf --exact` does.
     #[serde(default)]
-    pub filter_exact: bool,
+    pub pipeline_filter_exact: bool,
     #[serde(default)]
     pub diff_renderer: DiffRendererConfig,
     /// How gitu runs difftastic, while the delta feature named difftastic is enabled.
@@ -671,7 +671,7 @@ pub enum ConfirmDiscardOption {
 #[derive(Default, Debug, Deserialize)]
 pub struct StyleConfig {
     pub separator: StyleConfigEntry,
-    pub live_pipeline: StyleConfigEntry,
+    pub pipeline_live: StyleConfigEntry,
 
     pub info_msg: StyleConfigEntry,
     pub error_msg: StyleConfigEntry,

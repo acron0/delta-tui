@@ -191,7 +191,7 @@ impl InputRow {
 }
 
 /// A pipeline app's line, apart from the preview above and the list below: between two lines, or,
-/// while it is live, in a box: of heavy lines in `live_pipeline` while it runs again as it is
+/// while it is live, in a box: of heavy lines in `pipeline_live` while it runs again as it is
 /// edited, and of light ones as the separator is while it won't run.
 fn layout_pipeline_app_line<'a>(
     layout: &mut UiTree<'a>,
@@ -218,7 +218,7 @@ fn layout_pipeline_app_line<'a>(
     let (style, [top_left, top_right, bottom_left, bottom_right, across, side]) =
         match pipeline_app.runs_live {
             true => (
-                Style::from(&config.style.live_pipeline),
+                Style::from(&config.style.pipeline_live),
                 ['┏', '┓', '┗', '┛', '━', '┃'],
             ),
             false => (separator, ['╭', '╮', '╰', '╯', '─', '│']),

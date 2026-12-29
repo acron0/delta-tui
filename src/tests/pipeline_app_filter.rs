@@ -42,7 +42,7 @@ fn filter_prints_the_lines_a_pipeline_app_lists_for_the_same_filter() {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, "1\n2\n3\n").unwrap();
         }
-        ctx.config().general.filter_exact = exact;
+        ctx.config().general.pipeline_filter_exact = exact;
         let mut app =
             init_with_file_command(&mut ctx, &format!("printf '{}'", rows.replace('\n', "\\n")));
         type_and_wait(&mut ctx, &mut app, ".", rows.lines().count());
