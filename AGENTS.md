@@ -7,15 +7,15 @@
 | repo | where | what |
 |---|---|---|
 | gitu fork, [dandavison/delta-tui](https://github.com/dandavison/delta-tui) | `main` in `~/src/delta-tui` | where the work happens; published as the crate `delta-tui`. |
-| delta | `main` in `~/src/delta` | `delta tui` ([`src/subcommands/gitu.rs`](https://github.com/dandavison/delta/blob/main/src/subcommands/gitu.rs)), depending on the published `delta-tui`. On the `finder-apps` branch delta has no `gitu` feature: delta tui is always built in. |
+| delta | `main` in `~/src/delta` | `delta tui` ([`src/subcommands/gitu.rs`](https://github.com/dandavison/delta/blob/main/src/subcommands/gitu.rs)), depending on the published `delta-tui`. Its Cargo feature `tui`, on by default, builds delta tui in. |
 
 `delta tui` parses its arguments and calls `delta_tui::run`, making the running delta binary the renderer. Its settings are keys in git config's `[delta]` section and in delta features ([`src/config_git.rs`](src/config_git.rs)); `delta tui --show-config` lists them with their values, and says on stderr what is wrong with the config (`show_config::wrong`, what the TUI says when it starts), exiting 1.
 
 ## Building and releasing
 
-After each finished commit, run `delta-build` in this worktree. It builds `~/src/delta` with this worktree's `delta-tui` and points `~/bin/delta` at it. On this branch, build delta's `finder-apps` branch instead (see "Live Pipelines").
+After each finished commit, run `delta-build` in this worktree. It builds `~/src/delta` with this worktree's `delta-tui` and points `~/bin/delta` at it. delta's `main` doesn't build against this `main` until delta's `finder-apps` branch is merged (see "Live Pipelines"): until then build that branch, `delta-build ~/worktrees/delta/finder-apps/delta`.
 
-Releasing: `make bump-version` (bumps, builds, commits); `make publish` (GitHub workflow: CI, then publishes `main` to crates.io); then in delta, `make bump-tui`. Never push or publish without the owner's say-so.
+Releasing: `make bump-version` (bumps, builds, commits); `make publish` (GitHub workflow: CI, then publishes `main` to crates.io); then in delta, `make bump-tui`. Never push or publish without the owner's say-so. delta's next release, 0.26.0, is drafted on GitHub, its notes written from `release-notes.md` (untracked) in delta's `finder-apps` worktree; the app format is left out of them, as of all user docs.
 
 ## Tests
 
@@ -159,7 +159,9 @@ The owner's config, `~/src/devenv/dotfiles/delta/delta-recommended.gitconfig` (w
 
 A **live pipeline** is a shell pipeline restricted to commands delta tui has models of, known to be safe to run again and known in what they print, so that it runs again as it is edited. The finder is the screen that runs one: delta tui's one UI for finding something and going to it, with one way of updating a preview as the cursor moves. An **app** is a configured live pipeline, with its preview and keys. Every app is the same finder configured differently, built-in apps are defined in the default config in the same format a user's are, and keys mean the same thing in every app and in the rest of the TUI. delta knows nothing about the services a user's apps reach, such as Notion or Slack. How the finder is built is under "How the TUI works"; this part says what it does, how apps are written, and what is left.
 
-delta's half is on its branch `finder-apps` in `~/worktrees/delta/finder-apps/delta`, not merged: delta marks grep rows with OSC 1717 records and sets `grep-command`, which search needs; `--input-from <command line>` (hidden; for delta tui) makes delta read its input as that command's output, as if it had found the command running, without looking for it, so that delta draws grep rows delta tui already has as that command's (a command delta doesn't know, other than a git subcommand, is taken for a grep); it has `delta filter`, which runs `delta_tui::filter`; and a markdown file shown whole has `delta cat`'s file header. That branch builds only against this worktree's delta-tui, so build with `delta-build ~/worktrees/delta/finder-apps/delta`. Releasing needs this branch merged and released, then delta's branch merged with `make bump-tui`.
+delta's half is on its branch `finder-apps` in `~/worktrees/delta/finder-apps/delta`, not merged, on top of its branches `rg-json-color-only` and `libgit2-2` (git2 0.22, which this crate needs too: only one libgit2 can be linked): delta marks grep rows with OSC 1717 records and sets `grep-command`, which search needs; `--input-from <command line>` (hidden; for delta tui) makes delta read its input as that command's output, as if it had found the command running, without looking for it, so that delta draws grep rows delta tui already has as that command's (a command delta doesn't know, other than a git subcommand, is taken for a grep); it has `delta filter`, which runs `delta_tui::filter`; a markdown file shown whole has `delta cat`'s file header; and `delta rgi`, which search replaces, is removed. That branch builds only against this crate's `main`, and its `Cargo.lock` still names the published delta-tui until `make bump-tui`.
+
+[Issue 26 in dandavison/delta-maintenance](https://github.com/dandavison/delta-maintenance/issues/26) is the owner's short summary of Live Pipelines, for assessing what is built: the concepts, what is built and what is not settled, and nothing else. Detail belongs here.
 
 ## Model
 
@@ -302,7 +304,9 @@ Tests check the structure that makes the UI fast, not timings:
 - **Stale work never shows.** A test holds one run, starts another, releases the first, and checks its output never appears.
 - **Wasted work is not done.** A test counts runs: one for keys that arrive together, superseded runs killed, none for moving the text cursor.
 
-Speed on large inputs is measured with criterion benches in `benches/` (a key typed into `.` over 100k paths: about 1.5ms, drawing included). `--log` records each key's handling time.
+Speed on large inputs is measured with criterion benches in `benches/` (`finder/filter-100k`, a key typed into `.` over 100k paths, drawing included: about 3.7ms). `--log` records each key's handling time.
+
+To compare with a release: build the release's delta in a `git worktree add --detach` checkout of its tag; time the first screen with `benches/startup/bench-startup --gitu '<delta> tui' --out <file>` for each delta (its fixture, `target/bench-startup/fixture`, is a `--shared` clone of `~/src/delta-tui`: delete it if that moves); run delta's `make benchmark` command (hyperfine over `git log -p 23c292d3`) on each delta; and run the criterion benches in a checkout of each delta-tui commit with one `CARGO_TARGET_DIR`, `--save-baseline old` then `--baseline old`, under `script -q /dev/null sh -c '…' < /dev/null`, as the show bench needs a terminal. Against delta 0.25.0 with delta-tui 0.1.41: delta and the first screen are faster (11% and 4–28%); `show` and `ui/40x1000` are 3% slower and `finder/filter-100k` 7% slower than at `a3588a70`, unexplained.
 
 ## Open work
 
