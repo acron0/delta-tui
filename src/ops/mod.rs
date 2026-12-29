@@ -3,23 +3,23 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Res,
     app::{App, State},
-    finder::Choice,
     item_data::{ItemData, Ref, Rev},
     menu::Menu,
+    pipeline_app::Choice,
     rebase_todo::TodoAction,
     screen::Screen,
     term::Term,
 };
 use std::{borrow::Cow, fmt::Display, rc::Rc};
 
-/// Open a finder asking `prompt` for a revision: one of the repository's branches and tags,
+/// Open a pipeline app asking `prompt` for a revision: one of the repository's branches and tags,
 /// `default` first and the checked-out branch left out, or one typed; `chosen` is done with it.
 pub(crate) fn choose_rev(
     app: &mut App,
     term: &mut Term,
     prompt: &str,
     default: Option<Rev>,
-    chosen: crate::finder::Chosen,
+    chosen: crate::pipeline_app::Chosen,
 ) -> Res<()> {
     let repo = app.state.repo()?;
     let choices = ref_choices(
@@ -27,7 +27,7 @@ pub(crate) fn choose_rev(
         crate::git::head_ref(&repo)?.as_ref(),
         default.as_ref(),
     );
-    crate::finder::choose(app, term, prompt, choices, true, chosen)
+    crate::pipeline_app::choose(app, term, prompt, choices, true, chosen)
 }
 
 /// `refs`, tags shown with `tag: `, `default` first, without `exclude`.

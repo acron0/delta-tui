@@ -552,7 +552,7 @@ fn at_slash_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
         "picker should show prompt name, not full body:\n{picker}"
     );
 
-    // The finder opened by @/ is still open: choose `walkthrough` in it.
+    // The pipeline app opened by @/ is still open: choose `walkthrough` in it.
     ctx.update(&mut app, keys("walkthrough<enter>"));
     let after = ctx.redact_buffer();
     assert!(after.contains("Message sent"), "{after}");
@@ -1533,7 +1533,8 @@ fn walkthrough_checkboxes_stay_local_until_all_file_spans_checked_then_turn_gree
     ctx.resize(&mut app, &[(100, 40)]);
     ctx.update(&mut app, keys("RR"));
 
-    // Helper: return `(row_text, checkbox_fg_color)` for each `split.txt` file header row on screen.
+    // Helper: return `(row_text, checkbox_fg_color)` for each `split.txt` file header row on
+    // screen.
     let split_rows = |ctx: &TestContext| -> Vec<(String, Color)> {
         let crate::term::TermBackend::Test { buffer: buf, .. } = &ctx.term else {
             unreachable!()

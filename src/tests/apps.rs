@@ -1,8 +1,8 @@
 //! Apps defined in config: what each part of an app does, in apps other than files, and
 //! what every app must do whatever it is.
 
-use super::helpers::finder::FinderFrame;
 use super::helpers::held::Held;
+use super::helpers::pipeline_app::PipelineAppFrame;
 use super::*;
 use crate::app::App;
 use std::collections::BTreeMap;
@@ -49,9 +49,9 @@ fn pages() -> String {
 }
 
 /// Open the app on [`KEY`] and update until it lists `items` items.
-fn open(ctx: &mut TestContext, app: &mut App, items: usize) -> FinderFrame {
+fn open(ctx: &mut TestContext, app: &mut App, items: usize) -> PipelineAppFrame {
     ctx.update(app, keys(&KEY.to_string()));
-    ctx.wait_for_finder(app, |finder| finder.items().len() == items)
+    ctx.wait_for_pipeline_app(app, |pipeline_app| pipeline_app.items().len() == items)
 }
 
 /// Update until `path`, relative to the repository, exists, and return what it contains.
@@ -136,29 +136,29 @@ fn a_failed_runs_message_goes_once_the_line_runs_again() {
     held.release();
     ctx.update(&mut app, keys(&KEY.to_string()));
     ctx.update(&mut app, keys("bad"));
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.list.iter().any(|row| row.contains("oops"))
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.list.iter().any(|row| row.contains("oops"))
     });
 
     held.hold();
     ctx.update(&mut app, keys("<backspace><backspace><backspace>good"));
     wait_for_runs(&mut ctx, &mut app, &held, 2);
     settle(&mut ctx, &mut app);
-    let finder = ctx.finder();
+    let pipeline_app = ctx.pipeline_app();
     assert!(
-        !finder.list.iter().any(|row| row.contains("oops")),
-        "{finder:#?}"
+        !pipeline_app.list.iter().any(|row| row.contains("oops")),
+        "{pipeline_app:#?}"
     );
 
     held.release();
-    ctx.wait_for_finder(&mut app, |finder| finder.items() == ["good"]);
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.items() == ["good"]);
 }
 
 /// An app defined only in a user's config, with the files app's definition, is the files app:
 /// built-in apps have nothing user apps cannot have.
 #[test]
 fn an_app_defined_as_files_is_drawn_as_files_is() {
-    fn finder_after(open: &str) -> Vec<String> {
+    fn pipeline_app_after(open: &str) -> Vec<String> {
         let mut ctx = setup_clone!();
         fs::create_dir_all(ctx.dir.join("zz-dir")).unwrap();
         fs::write(ctx.dir.join("zz-dir").join("zz-one.txt"), "one contents\n").unwrap();
@@ -170,32 +170,39 @@ fn an_app_defined_as_files_is_drawn_as_files_is() {
 
         ctx.update(&mut app, keys(open));
         ctx.update(&mut app, keys("zz-one"));
-        ctx.wait_for_finder(&mut app, |finder| {
-            finder.matched() == 1 && finder.preview_text().contains("one contents")
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+            pipeline_app.matched() == 1 && pipeline_app.preview_text().contains("one contents")
         });
         drawn.push(ctx.redact_buffer());
         ctx.update(&mut app, keys("<ctrl+l>"));
-        ctx.wait_for_finder(&mut app, |finder| {
-            finder.selected().is_some_and(|row| row == "zz-one.txt")
-                && finder.preview_text().contains("one contents")
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+            pipeline_app
+                .selected()
+                .is_some_and(|row| row == "zz-one.txt")
+                && pipeline_app.preview_text().contains("one contents")
         });
         drawn.push(ctx.redact_buffer());
         ctx.update(&mut app, keys("<left>"));
-        ctx.wait_for_finder(&mut app, |finder| {
-            finder.selected().is_some_and(|row| row == "zz-dir/")
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+            pipeline_app.selected().is_some_and(|row| row == "zz-dir/")
         });
         drawn.push(ctx.redact_buffer());
         ctx.update(&mut app, keys("<right><enter>"));
         drawn.push(ctx.redact_buffer());
         ctx.update(&mut app, keys("<left>"));
-        ctx.wait_for_finder(&mut app, |finder| {
-            finder.selected().is_some_and(|row| row == "zz-one.txt")
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+            pipeline_app
+                .selected()
+                .is_some_and(|row| row == "zz-one.txt")
         });
         drawn.push(ctx.redact_buffer());
         drawn
     }
 
-    assert_eq!(finder_after(&KEY.to_string()), finder_after("."));
+    assert_eq!(
+        pipeline_app_after(&KEY.to_string()),
+        pipeline_app_after(".")
+    );
 }
 
 #[test]
@@ -203,19 +210,21 @@ fn a_json_items_display_is_shown_and_its_match_is_what_the_filter_matches() {
     let mut ctx = setup_clone!();
     let mut app = init_with_app(&mut ctx, &[("source", &pages()), ("items", "json")]);
 
-    let finder = open(&mut ctx, &mut app, 2);
-    assert_eq!(finder.items(), ["Page one", "Page two"]);
+    let pipeline_app = open(&mut ctx, &mut app, 2);
+    assert_eq!(pipeline_app.items(), ["Page one", "Page two"]);
 
     ctx.update(&mut app, keys("beta"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "beta");
-    assert_eq!(finder.items(), ["Page two"]);
+    let pipeline_app =
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.filter() == "beta");
+    assert_eq!(pipeline_app.items(), ["Page two"]);
 
     ctx.update(
         &mut app,
         keys("<backspace><backspace><backspace><backspace>page"),
     );
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.filter() == "page");
-    assert_eq!(finder.items(), Vec::<String>::new());
+    let pipeline_app =
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.filter() == "page");
+    assert_eq!(pipeline_app.items(), Vec::<String>::new());
 }
 
 #[test]
@@ -233,8 +242,8 @@ fn a_json_items_fields_fill_the_preview_and_the_actions() {
     open(&mut ctx, &mut app, 2);
 
     ctx.update(&mut app, keys("<down>"));
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("preview of p2")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("preview of p2")
     });
 
     ctx.update(&mut app, keys("<ctrl+o>"));
@@ -258,10 +267,10 @@ fn a_markdown_preview_renders_what_its_command_prints_as_markdown() {
 
     open(&mut ctx, &mut app, 1);
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("Title of one")
+    let pipeline_app = ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("Title of one")
     });
-    let preview = finder.preview_text();
+    let preview = pipeline_app.preview_text();
     assert!(preview.contains("═════"), "{preview}");
     assert!(!preview.contains("# Title"), "{preview}");
 }
@@ -298,7 +307,9 @@ fn a_rows_preview_shows_what_its_command_prints_in_its_colors() {
 
     open(&mut ctx, &mut app, 1);
 
-    ctx.wait_for_finder(&mut app, |finder| finder.preview_text().contains("red one"));
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("red one")
+    });
     assert_eq!(fg_of(&ctx, "red one"), "Indexed(1)");
 }
 
@@ -327,7 +338,7 @@ fn typing_does_not_wait_for_a_markdown_preview() {
         ctx.update(&mut app, keys(&c.to_string()));
         assert!(started.elapsed() < Duration::from_secs(5), "waited at {n}");
         let so_far: String = "tw".chars().take(n + 1).collect();
-        assert_eq!(ctx.finder().filter(), so_far);
+        assert_eq!(ctx.pipeline_app().filter(), so_far);
     }
     assert!(held.runs().iter().all(|run| !run.finished));
 }
@@ -346,17 +357,17 @@ fn moving_away_from_an_item_and_back_does_not_run_its_preview_again() {
         ],
     );
     open(&mut ctx, &mut app, 2);
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("preview of one")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("preview of one")
     });
 
     ctx.update(&mut app, keys("<down>"));
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("preview of two")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("preview of two")
     });
     ctx.update(&mut app, keys("<up>"));
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("preview of one")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("preview of one")
     });
     settle(&mut ctx, &mut app);
 
@@ -382,7 +393,7 @@ fn an_action_whose_argument_is_a_command_opens_what_the_command_printed() {
     ctx.update(&mut app, keys("<down><enter>"));
 
     let screen = ctx.redact_buffer();
-    assert!(!ctx.shows_finder(), "{screen}");
+    assert!(!ctx.shows_pipeline_app(), "{screen}");
     assert!(screen.contains("pulled page p2"), "{screen}");
 }
 
@@ -448,7 +459,7 @@ fn a_row_without_a_field_its_preview_uses_has_no_preview() {
     open(&mut ctx, &mut app, 1);
     settle(&mut ctx, &mut app);
 
-    let preview = ctx.finder().preview_text();
+    let preview = ctx.pipeline_app().preview_text();
     assert!(preview.trim().is_empty(), "{preview}");
 }
 
@@ -500,7 +511,7 @@ fn the_cursor_stays_on_its_item_by_its_id_when_the_source_runs_again() {
     );
     open(&mut ctx, &mut app, 2);
     ctx.update(&mut app, keys("<down><enter>"));
-    assert!(!ctx.shows_finder(), "{}", ctx.redact_buffer());
+    assert!(!ctx.shows_pipeline_app(), "{}", ctx.redact_buffer());
 
     fs::write(
         ctx.dir.join("items.jsonl"),
@@ -514,8 +525,9 @@ fn the_cursor_stays_on_its_item_by_its_id_when_the_source_runs_again() {
     .unwrap();
     ctx.update(&mut app, keys("<left>"));
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 3);
-    assert_eq!(finder.selected().unwrap(), "B, edited 2 minutes ago");
+    let pipeline_app =
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.items().len() == 3);
+    assert_eq!(pipeline_app.selected().unwrap(), "B, edited 2 minutes ago");
 }
 
 /// What an action did may have changed what the item's preview shows, and nothing else's.
@@ -533,23 +545,25 @@ fn returning_runs_the_preview_of_the_item_acted_on_again_and_no_other() {
         Some("rows echo {id} >> previewed.txt; echo preview of {id}: $(cat {path})"),
     );
     open(&mut ctx, &mut app, 2);
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("preview of a: a")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("preview of a: a")
     });
     ctx.update(&mut app, keys("<down>"));
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("preview of b: b")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("preview of b: b")
     });
     ctx.update(&mut app, keys("<enter>"));
 
     fs::write(ctx.dir.join("b.txt"), "b, edited\n").unwrap();
     ctx.update(&mut app, keys("<left>"));
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("preview of b: b, edited")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app
+            .preview_text()
+            .contains("preview of b: b, edited")
     });
     ctx.update(&mut app, keys("<up>"));
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("preview of a: a")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("preview of a: a")
     });
     settle(&mut ctx, &mut app);
 
@@ -600,7 +614,7 @@ fn each_app(test: &str, source: impl Fn(&Held) -> String) -> Vec<EachApp> {
             let source = source(&held);
             let parts = ctx.config().general.apps.get_mut(&name).unwrap();
             parts.insert("source".to_owned(), source);
-            // What is tested is the finder, whatever its app lists and does with an item: the
+            // What is tested is the pipeline app, whatever its app lists and does with an item: the
             // app's items and targets have tests of their own.
             parts.insert("items".to_owned(), "rows".to_owned());
             parts.remove("query");
@@ -632,13 +646,14 @@ fn no_app_waits_for_its_source_to_finish() {
         let started = Instant::now();
         ctx.update(&mut app, keys(&key));
         assert!(started.elapsed() < Duration::from_secs(5), "{name} waited");
-        let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
-        assert_eq!(finder.items(), ["zz-a.txt", "zz-b.txt"], "{name}");
+        let pipeline_app =
+            ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.items().len() == 2);
+        assert_eq!(pipeline_app.items(), ["zz-a.txt", "zz-b.txt"], "{name}");
 
         let started = Instant::now();
         ctx.update(&mut app, keys("b"));
         assert!(started.elapsed() < Duration::from_secs(5), "{name} waited");
-        assert_eq!(ctx.finder().items(), ["zz-b.txt"], "{name}");
+        assert_eq!(ctx.pipeline_app().items(), ["zz-b.txt"], "{name}");
         assert!(held.runs().iter().all(|run| !run.finished), "{name}");
     }
 }
@@ -666,14 +681,14 @@ fn no_app_shows_what_a_superseded_run_of_its_source_printed() {
         );
         wait_for_runs(&mut ctx, &mut app, &held, 2);
         held.release_run(&held.runs()[1]);
-        ctx.wait_for_finder(&mut app, |finder| finder.items() == ["second"]);
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.items() == ["second"]);
         held.release_run(&held.runs()[0]);
         settle(&mut ctx, &mut app);
 
         for frame in ctx.frames() {
-            if let Some(finder) = FinderFrame::parse(frame) {
+            if let Some(pipeline_app) = PipelineAppFrame::parse(frame) {
                 assert!(
-                    !finder.items().contains(&"first".to_owned()),
+                    !pipeline_app.items().contains(&"first".to_owned()),
                     "{name}: {frame}"
                 );
             }
@@ -696,9 +711,9 @@ fn every_app_returned_to_is_drawn_as_it_was_and_lists_again() {
         shell_words::join(held.command(&["sh", "-c", "ls zz-*"]))
     }) {
         ctx.update(&mut app, keys(&key));
-        ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 2);
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.items().len() == 2);
         ctx.update(&mut app, keys("<down><enter>"));
-        assert!(!ctx.shows_finder(), "{name}: {}", ctx.redact_buffer());
+        assert!(!ctx.shows_pipeline_app(), "{name}: {}", ctx.redact_buffer());
 
         held.hold();
         fs::write(ctx.dir.join("zz-0.txt"), "0\n").unwrap();
@@ -706,17 +721,18 @@ fn every_app_returned_to_is_drawn_as_it_was_and_lists_again() {
         let drawn = ctx.frames().len();
         ctx.update(&mut app, keys("<left>"));
 
-        let back = FinderFrame::parse(&ctx.frames()[drawn]).unwrap();
+        let back = PipelineAppFrame::parse(&ctx.frames()[drawn]).unwrap();
         assert_eq!(back.items(), ["zz-a.txt", "zz-b.txt"], "{name}");
-        // The cursor's row is told by the finder's state, not by the frame, so it is checked
+        // The cursor's row is told by the pipeline app's state, not by the frame, so it is checked
         // while the run is held, as the list is still what that frame showed.
-        let now = ctx.finder();
+        let now = ctx.pipeline_app();
         assert_eq!(now.items(), back.items(), "{name}");
         assert_eq!(now.selected().unwrap(), "zz-b.txt", "{name}");
         wait_for_runs(&mut ctx, &mut app, &held, runs + 1);
         held.release();
-        let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 3);
-        assert_eq!(finder.selected().unwrap(), "zz-b.txt", "{name}");
+        let pipeline_app =
+            ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.items().len() == 3);
+        assert_eq!(pipeline_app.selected().unwrap(), "zz-b.txt", "{name}");
     }
 }
 
@@ -731,22 +747,24 @@ fn a_source_is_not_run_while_its_query_is_empty() {
     ctx.update(&mut app, keys(&KEY.to_string()));
     settle(&mut ctx, &mut app);
     assert_eq!(held.runs().len(), 0);
-    assert_eq!(ctx.finder().items(), Vec::<String>::new());
+    assert_eq!(ctx.pipeline_app().items(), Vec::<String>::new());
 
     ctx.update(&mut app, keys("x"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().len() == 1);
-    assert_eq!(finder.items(), ["found x"]);
+    let pipeline_app =
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.items().len() == 1);
+    assert_eq!(pipeline_app.items(), ["found x"]);
 
     ctx.update(&mut app, keys("<backspace>"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items().is_empty());
-    assert_eq!(finder.matched(), 0);
+    let pipeline_app =
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.items().is_empty());
+    assert_eq!(pipeline_app.matched(), 0);
     assert_eq!(held.runs().len(), 1);
 }
 
-/// Each row of a command's preview takes a row, blank ones too, so that the finder stays at the
-/// bottom of the screen.
+/// Each row of a command's preview takes a row, blank ones too, so that the pipeline app stays at
+/// the bottom of the screen.
 #[test]
-fn blank_rows_in_a_preview_keep_the_finder_at_the_bottom() {
+fn blank_rows_in_a_preview_keep_the_pipeline_app_at_the_bottom() {
     let mut ctx = setup_clone!();
     let mut app = init_with_app(
         &mut ctx,
@@ -757,10 +775,15 @@ fn blank_rows_in_a_preview_keep_the_finder_at_the_bottom() {
     );
     open(&mut ctx, &mut app, 1);
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.preview_text().contains("bottom"));
+    let pipeline_app = ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("bottom")
+    });
 
-    assert_eq!(finder.state().line, "printf '%s\\n' one | delta filter ");
-    assert_eq!(finder.preview[..4], ["top", "", "", "bottom"]);
+    assert_eq!(
+        pipeline_app.state().line,
+        "printf '%s\\n' one | delta filter "
+    );
+    assert_eq!(pipeline_app.preview[..4], ["top", "", "", "bottom"]);
 }
 
 /// delta tui started as `delta tui <args>` in `dir`.
@@ -786,8 +809,9 @@ fn the_app_given_on_the_command_line_opens_alone() {
     let mut app = ctx.init_app_with_args(dir, args);
 
     ctx.update(&mut app, keys("zz-a"));
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    assert_eq!(finder.state().name, "files");
+    let pipeline_app =
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.matched() == 1);
+    assert_eq!(pipeline_app.state().name, "files");
     assert_eq!(app.state.screens.len(), 1);
     ctx.update(&mut app, keys("<esc>"));
     assert!(app.state.quit);
@@ -807,15 +831,19 @@ fn search_given_on_the_command_line_searches_the_repository() {
 
     ctx.update(&mut app, keys("zzneedle"));
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    assert!(finder.items()[0].contains("zz-a.txt"), "{finder:#?}");
+    let pipeline_app =
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.matched() == 1);
+    assert!(
+        pipeline_app.items()[0].contains("zz-a.txt"),
+        "{pipeline_app:#?}"
+    );
 }
 
 /// Outside a git repository, an app given on the command line lists what is in the directory
 /// it was given in.
 #[test]
 fn an_app_given_outside_a_repository_lists_where_it_was_given() {
-    if !super::helpers::finder::files_lists_outside_a_repository() {
+    if !super::helpers::pipeline_app::files_lists_outside_a_repository() {
         return;
     }
     let mut ctx = setup_clone!();
@@ -826,8 +854,12 @@ fn an_app_given_outside_a_repository_lists_where_it_was_given() {
 
     ctx.update(&mut app, keys("zz-notes"));
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
-    assert!(finder.items()[0].contains("zz-notes.txt"), "{finder:#?}");
+    let pipeline_app =
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.matched() == 1);
+    assert!(
+        pipeline_app.items()[0].contains("zz-notes.txt"),
+        "{pipeline_app:#?}"
+    );
 }
 
 /// An app that does not exist is an error on startup.
@@ -845,7 +877,7 @@ fn an_app_given_that_does_not_exist_is_an_error() {
 
 /// The input row, without its margin.
 fn input_row(ctx: &TestContext) -> String {
-    ctx.finder().input.trim().to_owned()
+    ctx.pipeline_app().input.trim().to_owned()
 }
 
 /// An app's query is in its line between quotes, so that it is there to see and to type in with
@@ -897,8 +929,8 @@ fn a_slow_preview_shows_a_spinner_and_its_command_until_it_arrives() {
     );
     held.release();
     open(&mut ctx, &mut app, 2);
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview.first().map(|row| row.trim()) == Some("preview of one")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview.first().map(|row| row.trim()) == Some("preview of one")
     });
 
     held.hold();
@@ -907,8 +939,12 @@ fn a_slow_preview_shows_a_spinner_and_its_command_until_it_arrives() {
     std::thread::sleep(Duration::from_millis(300));
     settle(&mut ctx, &mut app);
 
-    let finder = ctx.finder();
-    let first = finder.preview.first().map(|row| row.trim()).unwrap_or("");
+    let pipeline_app = ctx.pipeline_app();
+    let first = pipeline_app
+        .preview
+        .first()
+        .map(|row| row.trim())
+        .unwrap_or("");
     let spinner = first.chars().next().unwrap_or(' ');
     assert!(('\u{2800}'..='\u{28ff}').contains(&spinner), "{first:?}");
     // The command, cut to the terminal's width as every preview row is.
@@ -916,13 +952,13 @@ fn a_slow_preview_shows_a_spinner_and_its_command_until_it_arrives() {
     let shown = first[spinner.len_utf8()..].trim();
     assert!(shown.len() > 20 && command.starts_with(shown), "{first:?}");
     assert!(
-        !finder.preview_text().contains("preview of one"),
+        !pipeline_app.preview_text().contains("preview of one"),
         "{first:?}"
     );
 
     held.release();
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview.first().map(|row| row.trim()) == Some("preview of two")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview.first().map(|row| row.trim()) == Some("preview of two")
     });
 }
 
@@ -945,8 +981,8 @@ fn moving_from_a_slow_preview_to_a_cached_one_shows_the_cached_one() {
     );
     held.release();
     open(&mut ctx, &mut app, 2);
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview.first().map(|row| row.trim()) == Some("preview of one")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview.first().map(|row| row.trim()) == Some("preview of one")
     });
     held.hold();
     ctx.update(&mut app, keys("<down>"));
@@ -957,11 +993,11 @@ fn moving_from_a_slow_preview_to_a_cached_one_shows_the_cached_one() {
     ctx.update(&mut app, keys("<up>"));
     settle(&mut ctx, &mut app);
 
-    let finder = ctx.finder();
+    let pipeline_app = ctx.pipeline_app();
     assert_eq!(
-        finder.preview.first().map(|row| row.trim()),
+        pipeline_app.preview.first().map(|row| row.trim()),
         Some("preview of one"),
         "{}",
-        finder.preview_text()
+        pipeline_app.preview_text()
     );
 }

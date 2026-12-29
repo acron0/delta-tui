@@ -334,7 +334,7 @@ fn a_command_git_refuses_says_so_and_changes_nothing() {
 }
 
 /// The command is run again on every refresh, so an edit that would write a file is not run:
-/// it says why, as a finder says it of a line it won't run, and the view stays as it was.
+/// it says why, as a pipeline app says it of a line it won't run, and the view stays as it was.
 #[test]
 fn an_edit_that_writes_a_file_wont_run_and_writes_nothing() {
     let mut ctx = setup_clone!();
@@ -353,7 +353,7 @@ fn an_edit_that_writes_a_file_wont_run_and_writes_nothing() {
     assert!(!ctx.dir.join("written").exists());
 }
 
-/// An edit runs only if delta tui knows every option in it, as a finder's line does.
+/// An edit runs only if delta tui knows every option in it, as a pipeline app's line does.
 #[test]
 fn an_edit_with_an_option_delta_tui_doesnt_know_wont_run() {
     let mut ctx = setup_clone!();

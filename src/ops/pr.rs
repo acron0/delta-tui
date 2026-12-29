@@ -7,9 +7,9 @@ use crate::{
     Res,
     app::{App, KeyUse, PromptParams},
     error::Error,
-    finder::Choice,
     git::diff::Diff,
     item_data::ItemData,
+    pipeline_app::Choice,
     pr::{
         self, CommentEditor, Deletion, EditorTarget, OpenThreads, Side, ThreadsOf, ViewedState,
         Written,
@@ -373,8 +373,8 @@ fn is_thread(data: &ItemData) -> bool {
 
 /// The thread view (see [`pr_threads`]). While words are typed, up and down (or ctrl+p and ctrl+n)
 /// move between threads, alt+up and alt+down step through what was typed before, as up and down do
-/// in the other prompts, enter or right goes to the thread under the cursor, and esc clears what was
-/// typed, or, with nothing typed, closes the view.
+/// in the other prompts, enter or right goes to the thread under the cursor, and esc clears what
+/// was typed, or, with nothing typed, closes the view.
 fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
     // With no threads on screen (or on the status screen, which carries workspace threads for its
     // unstaged diff), open the current branch's review, as `R R` does.
@@ -512,7 +512,7 @@ fn show_pr_at(
 
 /// Open the file under the cursor whole, as committed, at the cursor's line, to comment on its
 /// lines for an agent to answer (see [`LocalBackend::for_files`]); or, where no file is under the
-/// cursor, or in the file view, open the files finder to choose one.
+/// cursor, or in the file view, open the files pipeline app to choose one.
 pub(crate) fn open_file(target: &ItemData) -> Option<Action> {
     let under_cursor = match target {
         ItemData::Untracked(path) => Some((path.to_string_lossy().into_owned(), None)),
@@ -524,7 +524,7 @@ pub(crate) fn open_file(target: &ItemData) -> Option<Action> {
     Some(Rc::new(move |app, term| {
         match (&under_cursor, app.screen().file.is_some()) {
             (Some((path, line)), false) => open_file_view(app, term, path.clone(), *line),
-            _ => crate::finder::open_app(app, term, "files"),
+            _ => crate::pipeline_app::open_app(app, term, "files"),
         }
     }))
 }
@@ -1307,7 +1307,7 @@ fn pick_and_send_prompt(app: &mut App, term: &mut Term) -> Res<()> {
         .keys()
         .map(|name| Choice::new(name.clone(), name.clone()))
         .collect();
-    crate::finder::choose(
+    crate::pipeline_app::choose(
         app,
         term,
         "Agent prompt",
@@ -2041,7 +2041,7 @@ pub(crate) fn reattach_commit_thread(thread_id: String) -> Action {
             return Ok(());
         }
         let thread_id = thread_id.clone();
-        crate::finder::choose(
+        crate::pipeline_app::choose(
             app,
             term,
             "Reattach thread to commit",

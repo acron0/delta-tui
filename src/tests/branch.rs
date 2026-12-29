@@ -171,24 +171,24 @@ fn the_selected_item_is_highlighted_across_its_row() {
     );
 }
 
-/// Choosing a branch is a finder, on the screen stack over the screen it was opened from, which
-/// stays drawn above it.
+/// Choosing a branch is a pipeline app, on the screen stack over the screen it was opened from,
+/// which stays drawn above it.
 #[test]
-fn checkout_chooses_with_a_finder_over_the_screen() {
+fn checkout_chooses_with_a_pipeline_app_over_the_screen() {
     let mut ctx = setup_picker(setup_clone!());
     let mut app = ctx.init_app();
 
     ctx.update(&mut app, keys("bb"));
 
-    assert!(app.state.screens.last().unwrap().finder.is_some());
-    let finder = ctx.finder();
+    assert!(app.state.screens.last().unwrap().pipeline_app.is_some());
+    let pipeline_app = ctx.pipeline_app();
     assert!(
-        finder.preview_text().contains("Recent commits"),
-        "{finder:#?}"
+        pipeline_app.preview_text().contains("Recent commits"),
+        "{pipeline_app:#?}"
     );
 
     ctx.update(&mut app, keys("feature-b<enter>"));
-    assert!(app.state.screens.last().unwrap().finder.is_none());
+    assert!(app.state.screens.last().unwrap().pipeline_app.is_none());
     assert_eq!(app.state.screens.len(), 1);
     assert_eq!(
         run(&ctx.dir, &["git", "branch", "--show-current"]).trim(),

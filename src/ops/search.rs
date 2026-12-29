@@ -30,12 +30,12 @@ pub(crate) fn search_previous() -> Option<Action> {
 
 pub(crate) fn search_repo() -> Option<Action> {
     Some(Rc::new(|app, term| {
-        crate::finder::open_app(app, term, "search")
+        crate::pipeline_app::open_app(app, term, "search")
     }))
 }
 
 pub(crate) fn command_palette() -> Option<Action> {
-    Some(Rc::new(crate::finder::palette::open))
+    Some(Rc::new(crate::pipeline_app::palette::open))
 }
 
 fn prompt_search(app: &mut App, term: &mut Term, direction: SearchDirection) -> Res<()> {

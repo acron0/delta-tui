@@ -19,10 +19,10 @@ use serde::Deserialize;
 pub(crate) const DEFAULT_CONFIG: &str = include_str!("default_config.toml");
 
 /// The default config, with the sources of the built-in apps that leave theirs to delta tui,
-/// chosen by what is installed ([`crate::finder::app::chosen_sources`]).
+/// chosen by what is installed ([`crate::pipeline_app::config::chosen_sources`]).
 pub(crate) fn defaults() -> Figment {
     let apps: BTreeMap<String, BTreeMap<String, String>> =
-        crate::finder::app::chosen_sources(crate::finder::app::installed)
+        crate::pipeline_app::config::chosen_sources(crate::pipeline_app::config::installed)
             .into_iter()
             .map(|(app, source)| (app, BTreeMap::from([("source".to_owned(), source)])))
             .collect();
@@ -122,7 +122,7 @@ pub struct GeneralConfig {
     /// file, or the first staged one when nothing is unstaged.
     #[serde(default)]
     pub status_cursor_on_changes: bool,
-    /// Whether a finder's line starts with its filter matching each term as it is written,
+    /// Whether a pipeline app's line starts with its filter matching each term as it is written,
     /// unless it starts with `'`, rather than fuzzily, as `fzf --exact` does.
     #[serde(default)]
     pub finder_exact: bool,
@@ -183,11 +183,11 @@ pub struct GeneralConfig {
     /// `{branch}` is filled in with the PR's branch.
     #[serde(default)]
     pub send_message_command: Option<String>,
-    /// A shell command run in the background whenever the user opens a file in the file view
-    /// from within delta tui, as a finder's enter and `.` do. Neither a finder's preview nor
-    /// `delta tui <file>`, which scripts and agents run, runs it.
-    /// `{location}` is filled in, shell-quoted, with the file's absolute path, followed by
-    /// `:<line>` when the file opens at a line.
+    /// A shell command run in the background whenever the user opens a file in the file view from
+    /// within delta tui, as a pipeline app's enter and `.` do. Neither a pipeline app's preview nor
+    /// `delta tui <file>`, which scripts and agents run, runs it. `{location}` is filled in,
+    /// shell-quoted, with the file's absolute path, followed by `:<line>` when the file opens at a
+    /// line.
     #[serde(default)]
     pub visit_command: Option<String>,
     /// Named prompts for agents, offered by `@@` and bindable via `feature-key`. A value starting
@@ -198,13 +198,14 @@ pub struct GeneralConfig {
     /// in place of the block in a markdown file's view (see [`crate::inline_image`]).
     #[serde(default)]
     pub image_commands: BTreeMap<String, String>,
-    /// Apps, by name, each a table of its parts (see [`crate::finder::app`]).
+    /// Apps, by name, each a table of its parts (see [`crate::pipeline_app::config`]).
     #[serde(default)]
     pub apps: BTreeMap<String, BTreeMap<String, String>>,
-    /// The command models delta tui ships as data in its default config, by program, each a
-    /// table of its parts (see [`crate::commands::Models`]). Never read from the user's config.
+    /// The command models delta tui ships as data in its default config, by program, each a table
+    /// of its parts (see [`crate::command_models::CommandModels`]). Never read from the user's
+    /// config.
     #[serde(default)]
-    pub models: BTreeMap<String, BTreeMap<String, String>>,
+    pub command_models: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Whether gitu runs commands that change the repository (stage, commit,
@@ -343,9 +344,9 @@ pub enum MarkdownSubject {
 /// In-process markdown renderer supplied by the host (for example `delta` embedding
 /// `pulldown-cmark-mdcat`). Receives the repository directory and the features in force, as
 /// `DELTA_FEATURES` gives them (both `None` for a config that was not resolved), then
-/// `(raw_markdown, width, file_path, subject)`, and returns ANSI output carrying OSC 1717
-/// records. The features in force are those turned on or off in the session, if any, else those
-/// the config was resolved with. It is called on each render, so that its output follows a change to the
+/// `(raw_markdown, width, file_path, subject)`, and returns ANSI output carrying OSC 1717 records.
+/// The features in force are those turned on or off in the session, if any, else those the config
+/// was resolved with. It is called on each render, so that its output follows a change to the
 /// user's config, such as delta switching between light and dark.
 #[derive(Clone, Default)]
 pub struct MarkdownRenderer {
@@ -427,15 +428,16 @@ impl std::fmt::Debug for MarkdownRenderer {
 
 #[derive(Default, Debug, Deserialize)]
 pub struct DiffRendererConfig {
-    /// Renderer command as `[executable, ...args]`, set by `delta --gitu` to
-    /// itself rather than read from config. It receives a unified diff on stdin
-    /// and emits ANSI-colored output carrying OSC-1717 diff-line metadata
+    /// Renderer command as `[executable, ...args]`, set by `delta --gitu` to itself rather than
+    /// read from config. It receives a unified diff on stdin and emits ANSI-colored output carrying
+    /// OSC-1717 diff-line metadata
     /// (<https://github.com/stefanhaller/diff-line-metadata-spec/blob/main/diff-line-metadata-osc-1717.md>).
     #[serde(skip)]
     pub command: Vec<String>,
-    /// Command for rendering a whole file directly (e.g. `[delta, "--paging=never", "cat", "--color=always"]`),
-    /// set by `delta tui`. Receives `--file-name <display-path> <disk-path>` and emits
-    /// ANSI-colored output carrying OSC 1717 V1 metadata without synthetic `@@` hunk headers.
+    /// Command for rendering a whole file directly (e.g. `[delta, "--paging=never", "cat",
+    /// "--color=always"]`), set by `delta tui`. Receives `--file-name <display-path> <disk-path>`
+    /// and emits ANSI-colored output carrying OSC 1717 V1 metadata without synthetic `@@` hunk
+    /// headers.
     #[serde(skip)]
     pub cat_command: Vec<String>,
     /// Command that runs a search command given after it as its own subcommand and draws the
@@ -987,13 +989,13 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
         &mut binding_errors,
     );
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
-    binding_errors.extend(crate::finder::app::apps(&general.apps).1);
+    binding_errors.extend(crate::pipeline_app::config::apps(&general.apps).1);
     // Command models are delta tui's own: none is read from the user's config.
-    general.models = defaults
-        .extract_inner(crate::config_git::MODELS)
+    general.command_models = defaults
+        .extract_inner(crate::config_git::COMMAND_MODELS)
         .map_err(Box::new)
         .map_err(Error::Config)?;
-    binding_errors.extend(crate::commands::Models::of(&general.models).1);
+    binding_errors.extend(crate::command_models::CommandModels::of(&general.command_models).1);
 
     Ok(Config {
         general,

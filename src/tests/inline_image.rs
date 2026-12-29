@@ -365,9 +365,10 @@ fn i_on_a_comment_draws_its_code_blocks_as_images() {
     assert_eq!(image[0].rows, 3, "{screen}");
 }
 
-/// An image is drawn again after a finder opened over it closes: the finder's rows erased it.
+/// An image is drawn again after a pipeline app opened over it closes: the pipeline app's rows
+/// erased it.
 #[test]
-fn an_image_is_drawn_again_after_a_finder_over_it_closes() {
+fn an_image_is_drawn_again_after_a_pipeline_app_over_it_closes() {
     let mut ctx = setup_clone!();
     png(&ctx, "doc/pic.png", 100, 60);
     ctx.config().general.inline_images = crate::config::InlineImages::Sixel;
@@ -380,7 +381,7 @@ fn an_image_is_drawn_again_after_a_finder_over_it_closes() {
     assert_eq!(shown.len(), 1);
 
     ctx.update(&mut app, keys(","));
-    ctx.finder();
+    ctx.pipeline_app();
     ctx.update(&mut app, keys("<esc>"));
 
     let screen = ctx.redact_buffer();

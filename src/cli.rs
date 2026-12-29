@@ -219,13 +219,13 @@ impl Args {
             return Some(Ok(line.to_owned()));
         }
         if !self.search.is_empty() {
-            return Some(Ok(crate::finder::line::join(&self.search)));
+            return Some(Ok(crate::pipeline_app::line::join(&self.search)));
         }
         self.command.as_ref().and_then(Commands::search_command)
     }
 
     /// The command line given as one argument after `--`, as in `delta tui -- 'rg foo | sort'`,
-    /// read as a finder's line is; more arguments are a command's words.
+    /// read as a pipeline app's line is; more arguments are a command's words.
     fn given_line(&self) -> Option<&str> {
         match self.search.as_slice() {
             [line] => Some(line),
@@ -234,13 +234,13 @@ impl Args {
     }
 
     /// The search command given, as `delta tui rg …`, `delta tui -- <command>` and the like, to run
-    /// as it is, as if delta tui were not there: when stdin or stdout is not a terminal, so that
-    /// it reads, writes and exits as it would; when delta tui knows it prints something other
-    /// than paths or search results, such as its help or counts; and when delta tui can't be sure
-    /// it only reads (see [`crate::commands::check`]), as a finder runs only commands it knows
-    /// only read. So an alias such as `rg='delta tui rg'` changes only what rg does in a terminal
-    /// when it lists rows. A command line given as one argument runs as the user's shell runs
-    /// it: here when stdin or stdout is not a terminal, and otherwise as
+    /// as it is, as if delta tui were not there: when stdin or stdout is not a terminal, so that it
+    /// reads, writes and exits as it would; when delta tui knows it prints something other than
+    /// paths or search results, such as its help or counts; and when delta tui can't be sure it
+    /// only reads (see [`crate::command_models::check`]), as a pipeline app runs only commands it
+    /// knows only read. So an alias such as `rg='delta tui rg'` changes only what rg does in a
+    /// terminal when it lists rows. A command line given as one argument runs as the user's shell
+    /// runs it: here when stdin or stdout is not a terminal, and otherwise as
     /// [`Args::line_runs_itself`] decides, once the config, which has the command models, is read.
     pub fn runs_itself(
         &self,
@@ -258,29 +258,36 @@ impl Args {
             _ => return None,
         };
         let lists_rows = || {
-            crate::commands::check(&argv)
-                .is_ok_and(|checked| checked.model.output != crate::commands::Output::NotRows)
+            crate::command_models::check(&argv)
+                .is_ok_and(|checked| checked.model.output != crate::command_models::Output::NotRows)
         };
         (!stdin_is_terminal || !stdout_is_terminal || !lists_rows())
             .then_some(PassThrough::Command(argv))
     }
 
     /// The command line given as one argument, to run as the user's shell runs it, in a
-    /// terminal, if a finder won't run it live with `models`, the command models written as
+    /// terminal, if a pipeline app won't run it live with `models`, the command models written as
     /// config, or it prints something other than rows, as [`Args::runs_itself`] decides for a
     /// command given as words.
-    pub(crate) fn line_runs_itself(&self, models: &crate::commands::Models) -> Option<PassThrough> {
+    pub(crate) fn line_runs_itself(
+        &self,
+        models: &crate::command_models::CommandModels,
+    ) -> Option<PassThrough> {
         let line = self.given_line()?;
-        let lists_rows = crate::finder::line::parse(line)
+        let lists_rows = crate::pipeline_app::line::parse(line)
             .ok()
-            .and_then(|parsed| crate::finder::run::live(&parsed, "", models).ok().flatten())
+            .and_then(|parsed| {
+                crate::pipeline_app::run::live(&parsed, "", models)
+                    .ok()
+                    .flatten()
+            })
             .and_then(|job| job.model)
-            .is_some_and(|model| model.output != crate::commands::Output::NotRows);
+            .is_some_and(|model| model.output != crate::command_models::Output::NotRows);
         (!lists_rows).then(|| PassThrough::Line(line.to_owned()))
     }
 
-    /// Whether delta tui opens a finder: over a search command, or an app.
-    pub(crate) fn opens_finder(&self) -> bool {
+    /// Whether delta tui opens a pipeline app: over a search command, or one named with --app.
+    pub(crate) fn opens_pipeline_app(&self) -> bool {
         self.search_command().is_some() || self.app.is_some()
     }
 }
@@ -332,7 +339,7 @@ impl Commands {
                 "delta tui git runs only git grep: run delta tui git grep <pattern>".to_owned(),
             ));
         }
-        Some(Ok(crate::finder::line::join(argv)))
+        Some(Ok(crate::pipeline_app::line::join(argv)))
     }
 }
 
@@ -550,7 +557,8 @@ pub enum ThreadsCommand {
         /// Listen only to the current git worktree's workspace threads.
         #[clap(long, conflicts_with_all = ["root", "head", "base"])]
         workspace: bool,
-        /// Listen only to workspace threads for the given project root directory (works outside git).
+        /// Listen only to workspace threads for the given project root directory (works outside
+        /// git).
         #[clap(long, conflicts_with_all = ["head", "base"])]
         root: Option<PathBuf>,
         #[clap(long)]
@@ -635,7 +643,8 @@ pub enum WalkthroughCommand {
         /// Read the manifest JSON from this file instead of stdin.
         #[clap(long)]
         file: Option<String>,
-        /// Overwrite an existing chapter for the exact same commit range (preserving its id and comments).
+        /// Overwrite an existing chapter for the exact same commit range (preserving its id and
+        /// comments).
         #[clap(long)]
         replace: bool,
         /// The name of the agent that wrote this walkthrough.
@@ -696,8 +705,11 @@ mod tests {
     }
 
     /// The command models delta tui ships.
-    fn shipped_models() -> crate::commands::Models {
-        crate::commands::Models::of(&crate::config::Config::default().general.models).0
+    fn shipped_models() -> crate::command_models::CommandModels {
+        crate::command_models::CommandModels::of(
+            &crate::config::Config::default().general.command_models,
+        )
+        .0
     }
 
     /// A command line given as one argument after `--`, whose output is redirected or whose
@@ -716,11 +728,11 @@ mod tests {
         assert_eq!(runs_itself(&["--", "rg foo | sort"], true, true), None);
     }
 
-    /// In a terminal, a command line given that a finder won't run live, or that prints
+    /// In a terminal, a command line given that a pipeline app won't run live, or that prints
     /// something other than rows, runs as the user's shell runs it, as a command given as words
     /// does.
     #[test]
-    fn a_command_line_given_that_a_finder_wont_run_runs_in_the_shell() {
+    fn a_command_line_given_that_a_pipeline_app_wont_run_runs_in_the_shell() {
         let models = shipped_models();
         for given in [
             "fd | sort -r",
@@ -809,10 +821,10 @@ mod tests {
         );
     }
 
-    /// In a terminal, a command that prints something other than rows, such as its help, or
-    /// that delta tui can't be sure only reads, runs as it is, as a finder runs only commands it
-    /// knows only read: an alias such as `fd='delta tui fd'` still gives fd's help, and
-    /// `fd -x` runs.
+    /// In a terminal, a command that prints something other than rows, such as its help, or that
+    /// delta tui can't be sure only reads, runs as it is, as a pipeline app runs only commands it
+    /// knows only read: an alias such as `fd='delta tui fd'` still gives fd's help, and `fd -x`
+    /// runs.
     #[test]
     fn a_command_that_prints_no_rows_or_may_do_more_than_read_runs_itself() {
         for args in [

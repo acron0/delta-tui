@@ -57,7 +57,7 @@ pub(crate) const APPS: &str = "general.apps";
 
 /// Where command models are in delta tui's default config. They are not read from the user's
 /// config, so they are not a setting.
-pub(crate) const MODELS: &str = "general.models";
+pub(crate) const COMMAND_MODELS: &str = "general.command_models";
 
 /// The setting a feature key is in git config.
 pub(crate) const FEATURE_KEY: &str = "feature-key";
@@ -129,7 +129,7 @@ fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Sett
     for (key, value) in dict {
         path.push(key.clone());
         let at = path.join(".");
-        if at == MODELS {
+        if at == COMMAND_MODELS {
             path.pop();
             continue;
         }

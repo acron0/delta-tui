@@ -30,7 +30,7 @@ pub(crate) enum HistoryKind {
     /// What the thread view was narrowed to.
     ThreadFilter,
     /// What was typed in the app of this name, in the input mode of this name.
-    Finder(String, &'static str),
+    PipelineApp(String, &'static str),
 }
 
 pub(crate) struct Prompt {
@@ -42,9 +42,9 @@ pub(crate) struct Prompt {
     active_history: Option<History>,
 }
 
-/// The lines typed before, while alt+up and alt+down step through them, in a prompt or a finder:
-/// each once, where it was last typed, then the line as it was before stepping. An edit to a line
-/// shown is kept while stepping, and forgotten after.
+/// The lines typed before, while alt+up and alt+down step through them, in a prompt or a pipeline
+/// app: each once, where it was last typed, then the line as it was before stepping. An edit to a
+/// line shown is kept while stepping, and forgotten after.
 pub(crate) struct History {
     /// Oldest first, the line as it was before stepping last.
     entries: Vec<String>,
@@ -153,8 +153,8 @@ impl Prompt {
             .map_err(Error::WritePromptHistory)
     }
 
-    /// alt+up and alt+down step through the prompt's history, as in finders; the line is edited
-    /// with readline's keys (see [`TextInput::handle_key_event`]).
+    /// alt+up and alt+down step through the prompt's history, as in pipeline apps; the line is
+    /// edited with readline's keys (see [`TextInput::handle_key_event`]).
     pub(crate) fn handle_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
             return;
@@ -192,7 +192,7 @@ fn history_path(dir: &Path, kind: &HistoryKind) -> PathBuf {
         HistoryKind::Search => dir.join("search-history"),
         HistoryKind::AgentMessage => dir.join("agent-message-history"),
         HistoryKind::ThreadFilter => dir.join("thread-filter-history"),
-        HistoryKind::Finder(name, mode) => dir
+        HistoryKind::PipelineApp(name, mode) => dir
             .join("finder-history")
             .join(mode)
             .join(name.replace('%', "%25").replace('/', "%2F")),

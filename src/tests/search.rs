@@ -17,7 +17,7 @@ fn the_search_prompt_is_a_slash() {
 }
 
 /// alt+up and alt+down at the search prompt bring back earlier searches, also those of an
-/// earlier run, as they do in every prompt and finder.
+/// earlier run, as they do in every prompt and pipeline app.
 #[test]
 fn alt_up_brings_back_earlier_searches() {
     let mut ctx = setup(setup_clone!());
@@ -33,7 +33,7 @@ fn alt_up_brings_back_earlier_searches() {
 }
 
 /// A search made more than once is stepped through once, where it was last made, as in every
-/// prompt and finder.
+/// prompt and pipeline app.
 #[test]
 fn alt_up_brings_back_each_earlier_search_once() {
     let mut ctx = setup(setup_clone!());

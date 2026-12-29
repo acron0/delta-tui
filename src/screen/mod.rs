@@ -238,8 +238,8 @@ impl From<Vec<Item>> for Items {
 }
 
 pub(crate) struct Screen {
-    /// The width of the screen the rows were last rendered for. The renderer lays rows out at
-    /// the width, less a PR's checkboxes (see [`Screen::render_params`]), so when the terminal's width
+    /// The width of the screen the rows were last rendered for. The renderer lays rows out at the
+    /// width, less a PR's checkboxes (see [`Screen::render_params`]), so when the terminal's width
     /// is no longer this one, the rows are rendered again.
     pub(crate) rendered_width: u16,
     /// The keymap this screen imposes while it is on top, if it isn't the
@@ -309,11 +309,11 @@ pub(crate) struct Screen {
     /// can be added again without building the rows again, as typing in a comment box needs.
     /// Without threads, the rows as built are `items`.
     undecorated: Vec<Item>,
-    /// The finder this screen is, if it is one: then it is drawn and keyed as the finder, and its
-    /// own rows are empty.
-    pub(crate) finder: Option<Box<crate::finder::Finder>>,
+    /// The pipeline app this screen is, if it is one: then it is drawn and keyed as the pipeline
+    /// app, and its own rows are empty.
+    pub(crate) pipeline_app: Option<Box<crate::pipeline_app::PipelineApp>>,
     /// Whether a row too long for the screen is cut rather than wrapped onto the rows below, as
-    /// in a finder's preview.
+    /// in a pipeline app's preview.
     pub(crate) cut_rows: bool,
 }
 
@@ -369,7 +369,7 @@ impl Screen {
             threads,
             file: None,
             undecorated: vec![],
-            finder: None,
+            pipeline_app: None,
             cut_rows: false,
         };
 
@@ -1142,8 +1142,8 @@ impl Screen {
     /// not drawn yet, wait for it to be drawn and select it, so that the
     /// screen comes back where it was left.
     pub(crate) fn come_back(&mut self) -> Res<()> {
-        if let Some(finder) = &mut self.finder {
-            finder.came_back();
+        if let Some(pipeline_app) = &mut self.pipeline_app {
+            pipeline_app.came_back();
         }
         while self.returning_to.is_some() && self.is_drawing() {
             if !self.finish()? {

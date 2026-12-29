@@ -3,13 +3,13 @@ use crate::{
     Res,
     app::{App, PromptParams},
     error::Error,
-    finder::Choice,
     git::{
         self, does_branch_exist, get_current_branch, get_current_branch_name, is_branch_merged,
         remote::get_branch_upstream,
     },
     item_data::{ItemData, Ref, Rev},
     menu::arg::Arg,
+    pipeline_app::Choice,
     term::Term,
 };
 use std::{process::Command, rc::Rc};
@@ -116,22 +116,22 @@ pub(crate) fn delete(target: &ItemData) -> Option<Action> {
     }))
 }
 
-/// Open a finder asking `prompt` for one of the repository's local branches, `default` first and
-/// `exclude` left out; `chosen` is done with it.
+/// Open a pipeline app asking `prompt` for one of the repository's local branches, `default` first
+/// and `exclude` left out; `chosen` is done with it.
 fn choose_branch(
     app: &mut App,
     term: &mut Term,
     prompt: &str,
     default: Option<Rev>,
     exclude: Option<Ref>,
-    chosen: crate::finder::Chosen,
+    chosen: crate::pipeline_app::Chosen,
 ) -> Res<()> {
     let choices = branch_choices(
         &git::branches(&*app.state.repo()?, None)?,
         exclude.as_ref(),
         default.as_ref(),
     );
-    crate::finder::choose(app, term, prompt, choices, false, chosen)
+    crate::pipeline_app::choose(app, term, prompt, choices, false, chosen)
 }
 
 /// The local branches among `refs` by shorthand name, `default` first, without `exclude`.

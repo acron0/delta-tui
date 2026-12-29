@@ -50,8 +50,8 @@ pub(crate) fn ui(term: &mut TermBackend, state: &mut State) -> Res<()> {
     let _turn = crate::term::take_turn(&turns);
     let started = std::time::Instant::now();
     let size = term.size().unwrap();
-    if state.screens.last().unwrap().finder.is_some() {
-        return ui_finder(term, state, size, started);
+    if state.screens.last().unwrap().pipeline_app.is_some() {
+        return ui_pipeline_app(term, state, size, started);
     }
 
     // The screen gets what the panels below it leave, and has to know before it
@@ -86,41 +86,47 @@ pub(crate) fn ui(term: &mut TermBackend, state: &mut State) -> Res<()> {
     draw(term, size, layout, &highlight, &placements, started)
 }
 
-/// A finder: its preview, then the panels every screen has below it, such as the command log, then
-/// its list.
-fn ui_finder(
+/// A pipeline app: its preview, then the panels every screen has below it, such as the command log,
+/// then its list.
+fn ui_pipeline_app(
     term: &mut TermBackend,
     state: &mut State,
     size: (u16, u16),
     started: std::time::Instant,
 ) -> Res<()> {
     let below = panels_height(state, size);
-    let (list_rows, preview_rows) = crate::finder::rows(size.1, below);
-    let finder = state
+    let (list_rows, preview_rows) = crate::pipeline_app::rows(size.1, below);
+    let pipeline_app = state
         .screens
         .last_mut()
         .unwrap()
-        .finder
+        .pipeline_app
         .as_deref_mut()
         .unwrap();
-    if let Some(crate::finder::View::Screen(screen)) = finder.preview.view_mut() {
+    if let Some(crate::pipeline_app::View::Screen(screen)) = pipeline_app.preview.view_mut() {
         screen.fit_to(size.0, preview_rows);
     }
-    // Without a preview, the screen the finder was opened over is drawn above it.
-    let has_preview = finder.has_preview();
+    // Without a preview, the screen the pipeline app was opened over is drawn above it.
+    let has_preview = pipeline_app.has_preview();
     let under = state.screens.len().checked_sub(2);
     if !has_preview && let Some(under) = under {
         state.screens[under].fit_to(size.0, preview_rows);
     }
 
     let state: &State = state;
-    let finder = state.screens.last().unwrap().finder.as_deref().unwrap();
+    let pipeline_app = state
+        .screens
+        .last()
+        .unwrap()
+        .pipeline_app
+        .as_deref()
+        .unwrap();
     let mut layout = UiTree::new();
     layout.col(opts(), |layout| {
         // The preview takes its rows whatever it draws, so that the list stays at the bottom.
         layout.col(opts(), |layout| {
-            let drawn = match finder.preview.view() {
-                _ if let Some(loading) = finder.preview.loading() => {
+            let drawn = match pipeline_app.preview.view() {
+                _ if let Some(loading) = pipeline_app.preview.loading() => {
                     layout.row(opts(), |layout| {
                         layout_span(
                             layout,
@@ -139,11 +145,11 @@ fn ui_finder(
                     });
                     1
                 }
-                Some(crate::finder::View::Screen(screen)) => {
-                    screen::layout_screen(layout, screen, !finder.preview.is_at_a_line());
+                Some(crate::pipeline_app::View::Screen(screen)) => {
+                    screen::layout_screen(layout, screen, !pipeline_app.preview.is_at_a_line());
                     screen.rows_drawn()
                 }
-                Some(crate::finder::View::Rows { rows, top }) => {
+                Some(crate::pipeline_app::View::Rows { rows, top }) => {
                     let rows = &rows[(*top).min(rows.len())..];
                     for row in rows.iter().take(preview_rows as usize) {
                         layout.row(opts(), |layout| {
@@ -156,7 +162,7 @@ fn ui_finder(
                     }
                     rows.len().min(preview_rows as usize)
                 }
-                Some(crate::finder::View::Error(message)) => {
+                Some(crate::pipeline_app::View::Error(message)) => {
                     let style = Style::from(&state.config.style.error_msg);
                     let rows = screen::threads::wrap_plain(message, size.0 as usize);
                     let shown = rows.len().min(preview_rows as usize);
@@ -176,9 +182,9 @@ fn ui_finder(
         });
         layout.col(opts(), |layout| layout_panels(layout, state, size));
         layout.col(opts(), |layout| {
-            picker::layout_finder_list(
+            picker::layout_pipeline_app_list(
                 layout,
-                finder,
+                pipeline_app,
                 &state.config,
                 size.0 as usize,
                 list_rows as usize,

@@ -52,7 +52,7 @@ fn a_choosers_row_has_only_what_is_typed() {
     let mut app = ctx.init_app();
     ctx.update(&mut app, keys("bbma"));
 
-    assert_eq!(ctx.finder().input, " ma█");
+    assert_eq!(ctx.pipeline_app().input, " ma█");
 }
 
 fn after_paste(ctx: TestContext, input: &str, paste: &str) -> TestContext {

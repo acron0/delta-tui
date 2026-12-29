@@ -78,24 +78,24 @@ pub(crate) fn layout_picker<'a>(
     layout_blank_rows(layout, MAX_ITEMS_DISPLAY - rendered_count);
 }
 
-/// A finder's row of what is typed between two lines, and its list `rows` high below.
-pub(crate) fn layout_finder_list<'a>(
+/// A pipeline app's row of what is typed between two lines, and its list `rows` high below.
+pub(crate) fn layout_pipeline_app_list<'a>(
     layout: &mut UiTree<'a>,
-    finder: &'a crate::finder::Finder,
+    pipeline_app: &'a crate::pipeline_app::PipelineApp,
     config: &Config,
     width: usize,
     rows: usize,
 ) {
-    let list = &finder.list;
-    let tree = finder.tree.as_ref();
-    layout_finder_line(layout, finder, config, width);
+    let list = &pipeline_app.list;
+    let tree = pipeline_app.tree.as_ref();
+    layout_pipeline_app_line(layout, pipeline_app, config, width);
 
     let (cursor, matched) = match tree {
         Some(tree) => (tree.cursor(), tree.rows().len()),
         None => (list.cursor(), list.matched_count()),
     };
     // Why the line won't run takes the place of the items, dimmed as the box around the line is.
-    if let Some(refusal) = finder.refusal().filter(|_| tree.is_none()) {
+    if let Some(refusal) = pipeline_app.refusal().filter(|_| tree.is_none()) {
         let style = Style::from(&config.style.separator);
         layout_row(layout, &[(refusal, style)], &[], None, false, config, width);
         layout_blank_rows(layout, rows.saturating_sub(1));
@@ -124,7 +124,7 @@ pub(crate) fn layout_finder_list<'a>(
         None => list.first_shown(rows),
     };
     let shown = (start..matched.min(start + rows)).collect::<Vec<_>>();
-    let selected = |n: usize| (n == cursor).then(|| finder.selected_style(config));
+    let selected = |n: usize| (n == cursor).then(|| pipeline_app.selected_style(config));
     for &n in &shown {
         match tree {
             Some(tree) => {
@@ -190,23 +190,25 @@ impl InputRow {
     }
 }
 
-/// A finder's line, apart from the preview above and the list below: between two lines, or, while
-/// it is live, in a box: of heavy lines in `finder_live` while it runs again as it is edited, and
-/// of light ones as the separator is while it won't run.
-fn layout_finder_line<'a>(
+/// A pipeline app's line, apart from the preview above and the list below: between two lines, or,
+/// while it is live, in a box: of heavy lines in `finder_live` while it runs again as it is
+/// edited, and of light ones as the separator is while it won't run.
+fn layout_pipeline_app_line<'a>(
     layout: &mut UiTree<'a>,
-    finder: &'a crate::finder::Finder,
+    pipeline_app: &'a crate::pipeline_app::PipelineApp,
     config: &Config,
     width: usize,
 ) {
     let separator = Style::from(&config.style.separator);
-    if !finder.live {
+    if !pipeline_app.live {
         repeat_chars(layout, width, DASHES, separator);
-        layout.row(opts(), |layout| match finder_input_row(finder, config) {
-            Some(row) => {
-                layout_input_row(layout, &row, width);
+        layout.row(opts(), |layout| {
+            match pipeline_app_input_row(pipeline_app, config) {
+                Some(row) => {
+                    layout_input_row(layout, &row, width);
+                }
+                None => layout_span(layout, (" ".into(), Style::new())),
             }
-            None => layout_span(layout, (" ".into(), Style::new())),
         });
         repeat_chars(layout, width, DASHES, separator);
         return;
@@ -214,7 +216,7 @@ fn layout_finder_line<'a>(
     // Heavy lines while the line runs as it is edited, light ones while it won't run, so that the
     // two differ whatever the colours.
     let (style, [top_left, top_right, bottom_left, bottom_right, across, side]) =
-        match finder.runs_live {
+        match pipeline_app.runs_live {
             true => (
                 Style::from(&config.style.finder_live),
                 ['┏', '┓', '┗', '┛', '━', '┃'],
@@ -231,7 +233,7 @@ fn layout_finder_line<'a>(
     layout.row(opts(), |layout| {
         layout_span(layout, (side.to_string().into(), style));
         let room = width.saturating_sub(2);
-        let drawn = match finder_input_row(finder, config) {
+        let drawn = match pipeline_app_input_row(pipeline_app, config) {
             Some(row) => layout_input_row(layout, &row, room),
             None => 0,
         };
@@ -244,10 +246,13 @@ fn layout_finder_line<'a>(
     });
 }
 
-/// A finder's line as a row being edited, its selected text in the style of the list's selected
-/// row. In the tree, the path typed, from the tree's root; none while nothing is typed.
-fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<InputRow> {
-    if let Some(tree) = &finder.tree {
+/// A pipeline app's line as a row being edited, its selected text in the style of the list's
+/// selected row. In the tree, the path typed, from the tree's root; none while nothing is typed.
+fn pipeline_app_input_row(
+    pipeline_app: &crate::pipeline_app::PipelineApp,
+    config: &Config,
+) -> Option<InputRow> {
+    if let Some(tree) = &pipeline_app.tree {
         if tree.typed.is_empty() {
             return None;
         }
@@ -258,9 +263,9 @@ fn finder_input_row(finder: &crate::finder::Finder, config: &Config) -> Option<I
     }
     let mut row = InputRow::default();
     row.label(" ", Style::new());
-    row.typed(&finder.line.input, Style::new());
-    if let Some(selected) = &finder.line.selected {
-        let style = finder.selected_style(config);
+    row.typed(&pipeline_app.line.input, Style::new());
+    if let Some(selected) = &pipeline_app.line.selected {
+        let style = pipeline_app.selected_style(config);
         let label = row.label;
         for (at, (_, char_style)) in row.chars[label..].iter_mut().enumerate() {
             if selected.contains(&at) {

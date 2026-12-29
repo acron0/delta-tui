@@ -88,7 +88,7 @@ pub(crate) fn whole(
     of_source(repo, params, source, Some(threads))
 }
 
-/// A file's first lines, as rendered on another thread for a finder's preview: the patch the
+/// A file's first lines, as rendered on another thread for a pipeline app's preview: the patch the
 /// rendered rows stand for, and what the renderer printed.
 pub(crate) struct RenderedFile {
     pub(crate) patch: String,
@@ -96,7 +96,7 @@ pub(crate) struct RenderedFile {
 }
 
 /// The first `lines` of the file at `disk_path`, rendered as the file view renders it, for a
-/// finder's preview. It runs on another thread, so it takes only what can be sent there: the
+/// pipeline app's preview. It runs on another thread, so it takes only what can be sent there: the
 /// [`file_renderer`] the main thread chose for it.
 pub(crate) fn render_file(
     renderer: FileRenderer,
@@ -165,7 +165,7 @@ impl FileRenderer {
     }
 }
 
-/// What renders the file `display_path` at `disk_path` whole, as the file view and a finder's
+/// What renders the file `display_path` at `disk_path` whole, as the file view and a pipeline app's
 /// preview do, asking for only its first `lines` if given, and with the line `highlight`
 /// highlighted.
 pub(crate) fn file_renderer(
@@ -418,7 +418,7 @@ enum Source {
         disk_path: std::path::PathBuf,
         display_path: String,
     },
-    /// A file's first lines, rendered ahead of time for a finder's preview.
+    /// A file's first lines, rendered ahead of time for a pipeline app's preview.
     Rendered(Rc<RenderedFile>),
     /// A PR screen that renders either its full diff, its since-last-reviewed diff, or its
     /// guided walkthrough chapters depending on `pr.view`.

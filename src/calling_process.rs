@@ -295,7 +295,7 @@ impl GitCommand {
     /// options are fixed — gitu's ops act on the repository gitu opened, and an
     /// edit pointing git elsewhere would make the view and the ops disagree.
     /// gitu runs the command again on every refresh, so the rest must pass the
-    /// check a finder's line passes to run on every edit ([`crate::commands`]):
+    /// check a pipeline app's line passes to run on every edit ([`crate::command_models`]):
     /// a subcommand delta tui has a model of, every option known, and none that
     /// writes a file or runs a program. git's own options are not checked: they
     /// are those of the command the user ran.
@@ -317,7 +317,7 @@ impl GitCommand {
         let checked: Vec<String> = iter::once("git".to_owned())
             .chain(asked.iter().cloned())
             .collect();
-        crate::commands::check_as_given(&checked)
+        crate::command_models::check_as_given(&checked)
             .map_err(|why| Error::EditedCommandWontRun(why.message()))?;
 
         Ok(Self {
@@ -665,7 +665,7 @@ pub(crate) fn grep(argv: &[String], prefix: &str) -> Option<String> {
         words.push("--full-name".to_owned());
     }
     words.extend(argv[at + 1..].iter().cloned());
-    Some(crate::finder::line::join(words))
+    Some(crate::pipeline_app::line::join(words))
 }
 
 /// Whether `argv` is `git status` with no arguments: what gitu's status screen
@@ -715,7 +715,7 @@ pub(crate) fn subcommand_at(argv: &[String]) -> Option<usize> {
         if std::mem::take(&mut value_follows) {
             return None;
         }
-        value_follows = crate::commands::git_option_takes_next_word(arg);
+        value_follows = crate::command_models::git_option_takes_next_word(arg);
         (!arg.starts_with('-')).then_some(i)
     })
 }
@@ -763,7 +763,7 @@ mod tests {
         assert_eq!(pageable_git(argv.clone()), Some(argv));
     }
 
-    /// The line search runs for a `git grep` is the words git was given, as the finder reads
+    /// The line search runs for a `git grep` is the words git was given, as the pipeline app reads
     /// them, so that a pattern with braces is not taken for the shell's syntax.
     #[test]
     fn git_greps_line_has_the_words_git_was_given() {
@@ -771,7 +771,10 @@ mod tests {
             .map(str::to_owned)
             .into();
         let line = grep(&argv, "sub/").unwrap();
-        let words = crate::finder::line::parse(&line).unwrap().words.unwrap();
+        let words = crate::pipeline_app::line::parse(&line)
+            .unwrap()
+            .words
+            .unwrap();
         let words: Vec<&str> = words.iter().map(|word| word.value.as_str()).collect();
         assert_eq!(
             words,
@@ -1079,7 +1082,7 @@ mod tests {
     }
 
     /// The command is run again on every refresh, so an edit that writes a file or runs a
-    /// program won't run, and says why as a finder says it of a line it won't run.
+    /// program won't run, and says why as a pipeline app says it of a line it won't run.
     #[test]
     fn an_edit_that_writes_or_runs_a_program_says_it_wont_run() {
         let git = git(&["git", "diff"]);
@@ -1125,7 +1128,7 @@ mod tests {
         }
     }
 
-    /// An edit runs only if delta tui knows every option in it, as a finder's line does.
+    /// An edit runs only if delta tui knows every option in it, as a pipeline app's line does.
     #[test]
     fn an_edit_with_an_option_delta_tui_doesnt_know_wont_run() {
         let git = git(&["git", "diff"]);
@@ -1224,7 +1227,7 @@ mod tests {
             "git describe --always",
             "git status",
         ];
-        for subcommand in crate::commands::modelled_git_subcommands() {
+        for subcommand in crate::command_models::modelled_git_subcommands() {
             assert!(
                 lines
                     .iter()

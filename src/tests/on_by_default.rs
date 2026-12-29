@@ -110,7 +110,8 @@ fn show_config_shows_the_commands_chosen_for_the_apps() {
     let shown = crate::show_config::settings(ctx.config(), &dir).unwrap();
     let text = crate::show_config::text(&shown, false);
 
-    let chosen = crate::finder::app::chosen_sources(crate::finder::app::installed);
+    let chosen =
+        crate::pipeline_app::config::chosen_sources(crate::pipeline_app::config::installed);
     for (app, source) in chosen {
         let line = format!("app = {app} source {source}");
         assert!(

@@ -38,8 +38,8 @@ pub struct TestContext {
     /// their output, which most tests assert on.
     pub debug: bool,
     config: Arc<Config>,
-    /// What the finder on top of the screen stack held after the last update.
-    pub(crate) finder_state: Option<super::finder::FinderState>,
+    /// What the pipeline app on top of the screen stack held after the last update.
+    pub(crate) pipeline_app_state: Option<super::pipeline_app::PipelineAppState>,
 }
 
 #[macro_export]
@@ -78,7 +78,7 @@ impl TestContext {
             size,
             debug: true,
             config: Arc::new(config),
-            finder_state: None,
+            pipeline_app_state: None,
         }
     }
 
@@ -90,9 +90,9 @@ impl TestContext {
         self.init_app_at_path(self.dir.to_path_buf())
     }
 
-    /// Resolve `self.config` through [`Config::resolved`], matching the real `delta_tui::run` startup
-    /// path. Call after configuring host-supplied `diff_renderer` fields to verify they survive
-    /// config resolution.
+    /// Resolve `self.config` through [`Config::resolved`], matching the real `delta_tui::run`
+    /// startup path. Call after configuring host-supplied `diff_renderer` fields to verify they
+    /// survive config resolution.
     pub fn resolve_config(&mut self) {
         self.config = Arc::new(self.config.resolved(&self.dir, None).unwrap());
     }
@@ -295,7 +295,7 @@ impl TestContext {
 
         let result = app.run(&mut self.term, Duration::ZERO);
         assert!(app.state.quit || matches!(result, Err(Error::NoMoreEvents)));
-        self.finder_state = super::finder::FinderState::of(app);
+        self.pipeline_app_state = super::pipeline_app::PipelineAppState::of(app);
     }
 
     /// Update, as a tick does, until `done` holds of the screen, and return the screen. Fails
@@ -460,10 +460,11 @@ pub(crate) fn renderer() -> Vec<String> {
     }
 }
 
-/// The command search's rows are drawn with, as `delta tui` sets it: a stand-in for delta that
-/// runs the command it is given, or with `--input-from <command>` reads grep rows on its
-/// input, and marks each `path:line:text` row with its file and line, in magenta as delta draws
-/// a path, leaving a row without a `:` as it is, exiting as the command did, or with `GITU_TEST_RENDERER=delta` the `delta` on `PATH`.
+/// The command search's rows are drawn with, as `delta tui` sets it: a stand-in for delta that runs
+/// the command it is given, or with `--input-from <command>` reads grep rows on its input, and
+/// marks each `path:line:text` row with its file and line, in magenta as delta draws a path,
+/// leaving a row without a `:` as it is, exiting as the command did, or with
+/// `GITU_TEST_RENDERER=delta` the `delta` on `PATH`.
 pub(crate) fn grep_renderer() -> Vec<String> {
     match std::env::var("GITU_TEST_RENDERER").as_deref() {
         Err(_) => [

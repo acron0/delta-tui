@@ -40,7 +40,7 @@ fn dot_on_a_diff_line_opens_the_file_whole_at_the_line() {
     assert!(!screen.contains("added.txt"), "{screen}");
 }
 
-/// `.` anywhere else opens a finder of the files git tracks, and the one picked opens.
+/// `.` anywhere else opens a pipeline app of the files git tracks, and the one picked opens.
 #[test]
 fn dot_elsewhere_picks_a_file_to_open() {
     let mut ctx = setup_clone!();
@@ -50,7 +50,7 @@ fn dot_elsewhere_picks_a_file_to_open() {
     ctx.update(&mut app, keys("."));
     // The list fills from a command on another thread.
     let screen = ctx.wait_for(&mut app, |screen| screen.contains("lines.txt"));
-    assert_eq!(ctx.finder().state().name, "files", "{screen}");
+    assert_eq!(ctx.pipeline_app().state().name, "files", "{screen}");
     assert!(screen.contains("notes.md"), "{screen}");
 
     ctx.update(&mut app, keys("notes<enter>"));
@@ -58,7 +58,7 @@ fn dot_elsewhere_picks_a_file_to_open() {
     assert!(screen.contains("hello world"), "{screen}");
 }
 
-/// In the file view, `.` opens a finder to pick another file.
+/// In the file view, `.` opens a pipeline app to pick another file.
 #[test]
 fn dot_in_the_file_view_picks_a_file() {
     let mut ctx = setup_clone!();
@@ -68,7 +68,7 @@ fn dot_in_the_file_view_picks_a_file() {
 
     ctx.update(&mut app, keys("."));
 
-    assert_eq!(ctx.finder().state().name, "files");
+    assert_eq!(ctx.pipeline_app().state().name, "files");
 }
 
 /// The file view shows the working tree version of the file, including uncommitted edits,
@@ -2672,9 +2672,9 @@ fn visit_command_with_its_location_inside_quotes_is_refused() {
     );
 }
 
-/// A file picked in the files finder is a visit; the finder's preview of a file is not.
+/// A file picked in the files pipeline app is a visit; the pipeline app's preview of a file is not.
 #[test]
-fn visit_command_runs_for_a_file_picked_in_a_finder_but_not_for_its_preview() {
+fn visit_command_runs_for_a_file_picked_in_a_pipeline_app_but_not_for_its_preview() {
     let mut ctx = setup_clone!();
     setup_notes(&mut ctx);
     let log = log_visits(&mut ctx);
@@ -2682,8 +2682,8 @@ fn visit_command_runs_for_a_file_picked_in_a_finder_but_not_for_its_preview() {
     let mut app = init_app(&mut ctx);
 
     ctx.update(&mut app, keys(".notes"));
-    ctx.wait_for_finder(&mut app, |finder| {
-        finder.preview_text().contains("hello world")
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("hello world")
     });
     assert_eq!(visits_logged(&log, 1), Vec::<String>::new());
 

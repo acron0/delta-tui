@@ -386,37 +386,37 @@ preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {
 #            stops the line running anyway.
 # The filters here have only options that GNU's and BSD's versions both have, and no file
 # arguments: they read what is piped to them.
-[general.models.sort]
+[general.command_models.sort]
 usage = "sort [-b|--ignore-leading-blanks] [-d|--dictionary-order] [-f|--ignore-case] [-g|--general-numeric-sort] [-h|--human-numeric-sort] [-i|--ignore-nonprinting] [-M|--month-sort] [-n|--numeric-sort] [-r|--reverse] [-V|--version-sort] [-s] [-u|--unique] [-k <key>|--key=<key>]... [-t <char>|--field-separator=<char>]"
 role = "filter"
 output = "rows"
 
-[general.models.head]
+[general.command_models.head]
 usage = "head [-n <count>|--lines=<count>]"
 role = "filter"
 output = "rows"
 
-[general.models.uniq]
+[general.command_models.uniq]
 usage = "uniq [-d|--repeated] [-u|--unique] [-i|--ignore-case] [-f <n>|--skip-fields=<n>] [-s <n>|--skip-chars=<n>]"
 role = "filter"
 output = "rows"
 
-[general.models.tail]
+[general.command_models.tail]
 usage = "tail [-n <count>|--lines=<count>]"
 role = "filter"
 output = "rows"
 
-[general.models.cut]
+[general.command_models.cut]
 usage = "cut [-b <list>] [-c <list>] [-f <list>] [-d <delim>] [-s]"
 role = "filter"
 output = "any"
 
-[general.models.tr]
+[general.command_models.tr]
 usage = "tr [-c] [-C] [-d] [-s] <string1> [<string2>]"
 role = "filter"
 output = "any"
 
-[general.models.wc]
+[general.command_models.wc]
 usage = "wc [-c] [-l] [-m] [-w] [-L]"
 role = "filter"
 output = "any"

@@ -125,7 +125,8 @@ pub struct App {
 }
 
 impl State {
-    /// The git repository, or an error when running outside a git repository (e.g. `delta tui <file>`).
+    /// The git repository, or an error when running outside a git repository (e.g. `delta tui
+    /// <file>`).
     pub(crate) fn repo(&self) -> Res<Rc<Repository>> {
         self.repo
             .clone()
@@ -247,7 +248,7 @@ impl App {
             .map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir));
         // Outside a repository, a search command or an app runs where it was given.
         let workspace_root = match workspace_root {
-            None if args.opens_finder() => started_in.clone(),
+            None if args.opens_pipeline_app() => started_in.clone(),
             root => root,
         };
         let dir = match (&started_in, &workspace_root) {
@@ -269,7 +270,7 @@ impl App {
                 crate::calling_process::grep(git_argv, &paged.prefix).map(|command| {
                     (
                         "search",
-                        crate::finder::Given::Command {
+                        crate::pipeline_app::Given::Command {
                             command,
                             dir: String::new(),
                         },
@@ -280,11 +281,11 @@ impl App {
             Some(paged)
                 if let Some(root) = &workspace_root
                     && let Some(name) =
-                        crate::finder::list::app_for_piped(&paged.text, root, &dir) =>
+                        crate::pipeline_app::list::app_for_piped(&paged.text, root, &dir) =>
             {
                 Some((
                     name,
-                    crate::finder::Given::Rows {
+                    crate::pipeline_app::Given::Rows {
                         text: paged.text.clone(),
                         dir: dir.clone(),
                     },
@@ -293,24 +294,24 @@ impl App {
             _ => args
                 .search_command()
                 .transpose()
-                .map_err(Error::Finder)?
+                .map_err(Error::PipelineApp)?
                 .map(|command| {
                     (
                         "search",
-                        crate::finder::Given::Command {
+                        crate::pipeline_app::Given::Command {
                             command,
                             dir: dir.clone(),
                         },
                     )
                 }),
         };
-        let finder = match given {
+        let pipeline_app = match given {
             Some((name, given)) => Some((name, Some(given))),
             None => args.app.as_deref().map(|name| (name, None)),
         };
         let screens = match args.command {
-            // A finder: put on once the app is made.
-            _ if finder.is_some() => vec![],
+            // A pipeline app: put on once the app is made.
+            _ if pipeline_app.is_some() => vec![],
             // `git status` with gitu as its pager: the status screen, not git's text.
             _ if let Some(paged) = &piped
                 && let Some(git_argv) = &paged.git_argv
@@ -442,9 +443,9 @@ impl App {
             },
         };
 
-        if let Some((name, given)) = finder {
-            let screen =
-                crate::finder::finder_screen(&app, size, name, given).map_err(Error::Finder)?;
+        if let Some((name, given)) = pipeline_app {
+            let screen = crate::pipeline_app::pipeline_app_screen(&app, size, name, given)
+                .map_err(Error::PipelineApp)?;
             app.state.screens.push(screen);
         }
 
@@ -582,10 +583,10 @@ impl App {
         let finished = self.finish_screens();
         self.handle_result(finished)?;
 
-        // A finder's preview starts once the keys that came together are handled, so that a key
-        // held down does not start one for every item it passes.
+        // A pipeline app's preview starts once the keys that came together are handled, so that a
+        // key held down does not start one for every item it passes.
         let settled = !matches!(term.poll_event(Duration::ZERO), Ok(true));
-        let found = crate::finder::update(self, term, settled);
+        let found = crate::pipeline_app::update(self, term, settled);
         self.handle_result(found)?;
 
         let handle_pending_cmd_result = self.handle_pending_cmd(term);
@@ -650,8 +651,8 @@ impl App {
     pub(crate) fn poll_timeout(&self, max_tick_delay: Duration, now: Instant) -> Duration {
         let mut timeout = max_tick_delay;
         // A preview being rendered is shown as soon as it arrives.
-        if crate::finder::is_waiting(self) {
-            timeout = timeout.min(FINDER_POLL);
+        if crate::pipeline_app::is_waiting(self) {
+            timeout = timeout.min(PIPELINE_APP_POLL);
         }
         for due in [self.resize_render_due(), self.state.flash_until]
             .into_iter()
@@ -855,8 +856,8 @@ impl App {
                 Ok(())
             }
             Event::Mouse(ref mouse) if self.state.config.general.mouse_support => {
-                if self.screen().finder.is_some() {
-                    crate::finder::handle_mouse(self, term, mouse)?;
+                if self.screen().pipeline_app.is_some() {
+                    crate::pipeline_app::handle_mouse(self, term, mouse)?;
                 } else if self.handle_mouse_input(term, mouse)? {
                     self.stage_redraw();
                 }
@@ -882,10 +883,10 @@ impl App {
                 if self.state.picker.is_some() {
                     self.handle_picker_input(key)?;
                 } else if self.state.prompt.state.focused {
-                    // Before the finder, which can ask a question.
+                    // Before the pipeline app, which can ask a question.
                     self.state.prompt.handle_key(key);
-                } else if self.screen().finder.is_some() {
-                    let result = crate::finder::handle_key(self, term, key);
+                } else if self.screen().pipeline_app.is_some() {
+                    let result = crate::pipeline_app::handle_key(self, term, key);
                     self.handle_result(result)?;
                 } else if crate::ops::pr::editor_has_focus(self) {
                     let result = crate::ops::pr::handle_editor_key(self, term, key);
@@ -903,8 +904,8 @@ impl App {
                     picker.update_filter();
                 } else if self.state.prompt.state.focused {
                     self.state.prompt.state.insert_str(&text);
-                } else if self.screen().finder.is_some() {
-                    crate::finder::paste(self, &text);
+                } else if self.screen().pipeline_app.is_some() {
+                    crate::pipeline_app::paste(self, &text);
                 } else if crate::ops::pr::editor_has_focus(self) {
                     crate::ops::pr::paste_into_editor(self, &text);
                 } else {
@@ -930,8 +931,8 @@ impl App {
     /// until either an item arrives or drawing finishes.
     pub fn is_empty(&mut self) -> Res<bool> {
         let screen = self.state.screens.last_mut().unwrap();
-        // A finder's rows are its list's, not the screen's.
-        if screen.finder.is_some() {
+        // A pipeline app's rows are its list's, not the screen's.
+        if screen.pipeline_app.is_some() {
             return Ok(false);
         }
         loop {
@@ -952,8 +953,8 @@ impl App {
     /// for the rest of a screen still being drawn while what there is fits.
     pub fn print_if_one_screen(&mut self, term: &mut Term) -> Res<bool> {
         let screen = self.state.screens.last_mut().unwrap();
-        // A finder is to be used, not read.
-        if screen.finder.is_some() {
+        // A pipeline app is to be used, not read.
+        if screen.pipeline_app.is_some() {
             return Ok(false);
         }
         let (_, rows) = term.size().map_err(Error::Term)?;
@@ -1037,7 +1038,7 @@ impl App {
                     match Named::of(&self.state.config, &name) {
                         Named::Command => crate::ops::command::run(self, term, &name)?,
                         Named::View => crate::ops::command::open_view(self, term, &name)?,
-                        Named::App => crate::finder::open_app(self, term, &name)?,
+                        Named::App => crate::pipeline_app::open_app(self, term, &name)?,
                         Named::AgentPrompt => crate::ops::pr::send_named_prompt(self, term, &name)?,
                         Named::Feature => crate::ops::editor::toggle_feature(self, &name)?,
                     }
@@ -1386,9 +1387,9 @@ impl App {
         Ok(())
     }
 
-    /// Wait for the pending command to exit, drawing the screen every [`ui::cmd_log::SPINNER_STEP`] meanwhile,
-    /// so that its spinner turns. Whether it has exited is checked more often than that, so that
-    /// waiting adds little to the time the command takes.
+    /// Wait for the pending command to exit, drawing the screen every [`ui::cmd_log::SPINNER_STEP`]
+    /// meanwhile, so that its spinner turns. Whether it has exited is checked more often than that,
+    /// so that waiting adds little to the time the command takes.
     fn await_pending_cmd_drawing(&mut self, term: &mut Term) -> Res<()> {
         const CHECK_STEP: Duration = Duration::from_millis(10);
         let mut drawn = Instant::now();
@@ -1947,7 +1948,8 @@ impl App {
                 .iter()
                 .any(|keys| keys.contains(&key_combo))
             {
-                // Paging is for a finder's list; this picker's columns and one row have no pages.
+                // Paging is for a pipeline app's list; this picker's columns and one row have no
+                // pages.
             } else if bindings.done.iter().any(|b| b == &key_combo) {
                 picker.done();
             } else if bindings.cancel.iter().any(|b| b == &key_combo) {
@@ -2061,8 +2063,8 @@ const RESIZE_RENDER_DELAY: Duration = Duration::from_millis(50);
 /// How long a transient flash message (such as a feature toggle) stays visible before clearing.
 const FLASH_DURATION: Duration = Duration::from_millis(500);
 
-/// How often the event loop looks for a finder's preview while one is being rendered.
-const FINDER_POLL: Duration = Duration::from_millis(10);
+/// How often the event loop looks for a pipeline app's preview while one is being rendered.
+const PIPELINE_APP_POLL: Duration = Duration::from_millis(10);
 
 pub(crate) fn root_menu(config: &Config) -> Option<Menu> {
     if config.general.always_show_help.enabled {

@@ -1,6 +1,6 @@
-pub mod finder;
 pub mod github;
 pub mod held;
+pub mod pipeline_app;
 pub mod repo;
 #[macro_use]
 pub mod ui;
