@@ -56,7 +56,7 @@ pub(crate) fn discard(target: &ItemData) -> Option<Action> {
 
 fn discard_branch(branch: String) -> Action {
     Rc::new(move |app, term| {
-        app.confirm(term, "Really discard? [y/n]")?;
+        app.confirm(term, "Really discard?")?;
         super::branch::delete_branch(app, term, &branch)
     })
 }
@@ -95,7 +95,7 @@ fn reverse(diff_type: &DiffType, patch: String, level: ConfirmDiscardOption) -> 
 /// Asks before discarding at `level` if `confirm_discard` is that level or finer.
 fn confirm_discard(app: &mut App, term: &mut Term, level: ConfirmDiscardOption) -> Res<()> {
     if app.state.config.general.confirm_discard <= level {
-        app.confirm(term, "Really discard? [y/n]")?;
+        app.confirm(term, "Really discard?")?;
     }
     Ok(())
 }

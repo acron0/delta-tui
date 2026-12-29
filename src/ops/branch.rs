@@ -165,7 +165,7 @@ pub fn delete_branch(app: &mut App, term: &mut Term, branch_name: &str) -> Res<(
     cmd.args(["branch", "-d"]);
 
     if !is_branch_merged(&repo, branch_name).unwrap_or(false) {
-        app.confirm(term, "Branch is not fully merged. Really delete? [y/n]")?;
+        app.confirm(term, "Branch is not fully merged. Really delete?")?;
         cmd.arg("-f");
     }
 

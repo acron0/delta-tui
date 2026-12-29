@@ -26,7 +26,7 @@ pub(crate) fn quit() -> Option<Action> {
         if menu == app.base_menu() {
             if app.state.screens.len() == 1 {
                 if app.state.config.general.confirm_quit.enabled {
-                    app.confirm(term, "Really quit? [y/n]")?;
+                    app.confirm(term, "Really quit?")?;
                 };
 
                 app.state.quit = true;

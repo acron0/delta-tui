@@ -147,10 +147,7 @@ pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>
             None => Default::default(),
         };
         if let Some(warning) = &checked.warning {
-            app.confirm(
-                term,
-                format!("{warning} Open your local branch anyway? [y/n]"),
-            )?;
+            app.confirm_default_yes(term, format!("{warning} Open your local branch anyway?"))?;
         }
         let is_linked = local.linked_pr().is_some();
         confirm_authors(app, term, &local)?;
@@ -173,10 +170,7 @@ pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>
             .map_err(local::opening)?
     };
     if let Some(warning) = checked.warning {
-        app.confirm(
-            term,
-            format!("{warning} Open your local branch anyway? [y/n]"),
-        )?;
+        app.confirm_default_yes(term, format!("{warning} Open your local branch anyway?"))?;
     }
     let note = checked.note;
     if let Some(expected) = expected
@@ -210,10 +204,10 @@ pub(crate) fn open_current(app: &mut App, term: &mut Term, expected: Option<u64>
 fn confirm_authors(app: &mut App, term: &mut Term, local: &LocalBackend) -> Res<()> {
     let authors = local.commit_authors()?;
     if authors.len() > 1 {
-        app.confirm(
+        app.confirm_default_yes(
             term,
             format!(
-                "Commits by {} authors: {}. Open? [y/n]",
+                "Commits by {} authors: {}. Open?",
                 authors.len(),
                 authors.join(", ")
             ),
@@ -311,7 +305,7 @@ fn reconcile_for_sync(
                     };
                     return Err(Error::Gh(format!("{prefix}: {out_of_step}")));
                 };
-                let prompt = format!("{}. Run `{shown}`? (y or n)", out_of_step.problem());
+                let prompt = format!("{}. Run `{shown}`?", out_of_step.problem());
                 app.confirm(term, prompt)?;
                 app.run_cmd(term, &[], cmd)?;
                 last_shortfall = Some(out_of_step.shortfall);
@@ -1926,10 +1920,7 @@ fn confirm_finished_pr(app: &mut App, term: &mut Term, pr: &OpenThreads) -> Res<
     if app.state.commenting_on_finished_prs.contains(&number) {
         return Ok(());
     }
-    app.confirm(
-        term,
-        format!("#{number} is {state}: comment on it anyway? [y/n]"),
-    )?;
+    app.confirm_default_yes(term, format!("#{number} is {state}: comment on it anyway?"))?;
     app.state.commenting_on_finished_prs.insert(number);
     Ok(())
 }
@@ -1956,8 +1947,8 @@ fn finished(pr: &OpenThreads) -> Option<(u64, &'static str)> {
 }
 
 /// What to ask before changing a comment others can see.
-const PUBLIC_EDIT: &str = "This comment is public on GitHub: change it there? [y/n]";
-const PUBLIC_DELETE: &str = "This comment is public on GitHub: delete it there? [y/n]";
+const PUBLIC_EDIT: &str = "This comment is public on GitHub: change it there?";
+const PUBLIC_DELETE: &str = "This comment is public on GitHub: delete it there?";
 
 /// Delete a comment, once the user confirms: one in a submitted review, which others can see, as
 /// such. On a thread's first comment, this may delete the whole thread (on a commit thread,
@@ -1978,9 +1969,9 @@ pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
                 _ => ("Delete", "thread"),
             };
             let prompt = if comments > 1 {
-                format!("{verb} {kind} ({comments} comments)? [y/n]")
+                format!("{verb} {kind} ({comments} comments)?")
             } else {
-                format!("{verb} {kind}? [y/n]")
+                format!("{verb} {kind}?")
             };
             app.confirm(term, prompt)?;
             pr.of.delete_thread(&thread_id)?;
@@ -2000,7 +1991,7 @@ pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
             app.confirm(term, PUBLIC_DELETE)?;
             Consent::Publish
         } else {
-            app.confirm(term, "Really delete the comment? [y/n]")?;
+            app.confirm(term, "Really delete the comment?")?;
             Consent::Private
         };
         let message = pr.of.delete_comment(&thread_id, &comment_id, consent)?;
@@ -2144,7 +2135,7 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
         Outcome::Edited | Outcome::Moved => show_editor(app),
         Outcome::Leave => {
             if modified {
-                match app.confirm(term, "Discard unsaved comment? [y/n]") {
+                match app.confirm(term, "Discard unsaved comment?") {
                     Ok(()) => {}
                     Err(Error::PromptAborted) => return Ok(()),
                     Err(e) => return Err(e),

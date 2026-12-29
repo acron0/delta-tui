@@ -1625,21 +1625,33 @@ impl App {
         }
     }
 
-    pub fn confirm(&mut self, term: &mut Term, prompt: impl Into<Cow<'static, str>>) -> Res<()> {
-        let prompt = prompt.into();
-        self.asking(term, |app, term| app.ask_confirm(term, prompt))
+    /// Ask `question`, a yes-or-no question, with no default: only y answers yes, and enter
+    /// does nothing. For what is hard to undo or seen by others.
+    pub fn confirm(&mut self, term: &mut Term, question: impl Into<Cow<'static, str>>) -> Res<()> {
+        let question = format!("{} [y/n]", question.into());
+        self.asking(term, |app, term| app.ask_confirm(term, question, false))
     }
 
-    fn ask_confirm(&mut self, term: &mut Term, prompt: Cow<'static, str>) -> Res<()> {
+    /// Ask `question`, a yes-or-no question whose usual answer is yes, which enter gives.
+    pub fn confirm_default_yes(
+        &mut self,
+        term: &mut Term,
+        question: impl Into<Cow<'static, str>>,
+    ) -> Res<()> {
+        let question = format!("{} [Y/n]", question.into());
+        self.asking(term, |app, term| app.ask_confirm(term, question, true))
+    }
+
+    fn ask_confirm(&mut self, term: &mut Term, prompt: String, enter_is_yes: bool) -> Res<()> {
         self.hide_menu();
         self.state.prompt.set(prompt::PromptData {
-            prompt_text: prompt,
+            prompt_text: prompt.into(),
             bare: false,
             completions: vec![],
             completion_index: 0,
         });
 
-        let result = self.handle_confirm(term);
+        let result = self.handle_confirm(term, enter_is_yes);
 
         self.unhide_menu();
         self.state.prompt.reset();
@@ -1647,24 +1659,24 @@ impl App {
         result
     }
 
-    fn handle_confirm(&mut self, term: &mut Term) -> Res<()> {
+    fn handle_confirm(&mut self, term: &mut Term, enter_is_yes: bool) -> Res<()> {
         self.redraw_now(term)?;
         loop {
             let event = term.read_event()?;
             self.handle_event(term, event)?;
 
-            // esc and ctrl+c answer no.
-            if self.state.prompt.state.status == text_input::Status::Aborted {
-                return Err(Error::PromptAborted);
+            let state = &mut self.state.prompt.state;
+            match state.status {
+                // esc and ctrl+c answer no.
+                text_input::Status::Aborted => return Err(Error::PromptAborted),
+                text_input::Status::Done if enter_is_yes => return Ok(()),
+                text_input::Status::Done => state.status = text_input::Status::Pending,
+                text_input::Status::Pending => {}
             }
-            match self.state.prompt.state.value.as_str() {
-                "y" => {
-                    return Ok(());
-                }
+            match state.value.as_str() {
+                "y" | "Y" => return Ok(()),
                 "" => (),
-                _ => {
-                    return Err(Error::PromptAborted);
-                }
+                _ => return Err(Error::PromptAborted),
             }
 
             self.redraw_now(term)?;

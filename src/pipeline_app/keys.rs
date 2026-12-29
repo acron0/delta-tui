@@ -271,10 +271,10 @@ fn enter_typed_path(app: &mut App, term: &mut Term, action: Option<Action>) -> R
     };
     if !on_disk {
         let question = match path.ends_with('/') {
-            true => format!("Create directory {path}? [y/n]"),
-            false => format!("Create {path}? [y/n]"),
+            true => format!("Create directory {path}?"),
+            false => format!("Create {path}?"),
         };
-        match app.confirm(term, question) {
+        match app.confirm_default_yes(term, question) {
             Ok(()) => {}
             Err(crate::error::Error::PromptAborted) => return Ok(()),
             Err(e) => return Err(e),

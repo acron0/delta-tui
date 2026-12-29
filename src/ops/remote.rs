@@ -65,7 +65,7 @@ pub(crate) fn remove_remote() -> Option<Action> {
             },
         )?;
 
-        app.confirm(term, "Really delete remote? [y/n]")?;
+        app.confirm(term, "Really delete remote?")?;
         run_remove_remote(app, term, &remote_name)?;
 
         Ok(())
