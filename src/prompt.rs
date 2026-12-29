@@ -193,7 +193,7 @@ fn history_path(dir: &Path, kind: &HistoryKind) -> PathBuf {
         HistoryKind::AgentMessage => dir.join("agent-message-history"),
         HistoryKind::ThreadFilter => dir.join("thread-filter-history"),
         HistoryKind::PipelineApp(name, mode) => dir
-            .join("finder-history")
+            .join("pipeline-app-history")
             .join(mode)
             .join(name.replace('%', "%25").replace('/', "%2F")),
         // A name is any string, so it is escaped to be one file name.

@@ -208,7 +208,7 @@ impl PipelineApp {
                 .is_some_and(|job| job.exec != run::Exec::Nothing);
             return;
         }
-        match run::live(parsed, &self.config.source, &self.models) {
+        match run::live(parsed, &self.config.pipeline, &self.models) {
             Ok(job) => {
                 // A line that runs nothing, as an empty one or an app's with nothing in place of
                 // its query, is not shown as running.
@@ -306,7 +306,7 @@ impl PipelineApp {
         if parsed.command == line::STDIN && self.listed.as_deref() == Some(line::STDIN) {
             return Ok(());
         }
-        let job = run::live(&parsed, &self.config.source, &self.models)
+        let job = run::live(&parsed, &self.config.pipeline, &self.models)
             .map_err(|refusal| refusal.message())?;
         self.live = true;
         if let Some(job) = job {

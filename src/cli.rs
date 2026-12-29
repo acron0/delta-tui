@@ -21,7 +21,7 @@ pub struct Args {
     #[arg(last = true)]
     pub search: Vec<String>,
 
-    /// Open the app with this name, such as files or search, alone: closing it quits.
+    /// Open the pipeline app with this name, such as files or search, alone: closing it quits.
     #[clap(long, conflicts_with_all = ["file", "search"])]
     pub app: Option<String>,
 

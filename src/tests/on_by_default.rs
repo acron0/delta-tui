@@ -111,9 +111,9 @@ fn show_config_shows_the_commands_chosen_for_the_apps() {
     let text = crate::show_config::text(&shown, false);
 
     let chosen =
-        crate::pipeline_app::config::chosen_sources(crate::pipeline_app::config::installed);
-    for (app, source) in chosen {
-        let line = format!("app = {app} source {source}");
+        crate::pipeline_app::config::chosen_pipelines(crate::pipeline_app::config::installed);
+    for (app, pipeline) in chosen {
+        let line = format!("app = {app} pipeline {pipeline}");
         assert!(
             text.lines().any(|row| row.trim_matches('"') == line),
             "{line}:\n{text}"

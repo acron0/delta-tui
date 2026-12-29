@@ -16,14 +16,14 @@ pub(crate) type KeyCombo = Vec<(KeyModifiers, KeyCode)>;
 const OPS: [&str; 1] = ["replace"];
 
 /// The parts of an app that are not keys.
-const PARTS: [&str; 5] = ["source", "items", "query", "debounce", "preview"];
+const PARTS: [&str; 5] = ["pipeline", "items", "query", "debounce", "preview"];
 
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineAppConfig {
     pub(crate) name: String,
-    pub(crate) source: String,
+    pub(crate) pipeline: String,
     pub(crate) items: Items,
-    /// The word the pipeline app's line starts with in place of the source's `{query}`, selected,
+    /// The word the pipeline app's line starts with in place of the pipeline's `{query}`, selected,
     /// so that what is typed first replaces it.
     pub(crate) query: String,
     pub(crate) debounce: Duration,
@@ -110,9 +110,9 @@ impl PipelineAppConfig {
     /// The app `name`, from its `parts`, or what is wrong with them, in the user's terms.
     pub(crate) fn parse(name: &str, parts: &BTreeMap<String, String>) -> Result<Self, String> {
         let part = |part: &str| parts.get(part).map(|value| value.trim());
-        let source = part("source")
+        let pipeline = part("pipeline")
             .ok_or_else(|| {
-                format!("app {name} has no source: add `app = {name} source <command>`")
+                format!("app {name} has no pipeline: add `app = {name} pipeline <command>`")
             })?
             .to_owned();
         let items = one_of(
@@ -121,11 +121,11 @@ impl PipelineAppConfig {
             "items",
             &[("rows", Items::Rows), ("json", Items::Json)],
         )?;
-        if let Some(error) = super::run::source_error(&source) {
+        if let Some(error) = super::run::source_error(&pipeline) {
             return Err(format!("app {name}: {error}"));
         }
         let query = part("query").unwrap_or_default().to_owned();
-        if !query.is_empty() && !source.contains(QUERY) {
+        if !query.is_empty() && !pipeline.contains(QUERY) {
             return Err(format!(
                 "app {name}: query is '{query}', but its source has no {{query}} to fill in: add one, or remove the query"
             ));
@@ -165,7 +165,7 @@ impl PipelineAppConfig {
                 || combo[0] == (KeyModifiers::NONE, KeyCode::Right)
             {
                 return Err(format!(
-                    "app {name}: {key} moves the text cursor in a finder: put what it does on another key, such as enter"
+                    "app {name}: {key} moves the text cursor in a pipeline app: put what it does on another key, such as enter"
                 ));
             }
             let action = parse_action(key, value.trim()).ok_or_else(|| {
@@ -180,7 +180,7 @@ impl PipelineAppConfig {
         }
         Ok(Self {
             name: name.to_owned(),
-            source,
+            pipeline,
             items,
             query,
             debounce,
@@ -298,7 +298,7 @@ fn parse_action(key: &str, value: &str) -> Option<Action> {
 /// The sources of the built-in apps that leave theirs to delta tui, by app, chosen by what is
 /// `installed`: files lists with fd, else with find, or on Windows, which has no find of that
 /// kind, with git ls-files; search searches with rg, else with git grep.
-pub(crate) fn chosen_sources(installed: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
+pub(crate) fn chosen_pipelines(installed: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
     let files = if installed("fd") {
         "fd --type file --hidden --exclude .git"
     } else if cfg!(windows) {
@@ -372,21 +372,21 @@ mod tests {
 
     #[test]
     fn files_lists_with_fd_if_it_is_installed() {
-        let sources = chosen_sources(|program| program == "fd");
+        let sources = chosen_pipelines(|program| program == "fd");
         assert_eq!(sources["files"], "fd --type file --hidden --exclude .git");
     }
 
     #[cfg(unix)]
     #[test]
     fn files_lists_with_find_without_fd() {
-        let sources = chosen_sources(|_| false);
+        let sources = chosen_pipelines(|_| false);
         assert_eq!(sources["files"], "find . -type f -not -path './.git/*'");
     }
 
     #[cfg(windows)]
     #[test]
     fn files_lists_with_git_ls_files_on_windows_without_fd() {
-        let sources = chosen_sources(|_| false);
+        let sources = chosen_pipelines(|_| false);
         assert_eq!(
             sources["files"],
             "git ls-files --cached --others --exclude-standard"
@@ -396,11 +396,11 @@ mod tests {
     #[test]
     fn search_searches_with_rg_if_it_is_installed_else_git_grep() {
         assert_eq!(
-            chosen_sources(|program| program == "rg")["search"],
+            chosen_pipelines(|program| program == "rg")["search"],
             "rg {query}"
         );
         assert_eq!(
-            chosen_sources(|_| false)["search"],
+            chosen_pipelines(|_| false)["search"],
             "git grep -n --untracked {query}"
         );
     }
@@ -423,7 +423,7 @@ mod tests {
         let app = PipelineAppConfig::parse(
             "notion",
             &parts(&[
-                ("source", "notion-search --json {query}"),
+                ("pipeline", "notion-search --json {query}"),
                 ("items", "json"),
                 ("debounce", "300ms"),
                 ("preview", "markdown notion-fetch {id}"),
@@ -448,8 +448,9 @@ mod tests {
 
     #[test]
     fn a_query_needs_a_source_with_a_query_to_fill_in() {
-        let error = PipelineAppConfig::parse("notion", &parts(&[("source", "x"), ("query", ".")]))
-            .unwrap_err();
+        let error =
+            PipelineAppConfig::parse("notion", &parts(&[("pipeline", "x"), ("query", ".")]))
+                .unwrap_err();
         assert_eq!(
             error,
             "app notion: query is '.', but its source has no {query} to fill in: add one, or remove the query"
@@ -458,7 +459,7 @@ mod tests {
 
     #[test]
     fn a_sources_query_is_a_word_of_its_own() {
-        let error = PipelineAppConfig::parse("x", &parts(&[("source", "rg --regexp={query}")]))
+        let error = PipelineAppConfig::parse("x", &parts(&[("pipeline", "rg --regexp={query}")]))
             .unwrap_err();
         assert_eq!(
             error,
@@ -471,13 +472,13 @@ mod tests {
         for key in ["left", "right"] {
             let error = PipelineAppConfig::parse(
                 "notion",
-                &parts(&[("source", "x"), (key, "open {path}")]),
+                &parts(&[("pipeline", "x"), (key, "open {path}")]),
             )
             .unwrap_err();
             assert_eq!(
                 error,
                 format!(
-                    "app notion: {key} moves the text cursor in a finder: put what it does on another key, such as enter"
+                    "app notion: {key} moves the text cursor in a pipeline app: put what it does on another key, such as enter"
                 )
             );
         }
@@ -485,9 +486,9 @@ mod tests {
 
     #[test]
     fn a_part_that_is_neither_a_part_nor_a_key_is_refused() {
-        let error =
-            PipelineAppConfig::parse("x", &parts(&[("source", "x"), ("sorce", "y")])).unwrap_err();
-        assert_eq!(error, "app x: 'sorce' is not a part of an app or a key");
+        let error = PipelineAppConfig::parse("x", &parts(&[("pipeline", "x"), ("pipelin", "y")]))
+            .unwrap_err();
+        assert_eq!(error, "app x: 'pipelin' is not a part of an app or a key");
     }
 
     #[test]
@@ -517,7 +518,7 @@ mod tests {
             ("ctrl+o", "run echo ${id}"),
             ("ctrl+o", "run echo $'{id}'"),
         ] {
-            let error = PipelineAppConfig::parse("x", &parts(&[("source", "x"), (part, value)]))
+            let error = PipelineAppConfig::parse("x", &parts(&[("pipeline", "x"), (part, value)]))
                 .unwrap_err();
             assert_eq!(
                 error,
@@ -537,7 +538,7 @@ mod tests {
             ("ctrl+o", "run echo \"$(echo {id})\" '{' {id} \\'"),
             ("preview", "file '{file}' {line}"),
         ] {
-            let parsed = PipelineAppConfig::parse("x", &parts(&[("source", "x"), (part, value)]));
+            let parsed = PipelineAppConfig::parse("x", &parts(&[("pipeline", "x"), (part, value)]));
             assert!(parsed.is_ok(), "{value}: {:?}", parsed.err());
         }
     }

@@ -169,7 +169,7 @@ fn files_command_is_the_one_chosen_by_what_is_installed() {
 
     let pipeline_app = ctx.pipeline_app();
     let chosen =
-        crate::pipeline_app::config::chosen_sources(crate::pipeline_app::config::installed);
+        crate::pipeline_app::config::chosen_pipelines(crate::pipeline_app::config::installed);
     assert_eq!(
         pipeline_app.state().line,
         format!("{} | delta filter ", chosen["files"])
@@ -633,7 +633,7 @@ pub(super) fn init_with_file_command(ctx: &mut TestContext, file_command: &str) 
         .apps
         .get_mut("files")
         .unwrap()
-        .insert("source".to_owned(), file_command.to_owned());
+        .insert("pipeline".to_owned(), file_command.to_owned());
     init_with_fake_cat(ctx)
 }
 
@@ -2414,7 +2414,7 @@ fn the_mouse_wheel_over_the_list_moves_the_cursor() {
 /// each term as it is written, unless it starts with `'`, which makes it fuzzy, as `fzf --exact`
 /// does.
 #[test]
-fn finder_exact_matches_each_term_as_it_is_written() {
+fn filter_exact_matches_each_term_as_it_is_written() {
     // What is typed, as the shell reads it: `'` is in quotes to be part of a term.
     for (exact, typed, filter, matched) in [
         (false, "or.rs", "or.rs", 2),
@@ -2422,8 +2422,8 @@ fn finder_exact_matches_each_term_as_it_is_written() {
         (true, "\"'or.rs\"", "'or.rs", 2),
         (true, "ops rev", "ops rev", 1),
     ] {
-        let mut ctx = TestContext::setup_clone(&format!("finder_exact_{exact}_{filter}"));
-        ctx.config().general.finder_exact = exact;
+        let mut ctx = TestContext::setup_clone(&format!("filter_exact_{exact}_{filter}"));
+        ctx.config().general.filter_exact = exact;
         let mut app =
             init_with_file_command(&mut ctx, "printf '%s\\n' src/error.rs src/ops/revert.rs");
         type_and_wait(&mut ctx, &mut app, ".", 2);

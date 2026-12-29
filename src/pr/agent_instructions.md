@@ -1,6 +1,6 @@
 ---
 name: delta
-description: Help a person use delta, the viewer of git's diffs, and delta tui, the interactive git client built on it. Tell them what delta and delta tui can do; set them up and configure them in git config (settings, keys, themes, features, shell commands and views); open searches and finders for them; and work with them in delta tui, writing and answering code reviews, answering their messages, and writing walkthroughs. Use when the person asks about delta or delta tui, or how to do something they can do in it, wants it set up or configured, or asks you to review a branch, answer review comments, or listen to delta.
+description: Help a person use delta, the viewer of git's diffs, and delta tui, the interactive git client built on it. Tell them what delta and delta tui can do; set them up and configure them in git config (settings, keys, themes, features, shell commands and views); open searches and pipeline apps for them; and work with them in delta tui, writing and answering code reviews, answering their messages, and writing walkthroughs. Use when the person asks about delta or delta tui, or how to do something they can do in it, wants it set up or configured, or asks you to review a branch, answer review comments, or listen to delta.
 ---
 
 These instructions are the output of `delta --agent-instructions`: run it again after updating delta.
@@ -93,7 +93,7 @@ and features in `[delta "<name>"]` sections.
 - Keys: `bind = <menu>.<action> <key>`, such as `bind = root.move-down ctrl+j`, replaces an
   action's keys. `--show-config` lists every action with its keys.
 - `feature-key = <name> <key>` gives a key to a feature, a shell command, a view or one of the
-  finders below.
+  pipeline apps below.
 - `command = <name> <shell command>` runs a shell command of the person's own from a key, with
   `{commit}`, `{file}`, `{branch}`, `{line}` and `{command}` filled in from the row under the
   cursor, quoted for the shell. `view = <name> <git command>` opens a git command as a view.
@@ -106,9 +106,9 @@ that can be given more than once with `git config --add`. Tell the person what y
 
 ## Live Pipelines
 
-`,` searches the repository and `.` finds a file: each opens a finder, whose command line, such
-as `rg foo | sort | head -n 20 | delta filter src`, runs again as the person edits it. The list
-shows what the line prints, with a preview of the item under the cursor, and enter opens it.
+`,` searches the repository and `.` finds a file: each opens a pipeline app, whose command line,
+such as `rg foo | sort | head -n 20 | delta filter src`, runs again as the person edits it. The
+list shows what the line prints, with a preview of the item under the cursor, and enter opens it.
 
 - The first command lists items: rg, grep, git grep, fd, find, ls, or a git command such as
   `git ls-files`. Later commands change what it prints: sort, uniq, head, tail, cut, tr and wc,
@@ -123,10 +123,10 @@ shows what the line prints, with a preview of the item under the cursor, and ent
 To open a search for the person, give them a command such as `delta tui rg foo`, or a pipeline as
 one argument after `--`, such as `delta tui -- 'rg -l foo | sort'`.
 
-Besides `files` (`.`) and `search` (`,`), the finders `prs` (GitHub PRs, to review), `issues`
-(GitHub issues) and `config` (delta tui's settings) have no key until the person gives them one,
-such as `feature-key = prs ctrl+g`. `delta tui --app <name>` opens one alone. The format for
-defining finders of one's own is not settled, so don't write one for the person.
+Besides `files` (`.`) and `search` (`,`), the pipeline apps `prs` (GitHub PRs, to review),
+`issues` (GitHub issues) and `config` (delta tui's settings) have no key until the person gives
+them one, such as `feature-key = prs ctrl+g`. `delta tui --app <name>` opens one alone. The
+format for defining pipeline apps of one's own is not settled, so don't write one for the person.
 
 # Reviewing code with a person
 

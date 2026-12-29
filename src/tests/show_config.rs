@@ -305,7 +305,7 @@ fn the_list_of_settings_is_not_made_on_every_start() {
 fn show_config_says_what_is_wrong_with_the_config() {
     let config = crate::config::configured(
         "",
-        "[delta]\n\tapp = bad source rg {query}\n\tapp = \"bad ctrl+o run open '{url}'\"\n\tbind = root.no-such-action ctrl+g\n",
+        "[delta]\n\tapp = bad pipeline rg {query}\n\tapp = \"bad ctrl+o run open '{url}'\"\n\tbind = root.no-such-action ctrl+g\n",
     );
     let wrong = show_config::wrong(&config).unwrap();
     assert!(wrong.contains("bad"), "{wrong}");

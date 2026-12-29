@@ -165,7 +165,7 @@ fn quitting_kills_a_pipeline_apps_pipeline() {
 fn closing_a_pipeline_app_kills_its_apps_source() {
     let mut ctx = setup_clone!();
     let (held, source) = held_command(&ctx, "held-source");
-    set_files(&mut ctx, "source", &source);
+    set_files(&mut ctx, "pipeline", &source);
     let mut app = files_over_status(&mut ctx);
     wait_for_runs(&mut ctx, &mut app, &held, 1);
 
@@ -178,7 +178,7 @@ fn closing_a_pipeline_app_kills_its_apps_source() {
 fn quitting_kills_a_pipeline_apps_apps_source() {
     let mut ctx = setup_clone!();
     let (held, source) = held_command(&ctx, "held-source");
-    set_files(&mut ctx, "source", &source);
+    set_files(&mut ctx, "pipeline", &source);
     let mut app = files_alone(&mut ctx);
     wait_for_runs(&mut ctx, &mut app, &held, 1);
 
@@ -192,7 +192,7 @@ fn closing_a_pipeline_app_kills_its_preview_command() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let (held, preview) = held_command(&ctx, "held-preview");
-    set_files(&mut ctx, "source", "ls zz-one.txt zz-two.txt");
+    set_files(&mut ctx, "pipeline", "ls zz-one.txt zz-two.txt");
     set_files(&mut ctx, "preview", &format!("rows {preview}"));
     let mut app = files_over_status(&mut ctx);
     wait_for_runs(&mut ctx, &mut app, &held, 1);
@@ -207,7 +207,7 @@ fn quitting_kills_a_pipeline_apps_preview_command() {
     let mut ctx = setup_clone!();
     two_files(&ctx);
     let (held, preview) = held_command(&ctx, "held-preview");
-    set_files(&mut ctx, "source", "ls zz-one.txt zz-two.txt");
+    set_files(&mut ctx, "pipeline", "ls zz-one.txt zz-two.txt");
     set_files(&mut ctx, "preview", &format!("rows {preview}"));
     let mut app = files_alone(&mut ctx);
     wait_for_runs(&mut ctx, &mut app, &held, 1);
@@ -223,7 +223,7 @@ fn closing_a_pipeline_app_kills_its_file_previews_renderer() {
     two_files(&ctx);
     let (held, _) = held_command(&ctx, "held-cat");
     ctx.config().general.diff_renderer.cat_command = held.command(&["cat"]);
-    set_files(&mut ctx, "source", "ls zz-one.txt zz-two.txt");
+    set_files(&mut ctx, "pipeline", "ls zz-one.txt zz-two.txt");
     let mut app = files_over_status(&mut ctx);
     wait_for_runs(&mut ctx, &mut app, &held, 1);
 
@@ -239,7 +239,7 @@ fn quitting_from_a_pipeline_apps_file_view_kills_what_it_runs() {
     two_files(&ctx);
     let (held, source) = held_command(&ctx, "held-source");
     held.print_first("zz-one.txt\n");
-    set_files(&mut ctx, "source", &source);
+    set_files(&mut ctx, "pipeline", &source);
     let mut app = files_alone(&mut ctx);
     wait_for_runs(&mut ctx, &mut app, &held, 1);
     held.release();

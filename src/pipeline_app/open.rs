@@ -51,7 +51,7 @@ pub(crate) fn pipeline_app_screen(
     given: Option<Given>,
 ) -> Result<Screen, String> {
     let Some(parts) = app.state.config.general.apps.get(name) else {
-        return Err(format!("There is no app called {name}"));
+        return Err(format!("There is no pipeline app called {name}"));
     };
     let definition = config::PipelineAppConfig::parse(name, parts)?;
     let root = app.state.workspace_root().map_err(|e| e.to_string())?;
@@ -76,14 +76,14 @@ pub(crate) fn pipeline_app_screen(
             })
         }
     };
-    let exact = app.state.config.general.finder_exact;
+    let exact = app.state.config.general.filter_exact;
     // What is wrong with the models is said on startup; those that are right are used.
     let models = Rc::new(
         crate::command_models::CommandModels::of(&app.state.config.general.command_models).0,
     );
     let start = match given {
         // A provider's list is made here, and the line is only its filter.
-        None if let Some(provider) = config::provider_of(&definition.source) => {
+        None if let Some(provider) = config::provider_of(&definition.pipeline) => {
             let rows = provided(app, provider, &root)?;
             given_rows(
                 Source::Provider,
@@ -96,11 +96,11 @@ pub(crate) fn pipeline_app_screen(
             )
         }
         None => {
-            let line = first_line(&definition.source, &definition.query, exact);
+            let line = first_line(&definition.pipeline, &definition.query, exact);
             let parsed =
                 line::parse(line.text()).map_err(|why| format!("{name}: {}", why.message()))?;
             // The app's own command, which runs without enter as its user chose it.
-            let job = run::live(&parsed, &definition.source, &models)
+            let job = run::live(&parsed, &definition.pipeline, &models)
                 .map_err(|refusal| format!("{name}: {}", refusal.message()))?;
             let runs = list::Runs {
                 root: root.clone(),
@@ -129,7 +129,7 @@ pub(crate) fn pipeline_app_screen(
                 _ => with_filter(&command, exact),
             };
             let parsed = line::parse(line.text()).map_err(|why| why.message())?;
-            let job = run::live(&parsed, &definition.source, &models)
+            let job = run::live(&parsed, &definition.pipeline, &models)
                 .map_err(|refusal| refusal.message())?;
             let runs = list::Runs {
                 root: root.clone(),
@@ -348,7 +348,7 @@ pub(crate) fn choose(
         .collect();
     let definition = config::PipelineAppConfig {
         name: prompt.to_owned(),
-        source: String::new(),
+        pipeline: String::new(),
         items: config::Items::Json,
         query: String::new(),
         debounce: Duration::ZERO,
@@ -362,7 +362,7 @@ pub(crate) fn choose(
         Line::default(),
         app.state.workspace_root().unwrap_or_default(),
         list::Reading::Json,
-        app.state.config.general.finder_exact,
+        app.state.config.general.filter_exact,
         Rc::default(),
     );
     let screen = screen_of(app, size, PipelineApp::new(definition, start))?;

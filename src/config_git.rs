@@ -14,7 +14,7 @@
 //! `command = html {command} | aha`, `view = diff git diff {commit}...` and
 //! `feature-key = side-by-side S`. Where two items have the same name, the one
 //! of `[delta]`, or of the feature later in force, wins. An app is a table
-//! of such tables: `app = notion source notion-search --json {query}` sets the
+//! of such tables: `app = notion pipeline notion-search --json {query}` sets the
 //! `source` of the app `notion`. A binding is
 //! `bind = root.quit q`, one key an item; a binding's keys are those of every
 //! item for it.

@@ -58,7 +58,7 @@ impl CommandModels {
                 Ok(model) => {
                     models.insert(program.clone(), model);
                 }
-                Err(error) => errors.push(format!("- model {program}: {error}")),
+                Err(error) => errors.push(format!("- command model {program}: {error}")),
             }
         }
         (Self(models), errors)
@@ -97,7 +97,7 @@ impl DataCommandModel {
     fn parse(program: &str, parts: &BTreeMap<String, String>) -> Result<Self, String> {
         if super::is_built_in(program) {
             return Err(format!(
-                "delta tui has its own model of {program}, which can't be replaced"
+                "delta tui has its own command model of {program}, which can't be replaced"
             ));
         }
         if let Some(part) = parts.keys().find(|part| !PARTS.contains(&part.as_str())) {
@@ -387,7 +387,7 @@ mod tests {
         for (lines, said) in [
             (
                 vec![("jq", "role", "any"), ("jq", "output", "any")],
-                "- model jq: it has no usage: add `usage = \"jq [-r]\"`",
+                "- command model jq: it has no usage: add `usage = \"jq [-r]\"`",
             ),
             (
                 vec![
@@ -395,7 +395,7 @@ mod tests {
                     ("jq", "role", "any"),
                     ("jq", "output", "any"),
                 ],
-                "- model jq: its usage can't be read: a [ isn't closed",
+                "- command model jq: its usage can't be read: a [ isn't closed",
             ),
             (
                 vec![
@@ -403,7 +403,7 @@ mod tests {
                     ("jq", "role", "any"),
                     ("jq", "output", "any"),
                 ],
-                "- model jq: its usage must start with jq",
+                "- command model jq: its usage must start with jq",
             ),
             (
                 vec![
@@ -411,7 +411,7 @@ mod tests {
                     ("jq", "role", "all"),
                     ("jq", "output", "any"),
                 ],
-                "- model jq: its role is 'all', which is not source, filter or any",
+                "- command model jq: its role is 'all', which is not source, filter or any",
             ),
             (
                 vec![
@@ -419,7 +419,7 @@ mod tests {
                     ("jq", "role", "any"),
                     ("jq", "output", "rows"),
                 ],
-                "- model jq: its output is rows, the rows piped to it, so its role must be filter",
+                "- command model jq: its output is rows, the rows piped to it, so its role must be filter",
             ),
             (
                 vec![
@@ -428,7 +428,7 @@ mod tests {
                     ("jq", "output", "any"),
                     ("jq", "writes", "-o"),
                 ],
-                "- model jq: its writes part has -o, which its usage doesn't: add it to its usage, or leave it out of both",
+                "- command model jq: its writes part has -o, which its usage doesn't: add it to its usage, or leave it out of both",
             ),
             (
                 vec![
@@ -436,11 +436,11 @@ mod tests {
                     ("jq", "role", "any"),
                     ("jq", "output", "text"),
                 ],
-                "- model jq: its output is 'text', which is not paths, matches, any or rows",
+                "- command model jq: its output is 'text', which is not paths, matches, any or rows",
             ),
             (
                 vec![("jq", "usage", "jq"), ("jq", "frob", "x")],
-                "- model jq: there is no part frob: the parts are usage, role, output, writes and runs",
+                "- command model jq: there is no part frob: the parts are usage, role, output, writes and runs",
             ),
             (
                 vec![
@@ -448,7 +448,7 @@ mod tests {
                     ("rg", "role", "any"),
                     ("rg", "output", "any"),
                 ],
-                "- model rg: delta tui has its own model of rg, which can't be replaced",
+                "- command model rg: delta tui has its own command model of rg, which can't be replaced",
             ),
         ] {
             assert_eq!(models(&lines).1, [said]);

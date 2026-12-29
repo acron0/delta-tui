@@ -81,7 +81,7 @@ fn search_listing_paths_offers_the_tree() {
     let mut ctx = setup_clone!();
     files(&ctx);
     ctx.config().general.apps.get_mut("search").unwrap().insert(
-        "source".to_owned(),
+        "pipeline".to_owned(),
         "git grep -l --untracked -e {query}".to_owned(),
     );
     let mut app = ctx.init_app();
@@ -143,7 +143,7 @@ fn over_source(ctx: &mut TestContext, source: &str) -> App {
         .apps
         .get_mut("files")
         .unwrap()
-        .insert("source".to_owned(), source.to_owned());
+        .insert("pipeline".to_owned(), source.to_owned());
     let mut app = ctx.init_app();
     ctx.update(&mut app, keys("."));
     app

@@ -24,7 +24,7 @@ pub(super) fn init_with_source(ctx: &mut TestContext, source: &str) -> App {
         .apps
         .get_mut("search")
         .unwrap()
-        .insert("source".to_owned(), source.to_owned());
+        .insert("pipeline".to_owned(), source.to_owned());
     ctx.init_app()
 }
 

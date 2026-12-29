@@ -117,7 +117,7 @@ fn feature_keys_are_listed_with_what_they_do() {
         pipeline_app
             .items()
             .iter()
-            .any(|item| item.starts_with("J  ") && item.contains("Open the app prs")),
+            .any(|item| item.starts_with("J  ") && item.contains("Open the pipeline app prs")),
         "{pipeline_app:#?}"
     );
 }

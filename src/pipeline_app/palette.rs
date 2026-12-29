@@ -74,7 +74,7 @@ fn screen_keys(app: &App) -> Vec<(String, String)> {
             let what = match Named::of(&app.state.config, name) {
                 Named::Command => format!("Run the command {name}"),
                 Named::View => format!("Open the view {name}"),
-                Named::App => format!("Open the app {name}"),
+                Named::App => format!("Open the pipeline app {name}"),
                 Named::AgentPrompt => format!("Send the agent prompt {name}"),
                 Named::Feature => format!("Turn the feature {name} on or off"),
             };

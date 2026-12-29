@@ -106,7 +106,7 @@ fn an_apps_debounce_runs_the_source_once_for_keys_typed_within_it() {
     let mut ctx = setup_clone!();
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-source"));
     let source = shell_words::join(held.command(&["echo"])) + " {query}";
-    let mut app = init_with_app(&mut ctx, &[("source", &source), ("debounce", "1s")]);
+    let mut app = init_with_app(&mut ctx, &[("pipeline", &source), ("debounce", "1s")]);
     ctx.update(&mut app, keys(&KEY.to_string()));
 
     ctx.update(&mut app, keys("a"));
@@ -132,7 +132,7 @@ fn a_failed_runs_message_goes_once_the_line_runs_again() {
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-source"));
     let script = r#"if [ "$1" = bad ]; then echo oops >&2; exit 3; fi; echo "$1""#;
     let source = shell_words::join(held.command(&["sh", "-c", script, "sh"])) + " {query}";
-    let mut app = init_with_app(&mut ctx, &[("source", &source)]);
+    let mut app = init_with_app(&mut ctx, &[("pipeline", &source)]);
     held.release();
     ctx.update(&mut app, keys(&KEY.to_string()));
     ctx.update(&mut app, keys("bad"));
@@ -208,7 +208,7 @@ fn an_app_defined_as_files_is_drawn_as_files_is() {
 #[test]
 fn a_json_items_display_is_shown_and_its_match_is_what_the_filter_matches() {
     let mut ctx = setup_clone!();
-    let mut app = init_with_app(&mut ctx, &[("source", &pages()), ("items", "json")]);
+    let mut app = init_with_app(&mut ctx, &[("pipeline", &pages()), ("items", "json")]);
 
     let pipeline_app = open(&mut ctx, &mut app, 2);
     assert_eq!(pipeline_app.items(), ["Page one", "Page two"]);
@@ -233,7 +233,7 @@ fn a_json_items_fields_fill_the_preview_and_the_actions() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &pages()),
+            ("pipeline", &pages()),
             ("items", "json"),
             ("preview", "rows echo preview of {id}"),
             ("ctrl+o", "run echo {url} > acted.txt"),
@@ -260,7 +260,7 @@ fn a_markdown_preview_renders_what_its_command_prints_as_markdown() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&["one"])),
+            ("pipeline", &printing(&["one"])),
             ("preview", "markdown printf '# Title of %s\\n' {text}"),
         ],
     );
@@ -300,7 +300,7 @@ fn a_rows_preview_shows_what_its_command_prints_in_its_colors() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&["one"])),
+            ("pipeline", &printing(&["one"])),
             ("preview", r"rows printf '\033[31mred %s\033[0m\n' {text}"),
         ],
     );
@@ -326,7 +326,7 @@ fn typing_does_not_wait_for_a_markdown_preview() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&["one", "two"])),
+            ("pipeline", &printing(&["one", "two"])),
             ("preview", &preview),
         ],
     );
@@ -349,7 +349,7 @@ fn moving_away_from_an_item_and_back_does_not_run_its_preview_again() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&["one", "two"])),
+            ("pipeline", &printing(&["one", "two"])),
             (
                 "preview",
                 "rows echo {text} >> previewed.txt; echo preview of {text}",
@@ -383,7 +383,7 @@ fn an_action_whose_argument_is_a_command_opens_what_the_command_printed() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &pages()),
+            ("pipeline", &pages()),
             ("items", "json"),
             ("enter", &format!("open $({pull})")),
         ],
@@ -405,7 +405,7 @@ fn a_key_on_a_row_of_text_says_its_output_format_is_not_recognized() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&["one"])),
+            ("pipeline", &printing(&["one"])),
             ("ctrl+o", "run open {url}"),
         ],
     );
@@ -427,7 +427,7 @@ fn a_key_using_a_field_a_json_row_lacks_says_which() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&[r#"{"display": "one"}"#])),
+            ("pipeline", &printing(&[r#"{"display": "one"}"#])),
             ("items", "json"),
             ("ctrl+o", "run open {url}"),
         ],
@@ -451,7 +451,7 @@ fn a_row_without_a_field_its_preview_uses_has_no_preview() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&["one"])),
+            ("pipeline", &printing(&["one"])),
             ("preview", "rows echo {url}"),
         ],
     );
@@ -469,14 +469,14 @@ fn a_row_without_a_field_its_preview_uses_has_no_preview() {
 fn an_app_binding_right_is_refused_on_startup() {
     let config = crate::config::configured_with(
         "",
-        "[delta]\n\tapp = notion source notion-search {query}\n\tapp = notion right open {path}\n",
+        "[delta]\n\tapp = notion pipeline notion-search {query}\n\tapp = notion right open {path}\n",
         None,
     )
     .unwrap();
     assert_eq!(
         config.binding_errors,
         [
-            "- app notion: right moves the text cursor in a finder: put what it does on another key, such as enter"
+            "- app notion: right moves the text cursor in a pipeline app: put what it does on another key, such as enter"
         ]
     );
 }
@@ -485,7 +485,7 @@ fn an_app_binding_right_is_refused_on_startup() {
 fn listed_by_a_file(ctx: &mut TestContext, items: &[&str], preview: Option<&str>) -> App {
     fs::write(ctx.dir.join("items.jsonl"), items.join("\n") + "\n").unwrap();
     let mut parts = vec![
-        ("source", "cat items.jsonl"),
+        ("pipeline", "cat items.jsonl"),
         ("items", "json"),
         ("enter", "open {path}"),
     ];
@@ -613,7 +613,7 @@ fn each_app(test: &str, source: impl Fn(&Held) -> String) -> Vec<EachApp> {
             let held = Held::new(&ctx.dir.parent().unwrap().join("held-source"));
             let source = source(&held);
             let parts = ctx.config().general.apps.get_mut(&name).unwrap();
-            parts.insert("source".to_owned(), source);
+            parts.insert("pipeline".to_owned(), source);
             // What is tested is the pipeline app, whatever its app lists and does with an item: the
             // app's items and targets have tests of their own.
             parts.insert("items".to_owned(), "rows".to_owned());
@@ -743,7 +743,7 @@ fn a_source_is_not_run_while_its_query_is_empty() {
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-source"));
     held.release();
     let source = shell_words::join(held.command(&["echo"])) + " found {query}";
-    let mut app = init_with_app(&mut ctx, &[("source", &source)]);
+    let mut app = init_with_app(&mut ctx, &[("pipeline", &source)]);
     ctx.update(&mut app, keys(&KEY.to_string()));
     settle(&mut ctx, &mut app);
     assert_eq!(held.runs().len(), 0);
@@ -769,7 +769,7 @@ fn blank_rows_in_a_preview_keep_the_pipeline_app_at_the_bottom() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&["one"])),
+            ("pipeline", &printing(&["one"])),
             ("preview", r"rows printf 'top\n\n\nbottom\n'"),
         ],
     );
@@ -872,7 +872,10 @@ fn an_app_given_that_does_not_exist_is_an_error() {
     let Err(error) = ctx.try_init_app_with_args(dir, args) else {
         panic!("started");
     };
-    assert_eq!(error.to_string(), "There is no app called nonesuch");
+    assert_eq!(
+        error.to_string(),
+        "There is no pipeline app called nonesuch"
+    );
 }
 
 /// The input row, without its margin.
@@ -885,7 +888,7 @@ fn input_row(ctx: &TestContext) -> String {
 #[test]
 fn the_querys_word_is_between_quotes_and_typed_in_first() {
     let mut ctx = setup_clone!();
-    let mut app = init_with_app(&mut ctx, &[("source", "echo zz {query}")]);
+    let mut app = init_with_app(&mut ctx, &[("pipeline", "echo zz {query}")]);
     ctx.update(&mut app, keys(&KEY.to_string()));
     assert_eq!(input_row(&ctx), "echo zz '' | delta filter");
 
@@ -898,7 +901,7 @@ fn the_querys_word_is_between_quotes_and_typed_in_first() {
 #[test]
 fn what_follows_the_text_does_not_move_with_the_cursor() {
     let mut ctx = setup_clone!();
-    let mut app = init_with_app(&mut ctx, &[("source", "echo zz {query}")]);
+    let mut app = init_with_app(&mut ctx, &[("pipeline", "echo zz {query}")]);
     ctx.update(&mut app, keys(&KEY.to_string()));
     ctx.update(&mut app, keys("foo"));
 
@@ -923,7 +926,7 @@ fn a_slow_preview_shows_a_spinner_and_its_command_until_it_arrives() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&["one", "two"])),
+            ("pipeline", &printing(&["one", "two"])),
             ("preview", &preview),
         ],
     );
@@ -975,7 +978,7 @@ fn moving_from_a_slow_preview_to_a_cached_one_shows_the_cached_one() {
     let mut app = init_with_app(
         &mut ctx,
         &[
-            ("source", &printing(&["one", "two"])),
+            ("pipeline", &printing(&["one", "two"])),
             ("preview", &preview),
         ],
     );

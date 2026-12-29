@@ -19,12 +19,12 @@ use serde::Deserialize;
 pub(crate) const DEFAULT_CONFIG: &str = include_str!("default_config.toml");
 
 /// The default config, with the sources of the built-in apps that leave theirs to delta tui,
-/// chosen by what is installed ([`crate::pipeline_app::config::chosen_sources`]).
+/// chosen by what is installed ([`crate::pipeline_app::config::chosen_pipelines`]).
 pub(crate) fn defaults() -> Figment {
     let apps: BTreeMap<String, BTreeMap<String, String>> =
-        crate::pipeline_app::config::chosen_sources(crate::pipeline_app::config::installed)
+        crate::pipeline_app::config::chosen_pipelines(crate::pipeline_app::config::installed)
             .into_iter()
-            .map(|(app, source)| (app, BTreeMap::from([("source".to_owned(), source)])))
+            .map(|(app, source)| (app, BTreeMap::from([("pipeline".to_owned(), source)])))
             .collect();
     Figment::from(Toml::string(DEFAULT_CONFIG)).merge(Serialized::defaults(BTreeMap::from([(
         "general",
@@ -125,7 +125,7 @@ pub struct GeneralConfig {
     /// Whether a pipeline app's line starts with its filter matching each term as it is written,
     /// unless it starts with `'`, rather than fuzzily, as `fzf --exact` does.
     #[serde(default)]
-    pub finder_exact: bool,
+    pub filter_exact: bool,
     #[serde(default)]
     pub diff_renderer: DiffRendererConfig,
     /// How gitu runs difftastic, while the delta feature named difftastic is enabled.
@@ -671,7 +671,7 @@ pub enum ConfirmDiscardOption {
 #[derive(Default, Debug, Deserialize)]
 pub struct StyleConfig {
     pub separator: StyleConfigEntry,
-    pub finder_live: StyleConfigEntry,
+    pub live_pipeline: StyleConfigEntry,
 
     pub info_msg: StyleConfigEntry,
     pub error_msg: StyleConfigEntry,
