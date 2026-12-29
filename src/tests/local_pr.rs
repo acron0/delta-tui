@@ -1351,7 +1351,7 @@ fn oo_on_a_branch_behind_its_pr_asks_before_opening() {
     assert!(
         screen.contains(
             "Your local branch feature is 1 commit behind GitHub's PR #7. To bring it in: gh pr \
-             checkout 7. Open your local branch anyway? [y/n]"
+             checkout 7. Open your local branch anyway? [Y/n]"
         ),
         "{screen}"
     );
@@ -1364,6 +1364,12 @@ fn oo_on_a_branch_behind_its_pr_asks_before_opening() {
     let mut app = init_app(&mut ctx);
     app.state.github = github();
     ctx.update(&mut app, keys("RRy"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("added: added.txt"), "{screen}");
+
+    let mut app = init_app(&mut ctx);
+    app.state.github = github();
+    ctx.update(&mut app, keys("RR<enter>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("added: added.txt"), "{screen}");
 }
@@ -1486,7 +1492,7 @@ fn oo_on_a_stale_branch_whose_github_pr_was_rebased_and_merged_says_so() {
     assert!(
         screen.contains(
             "PR #7 is already merged; your local branch feature hasn't been updated. Open your \
-             local branch anyway? [y/n]"
+             local branch anyway? [Y/n]"
         ),
         "{screen}"
     );
@@ -3062,6 +3068,22 @@ fn oo_with_commits_by_several_authors_asks_before_opening() {
         "{}",
         ctx.redact_buffer()
     );
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR"));
+    assert!(
+        ctx.prompt_line().contains("Open? [Y/n]"),
+        "{}",
+        ctx.prompt_line()
+    );
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR<enter>"));
+    assert!(
+        ctx.redact_buffer().contains("added: other.txt"),
+        "{}",
+        ctx.redact_buffer()
+    );
 }
 
 /// A branch behind GitHub's would be reviewed as it was, not as it is, so opening its PR says so,
@@ -3090,7 +3112,7 @@ fn oo_on_a_branch_behind_its_branch_on_github_asks_before_opening() {
         "{screen}"
     );
     assert!(
-        screen.contains("Open your local branch anyway? [y/n]"),
+        screen.contains("Open your local branch anyway? [Y/n]"),
         "{screen}"
     );
     assert!(!screen.contains("added: added.txt"), "{screen}");

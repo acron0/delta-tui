@@ -1381,7 +1381,7 @@ fn enter_on_a_new_path_typed_in_the_tree_asks_before_creating_it() {
 
     ctx.update(&mut app, keys("a/zz-new.txt<enter>"));
     let screen = ctx.redact_buffer();
-    assert!(screen.contains("Create a/zz-new.txt? [y/n]"), "{screen}");
+    assert!(screen.contains("Create a/zz-new.txt? [Y/n]"), "{screen}");
     assert!(!ctx.dir.join("a").join("zz-new.txt").exists());
 }
 
@@ -1395,7 +1395,7 @@ fn enter_on_a_new_directory_typed_in_the_tree_asks_before_creating_it() {
     ctx.update(&mut app, keys("new-dir/sub/<enter>"));
     let screen = ctx.redact_buffer();
     assert!(
-        screen.contains("Create directory new-dir/sub/? [y/n]"),
+        screen.contains("Create directory new-dir/sub/? [Y/n]"),
         "{screen}"
     );
     assert!(!ctx.dir.join("new-dir").exists());
@@ -1409,6 +1409,18 @@ fn y_creates_a_new_path_typed_in_the_tree() {
     tree_at_a(&mut ctx, &mut app);
 
     ctx.update(&mut app, keys("a/zz-new.txt<enter>y"));
+
+    assert!(ctx.dir.join("a").join("zz-new.txt").is_file());
+}
+
+/// enter to the question answers yes, as `[Y/n]` says: the user pressed enter to go to the path.
+#[test]
+fn enter_to_the_question_creates_a_new_path_typed_in_the_tree() {
+    let mut ctx = setup_clone!();
+    let mut app = tree_files(&mut ctx);
+    tree_at_a(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("a/zz-new.txt<enter><enter>"));
 
     assert!(ctx.dir.join("a").join("zz-new.txt").is_file());
 }
@@ -1432,7 +1444,7 @@ fn n_or_esc_creates_nothing_and_keeps_the_path_typed_in_the_tree() {
         assert!(ctx.pipeline_app().state().tree, "{answer}");
         assert_eq!(tree_input(&ctx), "a/zz-new.txt█", "{answer}");
         let screen = ctx.redact_buffer();
-        assert!(!screen.contains("[y/n]"), "{answer}: {screen}");
+        assert!(!screen.contains("[Y/n]"), "{answer}: {screen}");
     }
 }
 
@@ -1448,7 +1460,7 @@ fn enter_on_a_path_typed_that_exists_goes_to_it_without_asking() {
     assert_eq!(ctx.pipeline_app().selected().unwrap(), "y.txt");
     assert_eq!(tree_input(&ctx), "");
     for frame in ctx.frames() {
-        assert!(!frame.contains("[y/n]"), "{frame}");
+        assert!(!frame.contains("[Y/n]"), "{frame}");
     }
 }
 
@@ -1480,7 +1492,7 @@ fn asked_only(ctx: &TestContext, question: &str) {
     let asked: Vec<&String> = ctx
         .frames()
         .iter()
-        .filter(|f| f.contains("[y/n]"))
+        .filter(|f| f.contains("[Y/n]"))
         .collect();
     assert!(!asked.is_empty(), "{}", ctx.redact_buffer());
     for frame in asked {
@@ -1502,7 +1514,7 @@ fn a_new_file_typed_in_the_tree_is_created_with_its_missing_directories() {
     assert!(path.is_file(), "{}", ctx.redact_buffer());
     assert_eq!(fs::read_to_string(&path).unwrap(), "");
     assert!(!ctx.shows_pipeline_app(), "{}", ctx.redact_buffer());
-    asked_only(&ctx, "Create zz-x/zz-y/zz.txt? [y/n]");
+    asked_only(&ctx, "Create zz-x/zz-y/zz.txt? [Y/n]");
 }
 
 /// A new directory typed in a directory that doesn't exist is created with it, after the one
@@ -1517,7 +1529,7 @@ fn a_new_directory_typed_in_the_tree_is_created_with_its_missing_directories() {
 
     assert!(ctx.dir.join("zz-p").join("zz-q").is_dir());
     assert!(ctx.shows_pipeline_app());
-    asked_only(&ctx, "Create directory zz-p/zz-q/? [y/n]");
+    asked_only(&ctx, "Create directory zz-p/zz-q/? [Y/n]");
 }
 
 /// enter with nothing typed does what it did: on a directory, unfolds or folds it.

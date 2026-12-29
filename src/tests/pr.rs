@@ -3353,7 +3353,7 @@ fn os_diverged_from_github_refuses_without_prompting() {
     ctx.update(&mut app, keys("Rs"));
 
     let screen = screen_text(&ctx);
-    assert!(!screen.contains("(y or n)"), "{screen}");
+    assert!(!screen.contains("[y/n]"), "{screen}");
     assert!(screen.contains("diverged"), "{screen}");
 }
 
@@ -3634,7 +3634,7 @@ fn i_on_a_merged_pr_asks_before_the_box_opens() {
     ctx.update(&mut app, keys("i"));
     let screen = screen_text(&ctx);
     assert!(
-        screen.contains("#7 is merged: comment on it anyway? [y/n]"),
+        screen.contains("#7 is merged: comment on it anyway? [Y/n]"),
         "{screen}"
     );
 
@@ -3658,7 +3658,21 @@ fn y_on_a_merged_pr_opens_the_box_and_it_asks_only_once() {
 
     ctx.update(&mut app, keys("<esc>i"));
     let screen = screen_text(&ctx);
-    assert!(!screen.contains("anyway? [y/n]"), "{screen}");
+    assert!(!screen.contains("anyway? [Y/n]"), "{screen}");
+    assert!(screen.contains("New comment"), "{screen}");
+}
+
+/// enter to the question answers yes, and the box opens.
+#[test]
+fn enter_on_a_merged_pr_opens_the_box() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    *github.state.borrow_mut() = crate::pr::github::PrState::Merged;
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("RR/new<enter>"));
+
+    ctx.update(&mut app, keys("i<enter>"));
+    let screen = screen_text(&ctx);
     assert!(screen.contains("New comment"), "{screen}");
 }
 
@@ -3675,7 +3689,7 @@ fn e_on_a_closed_pr_asks_before_the_box_opens() {
     ctx.update(&mut app, keys("e"));
     let screen = screen_text(&ctx);
     assert!(
-        screen.contains("#7 is closed: comment on it anyway? [y/n]"),
+        screen.contains("#7 is closed: comment on it anyway? [Y/n]"),
         "{screen}"
     );
 
@@ -3695,7 +3709,7 @@ fn i_on_an_open_pr_opens_the_box_without_asking() {
     ctx.update(&mut app, keys("i"));
 
     let screen = screen_text(&ctx);
-    assert!(!screen.contains("anyway? [y/n]"), "{screen}");
+    assert!(!screen.contains("anyway? [Y/n]"), "{screen}");
     assert!(screen.contains("New comment"), "{screen}");
 }
 
