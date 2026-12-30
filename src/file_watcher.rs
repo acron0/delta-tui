@@ -5,6 +5,7 @@ use notify::{
     event::ModifyKind,
 };
 use std::{
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -393,10 +394,21 @@ impl Tree {
             !repo.status_should_ignore(dir).unwrap_or(false)
                 || dir.strip_prefix(&self.workdir).is_ok_and(|rel| {
                     repo.index()
-                        .is_ok_and(|index| index.find_prefix(rel.join("")).is_ok())
+                        .is_ok_and(|index| index.find_prefix(index_prefix(rel)).is_ok())
                 })
         })
     }
+}
+
+/// What the paths of files in the directory `rel` start with in git's index, which has `/` between
+/// names on Windows too.
+fn index_prefix(rel: &Path) -> OsString {
+    let mut prefix = OsString::new();
+    for name in rel {
+        prefix.push(name);
+        prefix.push("/");
+    }
+    prefix
 }
 
 fn watch_file(
